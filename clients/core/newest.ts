@@ -16,8 +16,7 @@ export const PROGRAM = /^\/\/ Hive .*, updates itself\./
 type Program = { run(...args: any[]): any }
 
 /** Where the last program of this server is kept. Not next to the installed file, because that may be in a repository. */
-export function cached(url: string, name: string) {
-  const base = process.env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache")
+export function cached(url: string, name: string, base = process.env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache")) {
   return path.join(base, "hive", createHash("sha256").update(url).digest("hex").slice(0, 16), name)
 }
 

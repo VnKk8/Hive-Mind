@@ -843,8 +843,7 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 var PROGRAM = /^\/\/ Hive .*, updates itself\./;
-function cached(url, name) {
-  const base = process.env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache");
+function cached(url, name, base = process.env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache")) {
   return path.join(base, "hive", createHash("sha256").update(url).digest("hex").slice(0, 16), name);
 }
 async function newest({ url = "", name, own, update = true, log: log2, seconds = 3 }) {

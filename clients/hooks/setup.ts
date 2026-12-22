@@ -105,8 +105,11 @@ export async function setup(args: string[], version: string, say: (text: string)
   try {
     if (what === "remove") {
       if (program === "codex" && existsSync(config)) writeFileSync(config, withoutHive(text(config)))
-      const { url } = JSON.parse(text(path.join(dir, "hive.json")) || "{}")
-      if (url) rmSync(cached(url, FILE), { force: true })
+      try {
+        rmSync(cached(JSON.parse(text(path.join(dir, "hive.json"))).url, FILE), { force: true })
+      } catch {
+        // No settings or damaged ones: then nobody knows which copy it was, and nothing starts it any more.
+      }
       rmSync(dir, { recursive: true, force: true })
       say(`Hive is removed from ${program === "claude" ? "Claude Code" : "Codex"}.`)
       return 0

@@ -148,8 +148,7 @@ var Connection = class {
 
 // core/newest.ts
 var PROGRAM = /^\/\/ Hive .*, updates itself\./;
-function cached(url, name) {
-  const base = process.env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache");
+function cached(url, name, base = process.env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache")) {
   return path.join(base, "hive", createHash("sha256").update(url).digest("hex").slice(0, 16), name);
 }
 async function newest({ url = "", name, own, update = true, log: log2, seconds = 3 }) {
@@ -1229,8 +1228,10 @@ async function setup(args, version, say) {
   try {
     if (what === "remove") {
       if (program === "codex" && existsSync3(config)) writeFileSync2(config, withoutHive(text2(config)));
-      const { url: url2 } = JSON.parse(text2(path4.join(dir, "hive.json")) || "{}");
-      if (url2) rmSync2(cached(url2, FILE), { force: true });
+      try {
+        rmSync2(cached(JSON.parse(text2(path4.join(dir, "hive.json"))).url, FILE), { force: true });
+      } catch {
+      }
       rmSync2(dir, { recursive: true, force: true });
       say(`Hive is removed from ${program === "claude" ? "Claude Code" : "Codex"}.`);
       return 0;

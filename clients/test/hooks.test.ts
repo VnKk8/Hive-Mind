@@ -8,6 +8,7 @@ import os from "node:os"
 import path from "node:path"
 import { createInterface } from "node:readline"
 import { after, before, test } from "node:test"
+import { cached } from "../core/newest.ts"
 import { reports } from "../core/options.ts"
 import { printed } from "../hooks/program.ts"
 import { withHive, withoutHive } from "../hooks/setup.ts"
@@ -203,4 +204,19 @@ test("setup for Claude Code keeps the settings of the person, and remove leaves 
   assert.equal((await run("nonsense")).code, 2)
   await run("remove", "claude")
   assert.ok(!existsSync(at))
+})
+
+test("takes itself out even when its settings are damaged, and leaves no program behind", () => {
+  const home = path.join(dir, "damaged"), at = path.join(home, "skills", "hive"), env = { ...process.env, CLAUDE_CONFIG_DIR: home, XDG_CACHE_HOME: path.join(home, "cache"), HIVE_TOKEN: "" }
+  const hive = (...args: string[]) => spawnSync(process.execPath, [path.join(built, "hive.mjs"), ...args], { env, encoding: "utf8" })
+  const kept = cached("https://hive.example.com", "hive.mjs", path.join(home, "cache"))
+  hive("setup", "claude", "https://hive.example.com/")
+  mkdirSync(path.dirname(kept), { recursive: true })
+  writeFileSync(kept, "// Hive")
+  assert.equal(hive("remove", "claude").status, 0)
+  assert.deepEqual([existsSync(at), existsSync(kept)], [false, false])
+  hive("setup", "claude", "https://hive.example.com")
+  writeFileSync(path.join(at, "hive.json"), "{ broken")
+  assert.equal(hive("remove", "claude").status, 0)
+  assert.equal(existsSync(at), false)
 })
