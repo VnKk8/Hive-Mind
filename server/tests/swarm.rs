@@ -237,7 +237,7 @@ async fn the_answer_stays_when_everybody_has_left() {
     let c = l.join("C", &["other"]);
     l.fail(&c, "fee too", "x");
     l.quiet(&[&c]).await;
-    has(&l.inbox(&c), &["Hive remembers from an earlier room", "Settled: The check is outdated.", "It rests on: B team: fee rule: 20"]);
+    has(&l.inbox(&c), &["Hive remembers from an earlier room", "Settled: The check is outdated.", "Colleagues said: B team: fee rule: 20"]);
 }
 
 #[tokio::test]
@@ -321,6 +321,53 @@ async fn nobody_waits_for_somebody_who_is_away_or_silent() {
     assert!(!l.hive.with(|s| s.worth_waiting(&a)));
     l.hive.with(|s| s.progress(&b, 4, true, &[], Instant::now()));
     assert!(!l.hive.with(|s| s.worth_waiting(&a)));
+}
+
+#[tokio::test]
+async fn whoever_finishes_with_help_but_without_an_answer_is_asked_for_it_once() {
+    let l = lab(Script { rules: vec![("fee", "fee", true), ("age", "age", false), ("map", "map", true)], ..Script::default() });
+    let long = Duration::from_secs(45);
+    let (a, b) = (l.join("A", &["own"]), l.join("B", &["the fee rule", "the age rule", "the map rule"]));
+    for (name, text) in [("fee", "fee x"), ("age", "age x"), ("map", "map x"), ("alone", "nobody knows")] {
+        l.fail(&a, name, text);
+        l.quiet(&[&a]).await;
+    }
+    let (fee, age, map) = ("r1", "r2", "r3");
+    l.tool(&b, "hive_say", json!({ "room": fee, "text": "it covers you" }));
+    l.read(&a, 2);
+    l.tool(&a, "hive_solved", json!({ "room": map, "answer": "the map rule" }));
+    l.read(&b, 2);
+    l.steps(&b, 4);
+    let (news, _) = l.hive.last_look(&a, long).await;
+    assert_eq!(news.len(), 1, "{news:?}");
+    // A possible link can be the answer as well, without a word to anybody.
+    has(&news[0].text, &["Not settled yet", &format!("{fee} (fee), room {age} (age)"), "hive_solved"]);
+    assert!(!["(map)", "(alone)"].iter().any(|n| news[0].text.contains(n)), "settled, and nobody there: {}", news[0].text);
+    assert!(news[0].room.is_none(), "no reason to hold a bug report back");
+    l.read(&a, 3);
+    assert!(l.hive.last_look(&a, long).await.0.is_empty(), "only once");
+    // It was not its problem.
+    assert!(!l.hive.last_look(&b, long).await.0.iter().any(|m| m.text.contains("Not settled")));
+}
+
+#[tokio::test]
+async fn a_full_memory_forgets_the_oldest_answer() {
+    let l = lab(Script::default());
+    let (a, b) = (l.join("A", &["own"]), l.join("B", &["rule"]));
+    let start = Instant::now();
+    l.hive.with(|s| {
+        for i in 0..200u64 {
+            let now = start + Duration::from_secs(600 * i);
+            let keys = s.failed(&a, &[(format!("check {i}"), format!("text {i}"))], now);
+            s.gather(&a, &keys[0], &[Hit { card: b.clone(), kind: Kind::Knows, text: "rule".into(), sure: true }], now);
+            s.solved(&a, &format!("r{}", i + 1), &format!("answer {i}."), now).unwrap();
+        }
+        let now = start + Duration::from_secs(600 * 200);
+        s.share(&a, std::slice::from_ref(&b), now);
+        s.solved(&a, "r201", "We split the work.", now).unwrap();
+        let all = s.answers(None)["answers"].as_array().unwrap().clone();
+        assert_eq!((all.len(), &all[0]["answer"], &all[199]["answer"]), (200, &json!("We split the work."), &json!("answer 1.")));
+    });
 }
 
 #[tokio::test]

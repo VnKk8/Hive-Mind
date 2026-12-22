@@ -1,13 +1,15 @@
 //! Searching, talking and waiting around the rules in `swarm`.
 use crate::{
+    config::Knowledge,
+    knowledge::{self, Entry, Fault, NewEntry, Proof},
     llm::Look,
     people::People,
-    search::{Hits, Search, Trouble},
-    swarm::{Message, Push, Swarm},
+    search::{Hits, Search, Trouble, Verdict},
+    swarm::{Kept, Message, Push, Swarm, ToKeep},
 };
 use serde_json::Value;
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     sync::{Arc, Mutex, RwLock},
     time::{Duration, Instant},
 };
@@ -17,6 +19,8 @@ pub const LAST_LOOK: Duration = Duration::from_secs(45);
 pub const TOOLS: [&str; 4] = ["hive_profile", "hive_ask", "hive_say", "hive_solved"];
 const QUICK: usize = 4;
 const THOROUGH: usize = 7;
+/// The longest quote that the knowledge base takes.
+const QUOTE: usize = 300;
 
 type Streams = HashMap<(String, String), (u64, mpsc::Sender<Push>)>;
 
@@ -24,6 +28,9 @@ pub struct Hive {
     swarm: Mutex<Swarm>,
     pub people: Arc<RwLock<People>>,
     search: Arc<dyn Search>,
+    /// Not set unless somebody connects one.
+    pub knowledge: knowledge::Client,
+    keeping: tokio::sync::Mutex<()>,
     streams: Mutex<Streams>,
     streams_opened: std::sync::atomic::AtomicU64,
     changed: Notify,
@@ -59,6 +66,8 @@ impl Hive {
             swarm: Mutex::new(Swarm::new(people.clone(), keep_profiles)),
             people,
             search,
+            knowledge: knowledge::Client::new(None),
+            keeping: Default::default(),
             streams: Mutex::default(),
             streams_opened: 0.into(),
             changed: Notify::new(),
@@ -112,13 +121,56 @@ impl Hive {
 
     // ---- searching
 
+    /// What the knowledge base has about each of these problems. Without one, or if it is away, that is nothing.
+    async fn known(&self, me: &str, keys: &[String]) -> Vec<(String, Vec<u64>)> {
+        let Some(asker) = self.knowledge.settings().and_then(|k| Some((k, self.with(|s| s.asker(me, keys))?))) else { return vec![] };
+        let (settings, asker) = asker;
+        let names: Vec<_> = self.people.read().unwrap().teams().iter().filter_map(|t| Some((t.name.clone(), settings.team(&t.name)?))).collect();
+        let ask = asker.troubles.iter().map(|t| async {
+            let found = self.knowledge.search(&asker.team, &t.text).await.unwrap_or_else(|fault| {
+                if matches!(fault, Fault::Away(_)) {
+                    self.with(|s| s.missed(me, &t.key))
+                }
+                vec![]
+            });
+            (t.key.clone(), self.with(|s| s.learn(&asker.team, found, &names)))
+        });
+        futures::future::join_all(ask).await
+    }
+
+    /// What Hive remembers may have been removed or corrected in the knowledge base since. If it does not answer, Hive goes by what it knows.
+    async fn check_memory(&self, found: &Hits) {
+        let kept = self.with(|s| s.kept_there(found));
+        futures::future::join_all(kept.into_iter().map(|(id, team, k)| async move {
+            if let Ok(now) = self.knowledge.standing(&team, k.entry).await {
+                self.with(|s| s.still_there(id, now.filter(|n| n.0 == k.wording).map(|n| n.1)))
+            }
+        }))
+        .await;
+    }
+
+    /// Problems that came up while the knowledge base was away: it is asked now.
+    pub async fn catch_up(self: Arc<Self>) {
+        if self.knowledge.is_ready() {
+            let missed = self.with(|s| {
+                let missed = s.take_missed(Instant::now());
+                missed.iter().for_each(|m| s.search_started(&m.0));
+                missed
+            });
+            futures::future::join_all(missed.into_iter().map(|(me, keys)| self.clone().look(me.clone(), keys, true, Running(self.clone(), me)))).await;
+        }
+    }
+
     /// A failing check or a question: against everybody. First a quick look, a few profiles per question. Then a thorough one, only for what is still unexplained.
-    pub async fn look(self: Arc<Self>, me: String, keys: Vec<String>, run: Running) {
+    /// `late`: only against the knowledge base, everybody else was asked before.
+    async fn look(self: Arc<Self>, me: String, keys: Vec<String>, late: bool, run: Running) {
         let _run = run;
+        let known = self.known(&me, &keys).await;
+        let ids: Vec<u64> = known.iter().flat_map(|k| k.1.clone()).collect();
         let mut hints: HashMap<String, Vec<crate::search::Hit>> = HashMap::new();
         for (size, look) in [(QUICK, Look::Quick), (THOROUGH, Look::Thorough)] {
             let left: Vec<String> = self.with(|s| keys.iter().filter(|k| !s.has_help(&me, k)).cloned().collect());
-            let (asker, cards) = self.with(|s| (s.asker(&me, &left), s.cards(&me)));
+            let (asker, cards) = self.with(|s| (s.asker(&me, &left), [if late { vec![] } else { s.cards(&me, &ids) }, s.known_cards(&ids)].concat()));
             let Some(asker) = asker else { return };
             if cards.is_empty() {
                 break;
@@ -129,16 +181,23 @@ impl Hive {
             let asked = std::slice::from_ref(&asker);
             let answers = futures::future::join_all(groups.iter().map(|g| self.search.fits(asked, g, look, look == Look::Quick))).await;
             if answers.iter().all(Result::is_err) {
-                return self.with(|s| s.no_search(&me));
+                return self.with(|s| {
+                    for (key, ids) in &known {
+                        let possible = s.unjudged(ids);
+                        s.hint(&me, key, &possible, Instant::now())
+                    }
+                    s.no_search(&me)
+                });
             }
             let mut found = Hits::new();
             for (key, hits) in answers.into_iter().flatten().flatten() {
                 found.entry(key).or_default().extend(hits)
             }
             let found = self.search.judge(&asker, &cards, found).await;
+            self.check_memory(&found).await;
             self.with(|s| {
                 for ((_, key), hits) in found {
-                    let (sure, maybe): (Vec<_>, Vec<_>) = hits.into_iter().partition(|h| h.sure);
+                    let (sure, maybe): (Vec<_>, Vec<_>) = hits.into_iter().partition(|h| s.is_sure(h));
                     if !sure.is_empty() {
                         s.gather(&me, &key, &sure, Instant::now())
                     }
@@ -152,7 +211,9 @@ impl Hive {
                     s.hint(&me, key, maybe, Instant::now())
                 }
             }
-            s.nobody(&me, &keys);
+            if !late {
+                s.nobody(&me, &keys)
+            }
         });
     }
 
@@ -161,7 +222,7 @@ impl Hive {
             return;
         }
         self.with(|s| s.search_started(me));
-        tokio::spawn(self.clone().look(me.into(), keys, Running(self.clone(), me.into())));
+        tokio::spawn(self.clone().look(me.into(), keys, false, Running(self.clone(), me.into())));
     }
 
     /// Something new was learned: somebody may have been waiting for exactly this. One waiting agent per question, because short questions are quick and miss less.
@@ -215,6 +276,125 @@ impl Hive {
         self.start(me, fresh);
     }
 
+    // ---- into the knowledge base
+
+    pub fn connect_knowledge(self: &Arc<Self>, settings: Option<Knowledge>) {
+        let address = settings.as_ref().map(|k| k.address().to_string());
+        self.knowledge.set(settings);
+        if let Some(a) = address {
+            self.with(|s| s.connected_to(&a))
+        }
+        self.keep_soon()
+    }
+
+    fn keep_soon(self: &Arc<Self>) {
+        if self.knowledge.is_set() {
+            tokio::spawn(self.clone().keep());
+        }
+    }
+
+    /// Saves what was settled and is not there yet, and objects to what was removed here. Whatever does not work now stays for the next time.
+    pub async fn keep(self: Arc<Self>) {
+        let (Ok(_alone), Some(settings), true) = (self.keeping.try_lock(), self.knowledge.settings(), self.knowledge.is_ready()) else { return };
+        self.knowledge.forget_problems_except(&self.people.read().unwrap().teams().iter().filter_map(|t| settings.team(&t.name)).collect());
+        // Teams it does not know, and answers it did not take: the others should not wait for them.
+        let (mut teams, mut tried) = (BTreeSet::new(), BTreeSet::new());
+        for o in self.with(|s| s.take_objections()) {
+            let proof = Proof { link: o.link.clone(), quote: Some("Somebody removed this answer in Hive because it is wrong.".into()) };
+            // Refused: somebody has changed or removed the entry since. Then it is not this answer any more.
+            if let Err(Fault::Away(_) | Fault::Denied(_)) = self.knowledge.prove(&o.team, o.entry, &o.wording, &proof, false).await {
+                self.with(|s| s.object(o))
+            }
+        }
+        while let Some(next) = self.with(|s| s.to_keep(&|team, id| !teams.contains(team) && !tried.contains(&id), Instant::now())) {
+            tried.insert(next.id);
+            match self.save(&settings, &next).await {
+                Ok(kept) => self.with(|s| s.kept(next.id, kept)),
+                Err(Fault::Refused(status, why)) => {
+                    tracing::warn!(status, why, "the knowledge base did not take an answer");
+                    self.with(|s| s.not_kept(next.id, status, Instant::now()))
+                }
+                Err(Fault::Denied(_)) => {
+                    teams.insert(next.team);
+                }
+                Err(Fault::Away(_)) => return,
+            }
+        }
+    }
+
+    /// Without a verdict it counts as new. Rather twice than lost.
+    async fn compare(&self, a: &ToKeep, known: &[Entry]) -> Verdict {
+        if known.is_empty() {
+            return Verdict::New;
+        }
+        let texts: Vec<String> = known.iter().map(|k| k.text.clone()).collect();
+        self.search.compare(&a.text, &texts).await.unwrap_or(Verdict::New)
+    }
+
+    /// Under which number the answer is there afterwards: as a new entry, or as one that says the same already.
+    async fn save(&self, settings: &Knowledge, a: &ToKeep) -> Result<Kept, Fault> {
+        let visible_to = a.readers.as_ref().map(|r| r.iter().filter_map(|t| settings.team(t)).collect::<Vec<_>>());
+        let everybody = visible_to.is_none();
+        let mut new =
+            NewEntry { about: a.topic.clone(), text: a.text.clone(), proof: Proof { link: a.link.clone(), quote: None }, visible_to, overrides: vec![] };
+        // Something that not every reader of the answer may read does not stand for it.
+        let seen_by_all =
+            |k: &Entry| k.limited.as_ref().is_none_or(|v| new.visible_to.as_ref().is_some_and(|readers| readers.iter().all(|r| v.contains(r) || k.team == *r)));
+        let known: Vec<_> = self.knowledge.search(&a.team, &a.text).await?.into_iter().filter(seen_by_all).collect();
+        // The same words, from an earlier time or a try that got through after all: it recognizes them itself.
+        let (repeated, mut others): (Vec<_>, Vec<_>) = known.into_iter().partition(|k| k.text == a.text);
+        let doubted = repeated.iter().any(|k| k.doubtful);
+        let mut verdict = if repeated.is_empty() || doubted { self.compare(a, &others).await } else { Verdict::New };
+        let mut same = None;
+        if let Verdict::Same(i) = verdict {
+            let there = others.remove(i);
+            // It was in doubt and is right after all. Then what spoke against it is wrong.
+            verdict = if there.doubtful { self.compare(a, &others).await } else { Verdict::New };
+            same = repeated.is_empty().then_some(there)
+        }
+        // An objection that not everybody can read would leave the others puzzled.
+        let wrong: Vec<&Entry> = if let (Verdict::Contradicts(all), true) = (verdict, everybody) { all.iter().map(|i| &others[*i]).collect() } else { vec![] };
+        new.overrides = wrong.iter().map(|k| k.id).collect();
+        // Repeating what one was shown is no second opinion.
+        if let (Some(k), true) = (repeated.iter().find(|k| a.shown.contains(&k.id)), wrong.is_empty()) {
+            return Ok(Kept { entry: k.id, wording: k.wording.clone(), written: false });
+        }
+        if let Some(there) = same {
+            // If it was not the same after all, its own words are at least in the proof.
+            let words = a.text.split_once("Settled: ").map_or(a.text.as_str(), |t| t.1);
+            let proof = Proof { quote: everybody.then(|| words.chars().take(QUOTE).collect()), ..new.proof.clone() };
+            for k in wrong {
+                match self.knowledge.prove(&a.team, k.id, &k.wording, &proof, false).await {
+                    Err(Fault::Refused(..)) => {}
+                    done => done?,
+                }
+            }
+            let kept = Kept { entry: there.id, wording: there.wording, written: false };
+            if a.shown.contains(&kept.entry) {
+                return Ok(kept);
+            }
+            match self.knowledge.prove(&a.team, kept.entry, &kept.wording, &proof, true).await {
+                Err(Fault::Refused(..)) => {}
+                done => return done.map(|()| kept),
+            }
+        }
+        let saved = match self.knowledge.save(&a.team, &new).await {
+            // It does not know one of the teams, or the other entry is gone: then the plain answer, for the own team only if it is not for everybody.
+            Err(Fault::Refused(400..=499, _)) if !new.overrides.is_empty() || new.visible_to.as_ref().is_some_and(|v| !v.is_empty()) => {
+                (new.overrides, new.visible_to) = (vec![], new.visible_to.map(|_| vec![]));
+                self.knowledge.save(&a.team, &new).await
+            }
+            done => done,
+        };
+        saved.map(|(entry, wording)| Kept { entry, wording, written: true })
+    }
+
+    pub fn remove_answer(self: &Arc<Self>, id: u64, team: Option<&str>) -> bool {
+        let done = self.with(|s| s.remove_answer(id, team));
+        self.keep_soon();
+        done
+    }
+
     // ---- the tools of an agent
 
     pub fn tool(self: &Arc<Self>, me: &str, tool: &str, input: &Value) -> String {
@@ -242,7 +422,10 @@ impl Hive {
                 "SENT. Whoever may know is brought into a room with you. Keep working, answers arrive on their own.".into()
             }),
             "hive_say" => self.with(|s| s.say(me, &text("room"), &text("text"), now)).map(|()| "SENT.".into()),
-            "hive_solved" => self.with(|s| s.solved(me, &text("room"), &text("answer"), now)).map(|()| "SENT. Hive keeps the answer for the next one.".into()),
+            "hive_solved" => self.with(|s| s.solved(me, &text("room"), &text("answer"), now)).map(|()| {
+                self.keep_soon();
+                "SENT. Hive keeps the answer for the next one.".into()
+            }),
             _ => Err(format!("There is no such tool. Tools: {}.", TOOLS.join(", "))),
         };
         done.unwrap_or_else(|e| e)
@@ -262,7 +445,13 @@ impl Hive {
                 s.has_news(me) || !s.worth_waiting(me)
             };
             if done || Instant::now() >= until {
-                return (self.with(|s| s.unread(me)), started.elapsed());
+                let news = self.with(|s| {
+                    if !s.has_news(me) {
+                        s.remind(me)
+                    }
+                    s.unread(me)
+                });
+                return (news, started.elapsed());
             }
             let _ = tokio::time::timeout_at(until.into(), changed).await;
         }

@@ -324,6 +324,20 @@ If your agent reports that Hive cannot tell your agents apart, add one more head
 
 With only one agent nobody can help, so a room never opens. That is not an error.
 
+## 7. Keep the answers for good (optional)
+
+Hive forgets its answers when the server restarts. If you have a knowledge base that Hive understands, it keeps them there. Without one, leave this step out.
+
+1. Make a key for Hive **in the knowledge base**. It must be allowed to speak for all your teams. It needs no right to remove entries.
+2. In the monitor, open **Knowledge base**. Write its address and the key. It is the address as the Hive **server** sees it, [more about that](docs/KNOWLEDGE.md#connect-it).
+3. Look at the names of your teams. If a team has another name there, write that name into its field.
+4. Press **Test**.
+
+   **You should see** "The knowledge base answers for all ... teams." If not, the message says which team or what else is wrong.
+5. Press **Save**.
+
+From now on every settled problem is saved there. On the page **Answers** you see it under each answer. Nobody else has to do anything. More about it: [the knowledge base](docs/KNOWLEDGE.md).
+
 ## What the monitor shows
 
 It works on a phone too. The round button at the top changes between light and dark.
@@ -341,6 +355,7 @@ It works on a phone too. The round button at the top changes between light and d
 | **Connect** | The steps to connect an agent, with your address filled in | Everybody |
 | **People** | Names, teams and tokens | Admins |
 | **Search model** | The language model that finds out who can help | Admins |
+| **Knowledge base** | The place where answers stay for good, if you have one | Admins |
 
 If you keep teams apart, each of them sees only itself and the teams it may meet.
 
@@ -359,16 +374,17 @@ What is new in each version stands in the [changelog](CHANGELOG.md).
 
 **Only the admin updates, and only the server.** What an engineer has put in place in step 5 stays as it is. It starts the version that your server has. If the server cannot be reached, it starts the last one it got.
 
-- To go back to an older version, do the same with the older number.
+- To go back to an older version, do the same with the older number. **If you go back to 0.1.1 and your settings are in `hive.toml`,** take out the part `[knowledge]` first. That version does not know it and does not start.
+- **To set the knowledge base in the file `.env`** (way B), download the newest `docker-compose.yml` once more. The one of 0.1.1 does not pass these settings on. In the monitor it works without that.
 - Agents that are already running keep their version until they are started again. That is fine: a new server also understands the version before it.
 - This needs an address with `https://`, or a server on the same PC. With `allowHttp` everybody updates by hand: do step 5 again. The same if somebody has set `NODE_TLS_REJECT_UNAUTHORIZED=0`. Better give Node.js [the certificate of your company](#the-certificate-of-your-company).
 - **Before you give up the name of the server,** take Hive out on every PC. Otherwise the next owner of the name could send programs to it.
 - **If you put Hive in place with version 0.1.0,** do step 5 one last time, and download the file from your server again. That version cannot update itself yet.
 - **If you started way B with version 0.1.0,** your folder is `QA-Hive-Mind`. Stay in it, because Docker finds your people by the name of the folder. Type `git pull` once, and from then on only change the number.
 
-People, teams, tokens and the search model stay. **Open rooms and answers are only in memory, so a restart empties them.** The agents connect again by themselves.
+People, teams, tokens and settings stay. **Open rooms and answers are only in memory, so a restart empties them.** With a [knowledge base](#7-keep-the-answers-for-good-optional) the answers stay there. The agents connect again by themselves.
 
-**Backup:** copy the data folder. In way A it is the folder `data` next to the program, in way C `/var/lib/hive`. In way B, type `docker compose cp hive:/data hive-backup` in the folder `hive`. Keep it safe: the tokens in it are only fingerprints, but the API key of the search model is in it if you entered it in the monitor.
+**Backup:** copy the data folder. In way A it is the folder `data` next to the program, in way C `/var/lib/hive`. In way B, type `docker compose cp hive:/data hive-backup` in the folder `hive`. Keep it safe: the tokens in it are only fingerprints, but the keys of the search model and the knowledge base are in it if you entered them in the monitor.
 
 ## When something is wrong
 
@@ -383,6 +399,7 @@ People, teams, tokens and the search model stay. **Open rooms and answers are on
 | `Hive needs HTTPS there` when the server starts | Other computers could reach it without protection. Use way B or C |
 | `cannot be reached from here right now`, but the monitor opens in the browser | Your PC trusts the certificate of your company, but Node.js does not know it. Ask for the certificate file of your company and tell Node.js where it is, see [below](#the-certificate-of-your-company) |
 | "Hive has no search model yet" | Do [step 3](#3-set-the-search-model) |
+| "The knowledge base ..." on the page **Live** | Hive goes on without it and saves the answers later. Open **Knowledge base** and press **Test**, it says what is wrong |
 | "The hooks of Hive are not running" | In Codex, type `/hooks` and trust them. In Claude Code, run the command from step 5 again and restart it |
 | A failed check does not appear | Your test tool may write in a form that Hive does not know. Add a [pattern](docs/CONFIGURATION.md#the-plugins), or tell your agent to use `hive_ask` |
 | The only admin has lost the token | Stop Hive, make a new one, and start Hive again, see [below](#commands-on-the-server) |

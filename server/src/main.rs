@@ -1,7 +1,7 @@
 use clap::{Parser, Subcommand};
 use hive_server::{
     api::{App, router},
-    config::{Config, Llm},
+    config::Config,
     engine::{Hive, LAST_LOOK},
     llm,
     people::People,
@@ -78,7 +78,7 @@ async fn run(args: Args) -> Result<(), String> {
             Ok(())
         }
         Command::CheckLlm => {
-            let llm = stored(&config)?.ok_or("No search model is set. Set one in hive.toml or on the dashboard.")?;
+            let llm = stored(&config.llm, &data, "llm.json")?.ok_or("No search model is set. Set one in hive.toml or on the dashboard.")?;
             println!("Asking {} at {} ...", llm.model, llm.endpoint());
             let started = Instant::now();
             search::trial(&llm::Client::new(Some(llm))).await?;
@@ -129,11 +129,11 @@ fn alone(data: &Path) -> Result<File, String> {
 }
 
 /// The configuration wins over what was entered on the dashboard.
-fn stored(config: &Config) -> Result<Option<Llm>, String> {
-    if config.llm.is_some() {
-        return Ok(config.llm.clone());
+fn stored<T: Clone + serde::de::DeserializeOwned>(set: &Option<T>, data: &Path, name: &str) -> Result<Option<T>, String> {
+    if set.is_some() {
+        return Ok(set.clone());
     }
-    let file = config.server.data.join("llm.json");
+    let file = data.join(name);
     match fs::read(&file) {
         Ok(b) => serde_json::from_slice(&b).map(Some).map_err(|e| format!("{} is damaged: {e}", file.display())),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -149,21 +149,28 @@ async fn serve(config: Config) -> Result<(), String> {
     if people.is_empty() {
         return Err("Nobody can sign in yet. Create yourself first: hive init --name \"Your name\" --team \"Your team\"".into());
     }
-    let llm = stored(&config)?;
+    let llm = stored(&config.llm, &config.server.data, "llm.json")?;
+    let knowledge = stored(&config.knowledge, &config.server.data, "knowledge.json")?;
     match &llm {
         Some(l) => info!("search model {} at {}", l.model, l.endpoint()),
         None => warn!("no search model yet, so nobody can be brought together. Set one on the dashboard under Search model"),
+    }
+    if let Some(k) = &knowledge {
+        info!("knowledge base at {}", k.address())
     }
     let s = &config.server;
     let https = s.tls_cert.is_some() || s.behind_proxy;
     let client = Arc::new(llm::Client::new(llm));
     let hive = Hive::new(people, client.clone(), Duration::from_secs(s.keep_profiles_hours * 3600), LAST_LOOK);
-    let app = App::new(hive.clone(), client, config.llm.is_some(), s.data.clone(), https);
+    hive.connect_knowledge(knowledge);
+    let app = App::new(hive.clone(), client, config.llm.is_some(), config.knowledge.is_some(), s.data.clone(), https);
     tokio::spawn(async move {
         let mut every = tokio::time::interval(Duration::from_secs(15));
         loop {
             every.tick().await;
-            hive.with(|s| s.tidy(Instant::now()))
+            hive.with(|s| s.tidy(Instant::now()));
+            tokio::spawn(hive.clone().keep());
+            tokio::spawn(hive.clone().catch_up());
         }
     });
     let handle = axum_server::Handle::new();

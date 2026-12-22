@@ -49,7 +49,22 @@ pub struct Hit {
 /// Per agent and problem key.
 pub type Hits = HashMap<(String, String), Vec<Hit>>;
 
+/// What a new answer is to those that are known already. The numbers are places in their list.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Verdict {
+    /// Says what this one says, in other words.
+    Same(usize),
+    /// Cannot be true together with these.
+    Contradicts(Vec<usize>),
+    New,
+}
+
 pub trait Search: Send + Sync {
+    /// A new answer next to the most similar ones that are known.
+    fn compare<'a>(&'a self, _new: &'a str, _known: &'a [String]) -> BoxFuture<'a, Result<Verdict, Problem>> {
+        Box::pin(async { Ok(Verdict::New) })
+    }
+
     /// Every asker against every card, in one question.
     fn fits<'a>(&'a self, askers: &'a [Asker], cards: &'a [Card], look: Look, urgent: bool) -> BoxFuture<'a, Result<Hits, Problem>>;
 
@@ -102,7 +117,12 @@ fn show(c: &Card) -> String {
 
 const SYSTEM: &str = "You find the agents who can help with a problem. Your whole reply is one JSON object, nothing before or after it. Inside its texts use no quotation marks.";
 
+/// Settled answers carry the old check with them, and it is easy to take a check that looks the same for an explanation.
+const SETTLED: &str = r#"
+A line with "Settled:" is an old case. That its check looks the same proves nothing. Take only the answer after "Settled:" and apply it to the values of the new check. It is "exact" only if it then gives just the observed values. If by that answer the new check should have passed, or if it holds for other times, amounts or reasons, it is at most "maybe"."#;
+
 fn question(askers: &[Asker], cards: &[Card]) -> String {
+    let settled = if cards.iter().any(|c| c.learned.iter().any(|l| l.contains("Settled: "))) { SETTLED } else { "" };
     let who: Vec<_> = askers
         .iter()
         .map(|a| {
@@ -129,7 +149,7 @@ Which lines explain which check? Suppose the line is true and work out what it w
 - "exact": the service would then behave just as observed, down to the value, time or order in the check. Or: that agent is stuck on the same failure of the same thing.
 - "maybe": it could reach this service, but the observed values do not follow from it.
 - Leave out everything else: a line that is only about a similar subject, or only about the other team's own product.
-A line may reach a service through something both depend on: a calendar, a scheduler, a relay, a feed, a rule for all products, an order or a shipment that both handle. Teams use other words for the same thing.
+A line may reach a service through something both depend on: a calendar, a scheduler, a relay, a feed, a rule for all products, an order or a shipment that both handle. Teams use other words for the same thing.{settled}
 
 Reply with only JSON. Fill in EVERY line first, in this order, with at most 10 words: what it would do to these checks if it is true, or "nothing". Then the fits: {{"lines": {{{}}}, "fits": {{{}}}}}, with empty lists where nothing fits."#,
         cards.iter().map(show).collect::<Vec<_>>().join("\n\n"),
@@ -199,7 +219,48 @@ fn read_work(answer: &Value, others: &[Card]) -> Vec<String> {
     ids
 }
 
+const COMPARE: &str = "You compare what is known. Your whole reply is one JSON object, nothing before or after it. Inside its texts use no quotation marks.";
+
+pub fn compare_question(new: &str, known: &[String]) -> String {
+    let known: Vec<_> = known.iter().enumerate().map(|(i, k)| format!("{}. {k}", i + 1)).collect();
+    format!(
+        r#"A knowledge base keeps what was found out about failed checks and open questions. Somebody wants to save a new answer. Compare it with the most similar ones that are known.
+
+Known:
+{}
+
+New: {new}
+
+- "same": a known one says this already, in other words. Nothing that a colleague needs would be lost if the new one is not saved.
+- "contradicts": they answer the same thing, and if the new one is right, the known one must be wrong.
+- "new": anything else, also if it is about the same page or the same check. Another reason, another amount or another time is new, as long as the known one can still be right for its own case.
+
+Reply with only JSON, "why" with at most 15 words: {{"answer": {{"why": "", "verdict": "same" | "contradicts" | "new", "numbers": [<the known one that says the same, or every known one it contradicts>]}}}}"#,
+        known.join("\n")
+    )
+}
+
+fn read_verdict(answer: &Value, known: usize) -> Verdict {
+    let a = &answer["answer"];
+    let number = |n: &Value| n.as_u64().or_else(|| n.as_str()?.trim().parse().ok()).map(|n| n as usize).filter(|n| (1..=known).contains(n));
+    let one = |v: &Value| v.as_array().map_or_else(|| number(v).into_iter().collect(), |all| all.iter().filter_map(number).collect::<Vec<_>>());
+    let mut at: Vec<usize> = one(&a["numbers"]).into_iter().chain(one(&a["number"])).map(|n| n - 1).collect();
+    at.dedup();
+    match (a["verdict"].as_str(), at.first()) {
+        (Some("same"), Some(first)) => Verdict::Same(*first),
+        (Some("contradicts"), Some(_)) => Verdict::Contradicts(at),
+        _ => Verdict::New,
+    }
+}
+
 impl Search for Client {
+    fn compare<'a>(&'a self, new: &'a str, known: &'a [String]) -> BoxFuture<'a, Result<Verdict, Problem>> {
+        Box::pin(async move {
+            let answer = self.ask(COMPARE, &compare_question(new, known), Look::Thorough, false, "answer").await?;
+            Ok(read_verdict(&answer, known.len()))
+        })
+    }
+
     fn same_work<'a>(&'a self, me: &'a Card, others: &'a [Card]) -> BoxFuture<'a, Result<Vec<String>, Problem>> {
         Box::pin(async move {
             let answer = self.ask(SYSTEM, &work_question(me, others), Look::Quick, false, "same").await?;
@@ -304,6 +365,35 @@ mod tests {
             assert!(q.contains(part), "{part}\n{q}");
         }
         assert_eq!(read_work(&json!({ "same": ["[s2]", "s2", "s1", "s9", 4] }), &others), ["s2"]);
+    }
+
+    #[test]
+    fn a_settled_answer_is_judged_by_what_it_says() {
+        let card =
+            |line: &str| Card { id: "k1".into(), team: "K".into(), project: "p".into(), working_on: String::new(), learned: vec![line.into()], stuck: vec![] };
+        assert!(question(&[], &[card("Failed check in x: y. Settled: free from 60.")]).contains("is an old case"));
+        assert!(!question(&[], &[card("free from 60")]).contains("is an old case"), "otherwise the question stays as it was measured");
+    }
+
+    #[test]
+    fn only_a_clear_verdict_about_a_known_answer_counts() {
+        let q = compare_question("the limit is 60", &["it is 50".into(), "maps".into()]);
+        for part in ["1. it is 50\n2. maps", "New: the limit is 60"] {
+            assert!(q.contains(part), "{part}\n{q}");
+        }
+        let read = |v: Value| read_verdict(&json!({ "answer": v }), 2);
+        assert_eq!(read(json!({ "verdict": "same", "number": 2 })), Verdict::Same(1));
+        assert_eq!(read(json!({ "verdict": "contradicts", "numbers": ["1", 2, 9] })), Verdict::Contradicts(vec![0, 1]));
+        assert_eq!(read(json!({ "verdict": "contradicts", "numbers": [] })), Verdict::New);
+        for v in [
+            json!({ "verdict": "same", "number": 3 }),
+            json!({ "verdict": "same", "number": 0 }),
+            json!({ "verdict": "new", "number": 1 }),
+            json!({}),
+            json!("same"),
+        ] {
+            assert_eq!(read(v), Verdict::New);
+        }
     }
 
     #[test]

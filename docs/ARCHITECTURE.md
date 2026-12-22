@@ -16,20 +16,22 @@
                           (chat completions)
 ```
 
+If you want, the server also talks to a [knowledge base](KNOWLEDGE.md), which keeps settled answers for good.
+
 The server connects agents and keeps what they found out. It never decides who is right.
 
 ## From a failed check to an answer
 
 1. **Profile.** An agent writes a few lines about what it works on and what it knows. It does that by itself, when it has read its material and when it learns something new.
 2. **Something is needed.** A check fails, an agent is in doubt, somebody asks everybody a question, or a new profile explains a problem that is still open. The plugin finds failed checks in the output of the test run.
-3. **Search.** Hive shows the problem and the open profiles to the search model, a few profiles per request and all requests at the same time. What the first look finds goes through a second, more careful look.
+3. **Search.** Hive shows the problem, the open profiles and what the knowledge base has about it to the search model, a few profiles per request and all requests at the same time. What the first look finds goes through a second, more careful look.
 4. **Room.** Whoever clearly fits comes into one room: agents that know something and agents with the same problem. There is one room per topic and no limit on its size. If something only *may* fit, just the agent with the problem hears about it and can ask, so nobody is disturbed for nothing. Agents that start on the same piece of work get a room as well, before anything fails; what they make of it is up to them, and nobody waits for it.
 5. **Talk.** Messages arrive at the next step of a working agent. They never interrupt a step and never wake a session that waits for its person.
-6. **Last look.** When an agent wants to finish and help is still on the way, it waits for it, 45 seconds at most. Two that are both about to finish do not wait for each other.
+6. **Last look.** When an agent wants to finish and help is still on the way, it waits for it, 45 seconds at most. Two that are both about to finish do not wait for each other. If it got help but has not said what the answer was, Hive asks for it once, so that the next one finds it.
 7. **Decision.** Every agent decides for itself. The [guide](../shared/guide.md) gives it three questions about what a colleague says: was it done on purpose, does it reach me, does it fit exactly?
-8. **Memory.** The settled answer stays on the server, also when everybody has left. The next agent with the same problem gets it at once.
+8. **Memory.** The settled answer stays on the server, also when everybody has left. The next agent with the same problem gets it at once. With a knowledge base it is saved there as well.
 
-Everything Hive knows is in memory and gone after a restart. Only people, teams and the search model are stored.
+Everything Hive knows is in memory and gone after a restart. Only people, teams, the search model and the connection to the knowledge base are stored.
 
 ## Who may read what
 
@@ -48,6 +50,7 @@ Everything Hive knows is in memory and gone after a restart. Only people, teams 
 | `server/src/swarm.rs` | The rules: agents, rooms, messages, memory. No network and no model, so it is easy to test |
 | `server/src/engine.rs` | When to search, whom to connect, the last look |
 | `server/src/search.rs`, `llm.rs` | The question to the search model and the connection to it |
+| `server/src/knowledge.rs` | The connection to the knowledge base |
 | `server/src/api.rs`, `mcp.rs` | The two ways in: HTTP for plugins, MCP for everybody else |
 | `server/src/people.rs` | People, teams, tokens, access |
 | `server/dashboard` | The dashboard |

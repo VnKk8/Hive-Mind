@@ -3,7 +3,7 @@
 [server]
 # Only this PC. Use 0.0.0.0:7420 for other computers; Hive then insists on HTTPS.
 listen = "127.0.0.1:7420"
-# People, teams and the search model are stored here.
+# People, teams, the search model and the knowledge base are stored here.
 data = "data"
 # HTTPS with your own certificate ...
 # tls_cert = "/etc/hive/cert.pem"
@@ -21,3 +21,9 @@ keep_profiles_hours = 24
 # body = { temperature = 0 }
 # parallel = 20
 # timeout_seconds = 25
+
+# Optional: a service that keeps settled answers for good, see docs/KNOWLEDGE.md. You can also enter it on the dashboard.
+# [knowledge]
+# url = "https://knowledge.example.com"
+# api_key = "..."          # better: the environment variable HIVE_KNOWLEDGE_API_KEY
+# teams = { "Team A" = "payments" }   # only if a team has another name there

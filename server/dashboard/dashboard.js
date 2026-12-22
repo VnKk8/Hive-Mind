@@ -292,7 +292,7 @@ async function live() {
   if (location.hash && location.hash !== "#live") return
   const unsolved = data.problems.filter((p) => p.state !== "room").length
   document.title = `${unsolved ? `(${unsolved}) ` : ""}Live, Hive`
-  const s = data.search, open = data.rooms.filter((r) => r.open), working = data.teams.reduce((a, t) => a + t.working, 0), online = data.teams.reduce((a, t) => a + t.sessions, 0)
+  const s = data.search, k = data.knowledge, open = data.rooms.filter((r) => r.open), working = data.teams.reduce((a, t) => a + t.working, 0), online = data.teams.reduce((a, t) => a + t.sessions, 0)
   if (picked && !(picked.kind === "room" ? open.some((r) => r.id === picked.name) : data.teams.some((t) => t.name === picked.name))) picked = null
   const free = data.problems.filter((p) => p.state !== "room"), talked = data.problems.length - free.length
   const alone = free.filter((p) => !picked || (picked.kind === "team" && picked.name === p.team)).sort((a, b) => (b.state === "nobody") - (a.state === "nobody") || b.seconds - a.seconds)
@@ -307,6 +307,7 @@ async function live() {
       online > 0 && (data.problems.length ? [talked && `${many(talked, "problem")} ${talked === 1 ? "is" : "are"} being discussed`, free.length && `${talked ? free.length : many(free.length, "problem")} ${free.length === 1 ? "has" : "have"} no help yet`].filter(Boolean).join(", ") + "." : "No problem is open.")),
     !s.set && el("div", { class: "say bad", role: "status" }, "Hive has no search model yet, so it cannot bring anybody together. ", me.admin ? el("a", { href: "#model" }, "Set the search model") : "Your admin can set one."),
     s.problem && since(s.problem.at) < 900 && say(`The search model has a problem: ${s.problem.text}`),
+    k.problem && since(k.problem.at) < 900 && el("div", { class: "say bad", role: "status" }, `${k.problem.text} Hive goes on without it${k.waiting ? ` and keeps ${many(k.waiting, "answer")} until it works again` : ""}. `, el("a", { href: "#knowledge" }, "See the settings")),
     !data.mine ? el("p", { class: "yours" }, "None of your agents is connected. ", el("a", { href: "#connect" }, "Connect your agent"), online ? "" : ", then your team appears here.")
       : el("p", { class: "yours" }, `You have ${many(data.mine, "agent")} here${own.length ? ` with ${many(own.length, "open problem")}${ownFree ? `, ${ownFree === own.length ? "" : `${ownFree} of them `}without help yet` : ownFree === 0 ? ", and all of them have help" : ""}` : " and no open problem"}. `.replace("open problem, and all of them have help", "open problem, and it has help"), el("a", { href: "#mine" }, "See my agents")),
     online > 0 && el("div", { class: "live" }, el("div", {}, map(data, open), el("p", { class: "soft center" }, picked ? [`Only ${only()} is shown. `, el("button", { class: "quiet", "data-key": "all", onclick: () => pick() }, "Show everything")] : `Each cell is a team${data.teams.some((t) => t.name === me.team) ? ", yours is underlined" : ""}, and each dot is an agent. A full dot is working. ${open.length ? `Honey shows a room, with the number of agents in it. It is a ring until somebody speaks.${open.length > MOST ? ` The map shows ${MOST} of ${open.length} rooms, yours first.` : ""}` : "Honey appears between them as soon as agents meet in a room."}`)),
@@ -316,7 +317,7 @@ async function live() {
         !picked && Math.max(rooms.length, alone.length) > FEW && el("button", { class: "quiet more", "data-key": "more", onclick: () => { whole = !whole; seen = ""; live() } }, whole ? "Show less" : `Show all ${many(rooms.length + alone.length, "entry", "entries")}`))),
     results(data.results),
     el("h2", {}, picked ? `What just happened, only ${only()}` : "What just happened"), events.length ? log(events) : el("p", { class: "soft" }, "Nothing yet."),
-    s.set && el("p", { class: "soft foot" }, `Search model: ${many(s.calls, "request")} and ${s.tokens.toLocaleString()} tokens since the server started${s.usual_ms ? `, usually ${(s.usual_ms / 1000).toFixed(1)} s each` : ""}${s.failed ? `, ${s.failed} failed` : ""}.`)))
+    s.set && el("p", { class: "soft foot" }, `Search model: ${many(s.calls, "request")} and ${s.tokens.toLocaleString()} tokens since the server started${s.usual_ms ? `, usually ${(s.usual_ms / 1000).toFixed(1)} s each` : ""}${s.failed ? `, ${s.failed} failed` : ""}.`), k.set && k.asked !== undefined && el("p", { class: "soft foot" }, `Knowledge base: ${written(k)}`)))
 }
 
 // ---- my agents: only the person themselves sees this page
@@ -357,6 +358,7 @@ async function mine() {
 // ---- answers: what Hive would tell the next agent anyway
 
 let wanted = "", order = "newest"
+const kept = (a) => a.saved ? `It is in the knowledge base as entry ${a.entry}.` : a.saved === false ? "It is not in the knowledge base yet." : "It is only here, not in the knowledge base."
 /** Shows where the words one is looking for stand in a text. */
 function marked(text, words) {
   if (!words.length) return text
@@ -364,20 +366,20 @@ function marked(text, words) {
   return parts.map((p, i) => i % 2 ? el("mark", {}, p) : p)
 }
 async function answers() {
-  const { answers: all } = await api("/v1/answers")
+  const { answers: all, knowledge } = await api("/v1/answers")
   if (location.hash !== "#answers") return
   const box = el("div", {}), count = el("p", { class: "soft", role: "status" })
   const find = el("input", { type: "search", value: wanted, "data-key": "find", placeholder: "A word from the problem or the answer", oninput: () => { wanted = find.value; fill() } })
   const by = el("select", { "data-key": "order", onchange: () => { order = by.value; fill() } }, [["newest", "Newest first"], ["used", "Most helpful first"]].map(([v, t]) => el("option", { value: v, selected: v === order }, t)))
-  const remove = async (a) => { if (await confirmed("Hive forgets this answer. Do this if it is wrong or out of date.", "Remove the answer")) { await doing(() => api(`/v1/answers/${a.id}`, "DELETE"), "Removed"); seen = ""; answers() } }
+  const remove = async (a) => { if (await confirmed(knowledge && a.saved ? "Hive forgets this answer and tells the knowledge base that it is wrong. There it is marked as doubtful until a person decides." : "Hive forgets this answer. Do this if it is wrong or out of date.", "Remove the answer")) { await doing(() => api(`/v1/answers/${a.id}`, "DELETE"), "Removed"); seen = ""; answers() } }
   const fill = () => {
     const words = wanted.trim().split(/\s+/).filter(Boolean), text = (a) => [a.about, a.answer, a.team, a.project, ...a.rests_on].join(" ").toLowerCase()
     const fits = all.filter((a) => words.every((w) => text(a).includes(w.toLowerCase()))).sort((a, b) => (order === "used" ? b.used - a.used : 0) || b.at - a.at)
     count.textContent = words.length ? `${fits.length} of ${many(all.length, "answer")}` : many(all.length, "answer")
-    box.replaceChildren(fits.length ? el("ul", { class: "answers" }, fits.map((a) => el("li", {}, el("p", { class: "about" }, marked(a.about, words)), el("p", { class: "lead" }, marked(a.answer, words)), a.rests_on.length > 0 && el("p", { class: "soft" }, marked(`Because of ${a.rests_on.join(" and ")}`, words)),
-      el("p", { class: "soft foot" }, marked(`${a.team}, ${a.project}`, words), `, ${since(a.at) < 60 ? "just now" : `${long(since(a.at))} ago`}. ${a.used ? `Has helped ${a.used === 1 ? "once" : `${a.used} times`} since.` : "Nobody else has needed it yet."} `, (me.admin || me.team === a.team) && el("button", { class: "quiet danger", "data-key": `remove-${a.id}`, onclick: () => remove(a) }, "Remove"))))) : el("p", { class: "soft" }, all.length ? "No answer fits these words." : "No problem has been settled yet. When an agent settles one, the answer stays here and helps the next one."))
+    box.replaceChildren(fits.length ? el("ul", { class: "answers" }, fits.map((a) => el("li", {}, el("p", { class: "about" }, marked(a.about, words)), el("p", { class: "lead" }, marked(a.answer, words)), a.rests_on.length > 0 && el("p", { class: "soft" }, marked(`Colleagues said: ${a.rests_on.join(" / ")}`, words)),
+      el("p", { class: "soft foot" }, marked(`${a.team}, ${a.project}`, words), `, ${since(a.at) < 60 ? "just now" : `${long(since(a.at))} ago`}. ${a.used ? `Has helped ${a.used === 1 ? "once" : `${a.used} times`} since.` : "Nobody else has needed it yet."} ${knowledge ? kept(a) : ""} `, (me.admin || me.team === a.team) && el("button", { class: "quiet danger", "data-key": `remove-${a.id}`, onclick: () => remove(a) }, "Remove"))))) : el("p", { class: "soft" }, all.length ? "No answer fits these words." : "No problem has been settled yet. When an agent settles one, the answer stays here and helps the next one."))
   }
-  redraw(all, () => { show(title("What Hive has learned", "Every settled problem stays here and reaches the next agent that runs into it, until the server restarts."), all.length > 1 && [el("div", { class: "row" }, el("label", { class: "find" }, "Find", find), el("label", {}, "Order", by)), count], box); fill() })
+  redraw({ all, knowledge }, () => { show(title("What Hive has learned", `${knowledge ? "Every settled problem reaches the next agent that runs into it. This page forgets it when the server restarts, the knowledge base keeps it." : "Every settled problem stays here and reaches the next agent that runs into it, until the server restarts."}`), all.length > 1 && [el("div", { class: "row" }, el("label", { class: "find" }, "Find", find), el("label", {}, "Order", by)), count], box); fill() })
 }
 
 // ---- connect
@@ -461,9 +463,34 @@ async function model(note) {
     el("form", { class: "tall", onsubmit: async (e) => { e.preventDefault(); try { await api("/v1/admin/llm", "PUT", input()); await model(say("Saved.", true)) } catch (x) { out.replaceChildren(say(x.message)) } } }, el("label", {}, "Address", url), el("label", {}, "Model name", name), el("label", {}, "API key", key), el("div", {}, !d.fixed && el("button", {}, "Save"), " ", test)), out)
 }
 
+// ---- knowledge base
+
+const written = (k) => `asked ${k.asked === 1 ? "once" : `${k.asked} times`}, found something ${k.found === 1 ? "once" : `${k.found} times`}. ${many(k.saved, "answer")} saved, ${k.confirmed} confirmed that were there already${k.waiting ? `, ${k.waiting} waiting` : ""}.`
+
+async function knowledge(note) {
+  const d = await api("/v1/admin/knowledge"), k = d.state
+  const url = el("input", { type: "url", required: true, value: d.url ?? "", placeholder: "https://knowledge.example.com", disabled: d.fixed }), key = el("input", { type: "password", autocomplete: "off", required: !d.has_key, disabled: d.fixed, placeholder: d.has_key ? "Stored. Leave empty to keep it." : "" })
+  const teams = d.teams.map((t) => [t.name, el("input", { value: t.there ?? "", placeholder: t.usual ?? "Please fill in", disabled: d.fixed, "aria-label": `Name of ${t.name} in the knowledge base`, autocapitalize: "none", spellcheck: "false" })])
+  const input = () => ({ url: url.value, api_key: key.value, keep_key: d.has_key && !key.value, teams: Object.fromEntries(teams.map(([name, box]) => [name, box.value])) }), out = el("div", {}, note ?? "")
+  const test = el("button", { type: "button", class: "quiet", onclick: async () => {
+    test.disabled = true; out.replaceChildren(el("p", { class: "say", role: "status" }, "Asking the knowledge base…"))
+    try { const r = await api("/v1/admin/knowledge/test", "POST", d.fixed ? null : input()); out.replaceChildren(say(r.text, r.ok)) } catch (x) { out.replaceChildren(say(x.message)) }
+    test.disabled = false
+  } }, "Test")
+  const remove = async () => { if (!(await confirmed("Hive does not ask it any more and saves nothing there. What is saved there stays there.", "Disconnect"))) return; try { await api("/v1/admin/knowledge", "DELETE"); await knowledge(say("Disconnected.", true)) } catch (x) { out.replaceChildren(say(x.message)) } }
+  show(...title("Knowledge base", "A place where answers stay for good, also when the Hive server restarts. Hive asks it when a check fails and saves there what was settled. You do not need one: without it, or while it is away, Hive works on its own."),
+    d.fixed && el("p", { class: "say" }, "The knowledge base is set in the configuration of the server, so it cannot be changed here."),
+    el("form", { class: "tall", onsubmit: async (e) => { e.preventDefault(); try { await api("/v1/admin/knowledge", "PUT", input()); await knowledge(say("Saved. Press Test to see whether it works for every team.", true)) } catch (x) { out.replaceChildren(say(x.message)) } } },
+      el("label", {}, "Address", url), el("label", {}, "Key", key),
+      el("h2", {}, "What your teams are called there"), el("p", { class: "soft" }, "Leave a field empty if the grey name in it is right."),
+      el("table", { class: "names" }, el("tbody", {}, teams.map(([name, box]) => el("tr", {}, el("td", {}, name), el("td", {}, box))))),
+      el("div", {}, !d.fixed && el("button", {}, "Save"), " ", (d.url || !d.fixed) && test, " ", d.url && !d.fixed && el("button", { type: "button", class: "quiet danger", onclick: remove }, "Disconnect"))), out,
+    k.set && [k.problem && say(k.problem.text), el("p", { class: "soft foot" }, `Since the server started: ${written(k)}`)])
+}
+
 // ---- which page
 
-const pages = { live, mine, answers, connect, people, model }, NAMES = { live: "Live", mine: "My agents", answers: "Answers", connect: "Connect", people: "People", model: "Search model" }
+const pages = { live, mine, answers, connect, people, model, knowledge }, NAMES = { live: "Live", mine: "My agents", answers: "Answers", connect: "Connect", people: "People", model: "Search model", knowledge: "Knowledge base" }
 
 /** Old numbers must not look like new ones. */
 let last = Date.now()
@@ -484,7 +511,7 @@ async function route() {
   if (!me) return door()
   document.querySelector("#who").textContent = `${me.name}, ${me.team}`
   for (const a of document.querySelectorAll("[data-admin]")) a.hidden = !me.admin
-  const at = pages[location.hash.slice(1)] && (me.admin || !["#people", "#model"].includes(location.hash)) ? location.hash.slice(1) : "live"
+  const at = pages[location.hash.slice(1)] && (me.admin || !["#people", "#model", "#knowledge"].includes(location.hash)) ? location.hash.slice(1) : "live"
   for (const a of document.querySelectorAll("nav a")) a.hash === `#${at}` ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current")
   if (location.hash !== `#${at}`) history.replaceState(null, "", `#${at}`) // a page that is not for this person
   document.title = `${NAMES[at]}, Hive`
