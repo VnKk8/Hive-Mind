@@ -237,7 +237,7 @@ async fn the_answer_stays_when_everybody_has_left() {
     let c = l.join("C", &["other"]);
     l.fail(&c, "fee too", "x");
     l.quiet(&[&c]).await;
-    has(&l.inbox(&c), &["Hive remembers from an earlier room", "Settled: The check is outdated.", "It rests on: B team: fee rule: 20"]);
+    has(&l.inbox(&c), &["Hive remembers from an earlier room", "Settled: The check is outdated.", "Colleagues said: B team: fee rule: 20"]);
 }
 
 #[tokio::test]
@@ -353,6 +353,26 @@ async fn whoever_finishes_with_help_but_without_an_answer_is_asked_for_it_once()
     l.read(&a, 5);
     // It was not its problem.
     assert!(!l.hive.last_look(&b, long).await.0.iter().any(|m| m.text.contains("Not settled")));
+}
+
+#[tokio::test]
+async fn a_full_memory_forgets_the_oldest_answer() {
+    let l = lab(Script::default());
+    let (a, b) = (l.join("A", &["own"]), l.join("B", &["rule"]));
+    let start = Instant::now();
+    l.hive.with(|s| {
+        for i in 0..200u64 {
+            let now = start + Duration::from_secs(600 * i);
+            let keys = s.failed(&a, &[(format!("check {i}"), format!("text {i}"))], now);
+            s.gather(&a, &keys[0], &[Hit { card: b.clone(), kind: Kind::Knows, text: "rule".into(), sure: true }], now);
+            s.solved(&a, &format!("r{}", i + 1), &format!("answer {i}."), now).unwrap();
+        }
+        let now = start + Duration::from_secs(600 * 200);
+        s.share(&a, std::slice::from_ref(&b), now);
+        s.solved(&a, "r201", "We split the work.", now).unwrap();
+        let all = s.answers(None)["answers"].as_array().unwrap().clone();
+        assert_eq!((all.len(), &all[0]["answer"], &all[199]["answer"]), (200, &json!("We split the work."), &json!("answer 1.")));
+    });
 }
 
 #[tokio::test]

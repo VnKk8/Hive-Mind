@@ -209,6 +209,8 @@ impl Config {
         let (url, key, teams) = (var("HIVE_KNOWLEDGE_URL"), var("HIVE_KNOWLEDGE_API_KEY"), var("HIVE_KNOWLEDGE_TEAMS"));
         if let Some(url) = url {
             self.knowledge.get_or_insert(Knowledge { url: String::new(), api_key: String::new(), teams: BTreeMap::new() }).url = url
+        } else if key.is_some() && self.knowledge.is_none() {
+            return Err("HIVE_KNOWLEDGE_API_KEY is set, but HIVE_KNOWLEDGE_URL is missing.".into());
         }
         if let Some(k) = &mut self.knowledge {
             if let Some(v) = key {
@@ -273,6 +275,7 @@ mod tests {
         };
         assert!(with(&[]).unwrap().is_none());
         assert!(with(&[("HIVE_KNOWLEDGE_URL", "http://know:8100")]).unwrap_err().contains("key"));
+        assert!(with(&[("HIVE_KNOWLEDGE_API_KEY", "k")]).unwrap_err().contains("HIVE_KNOWLEDGE_URL is missing"));
         assert!(with(&[("HIVE_KNOWLEDGE_URL", "know:8100"), ("HIVE_KNOWLEDGE_API_KEY", "k")]).unwrap_err().contains("http"));
         let all = [("HIVE_KNOWLEDGE_URL", "http://know:8100/v1/"), ("HIVE_KNOWLEDGE_API_KEY", "secret"), ("HIVE_KNOWLEDGE_TEAMS", "Team A=payments, Ж = zh,")];
         let k = with(&all).unwrap().unwrap();

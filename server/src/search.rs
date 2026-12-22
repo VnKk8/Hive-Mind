@@ -49,13 +49,13 @@ pub struct Hit {
 /// Per agent and problem key.
 pub type Hits = HashMap<(String, String), Vec<Hit>>;
 
-/// What a new answer is to those that are known already. The number is the place in their list.
+/// What a new answer is to those that are known already. The numbers are places in their list.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Verdict {
     /// Says what this one says, in other words.
     Same(usize),
-    /// Cannot be true together with this one.
-    Contradicts(usize),
+    /// Cannot be true together with these.
+    Contradicts(Vec<usize>),
     New,
 }
 
@@ -235,17 +235,20 @@ New: {new}
 - "contradicts": they answer the same thing, and if the new one is right, the known one must be wrong.
 - "new": anything else, also if it is about the same page or the same check. Another reason, another amount or another time is new, as long as the known one can still be right for its own case.
 
-Reply with only JSON, "why" with at most 15 words: {{"answer": {{"why": "", "verdict": "same" | "contradicts" | "new", "number": <number of the known one, or null>}}}}"#,
+Reply with only JSON, "why" with at most 15 words: {{"answer": {{"why": "", "verdict": "same" | "contradicts" | "new", "numbers": [<the known one that says the same, or every known one it contradicts>]}}}}"#,
         known.join("\n")
     )
 }
 
 fn read_verdict(answer: &Value, known: usize) -> Verdict {
     let a = &answer["answer"];
-    let at = a["number"].as_u64().or_else(|| a["number"].as_str()?.trim().parse().ok()).map(|n| n as usize).filter(|n| (1..=known).contains(n));
-    match (a["verdict"].as_str(), at) {
-        (Some("same"), Some(n)) => Verdict::Same(n - 1),
-        (Some("contradicts"), Some(n)) => Verdict::Contradicts(n - 1),
+    let number = |n: &Value| n.as_u64().or_else(|| n.as_str()?.trim().parse().ok()).map(|n| n as usize).filter(|n| (1..=known).contains(n));
+    let one = |v: &Value| v.as_array().map_or_else(|| number(v).into_iter().collect(), |all| all.iter().filter_map(number).collect::<Vec<_>>());
+    let mut at: Vec<usize> = one(&a["numbers"]).into_iter().chain(one(&a["number"])).map(|n| n - 1).collect();
+    at.dedup();
+    match (a["verdict"].as_str(), at.first()) {
+        (Some("same"), Some(first)) => Verdict::Same(*first),
+        (Some("contradicts"), Some(_)) => Verdict::Contradicts(at),
         _ => Verdict::New,
     }
 }
@@ -380,7 +383,8 @@ mod tests {
         }
         let read = |v: Value| read_verdict(&json!({ "answer": v }), 2);
         assert_eq!(read(json!({ "verdict": "same", "number": 2 })), Verdict::Same(1));
-        assert_eq!(read(json!({ "verdict": "contradicts", "number": "1" })), Verdict::Contradicts(0));
+        assert_eq!(read(json!({ "verdict": "contradicts", "numbers": ["1", 2, 9] })), Verdict::Contradicts(vec![0, 1]));
+        assert_eq!(read(json!({ "verdict": "contradicts", "numbers": [] })), Verdict::New);
         for v in [
             json!({ "verdict": "same", "number": 3 }),
             json!({ "verdict": "same", "number": 0 }),

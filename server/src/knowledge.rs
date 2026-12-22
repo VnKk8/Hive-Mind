@@ -17,6 +17,8 @@ const SAVE: Duration = Duration::from_secs(20);
 const REST: Duration = Duration::from_secs(30);
 const TEXT: usize = 900;
 const FEW: usize = 5;
+/// So many searches at the same time. When a whole test environment fails, the others wait for their turn instead of running into the time limit together.
+const AT_ONCE: usize = 8;
 
 /// Something that is known there.
 #[derive(Debug, Clone)]
@@ -96,12 +98,13 @@ struct Connection {
 
 pub struct Client {
     connection: RwLock<Option<Arc<Connection>>>,
+    turns: tokio::sync::Semaphore,
     pub usage: Mutex<Usage>,
 }
 
 impl Client {
     pub fn new(settings: Option<Knowledge>) -> Self {
-        let client = Self { connection: RwLock::new(None), usage: Mutex::default() };
+        let client = Self { connection: RwLock::new(None), turns: tokio::sync::Semaphore::new(AT_ONCE), usage: Mutex::default() };
         client.set(settings);
         client
     }
@@ -123,6 +126,11 @@ impl Client {
         self.connection.read().unwrap().is_some()
     }
 
+    /// Whether it makes sense to ask it now.
+    pub fn is_ready(&self) -> bool {
+        self.connection.read().unwrap().as_ref().is_some_and(|c| c.rests_until.lock().unwrap().is_none_or(|until| Instant::now() >= until))
+    }
+
     /// What it is called there.
     pub fn team(&self, name: &str) -> Option<String> {
         self.settings()?.team(name)
@@ -130,6 +138,7 @@ impl Client {
 
     /// What this team may know about it, the best first.
     pub async fn search(&self, team: &str, question: &str) -> Result<Vec<Entry>, Fault> {
+        let _turn = self.turns.acquire().await;
         let answer = self.call(Method::POST, "/v1/search", team, Some(json!({ "question": question, "limit": FEW })), ASK).await?;
         let found: Vec<Entry> = answer["entries"].as_array().into_iter().flatten().filter(|e| e["kind"] != "question").filter_map(read).take(FEW).collect();
         let mut usage = self.usage.lock().unwrap();
@@ -163,6 +172,17 @@ impl Client {
         Ok(())
     }
 
+    /// The version of an entry as it is now, and whether it is doubtful. None: it is gone.
+    pub async fn standing(&self, team: &str, id: u64) -> Result<Option<(String, bool)>, Fault> {
+        match self.call(Method::GET, &format!("/v1/entries/{id}"), team, None, ASK).await {
+            Ok(e) if e["removed_at"].is_null() && e["replaced_by"].is_null() => {
+                Ok(Some((e["wording"].as_str().unwrap_or_default().into(), e["state"] == "doubtful")))
+            }
+            Ok(_) | Err(Fault::Refused(404, _)) => Ok(None),
+            Err(f) => Err(f),
+        }
+    }
+
     /// Whether the key may speak for this team. Leaves no trace there.
     pub async fn try_team(&self, team: &str) -> Result<(), Fault> {
         self.call(Method::GET, "/v1/entries?about=hive:test", team, None, ASK).await.map(|_| ())
@@ -186,6 +206,8 @@ impl Client {
         let Some(there) = connection.settings.team(team) else {
             return Err(self.note(team, Fault::Denied(format!("Nobody has said what the team {team} is called in the knowledge base."))));
         };
+        // Of these two only the status counts.
+        let only_status = path.ends_with("/proofs") || path.starts_with("/v1/entries?");
         let away = |text: String| {
             *connection.rests_until.lock().unwrap() = Some(Instant::now() + REST);
             self.note("", Fault::Away(text))
@@ -202,7 +224,13 @@ impl Client {
         }
         let response = match request.send().await {
             Ok(r) => r,
-            Err(e) => return Err(away(if e.is_timeout() && !e.is_connect() { slow() } else { "The knowledge base cannot be reached.".into() })),
+            Err(e) => {
+                return Err(away(if e.is_timeout() && !e.is_connect() {
+                    slow()
+                } else {
+                    "The Hive server cannot reach the knowledge base. Is the address right, as seen from the server? A certificate of your company has to be known to the server too, see docs/KNOWLEDGE.md.".into()
+                }));
+            }
         };
         let status = response.status().as_u16();
         let answer = match response.bytes().await {
@@ -210,17 +238,27 @@ impl Client {
             Err(e) => return Err(away(if e.is_timeout() { slow() } else { "The answer of the knowledge base broke off.".into() })),
         };
         let why = answer.as_ref().and_then(|a| a["error"].as_str()).map(|t| format!(": {}", clean(t, 200))).unwrap_or_default();
+        let broke = || format!("The knowledge base has a problem of its own (status {status}){why}.");
         match (status, answer) {
-            (200..=299, Some(a)) => {
+            (200..=299, a) if a.is_some() || only_status => {
                 let mut usage = self.usage.lock().unwrap();
                 usage.problems.remove("");
                 usage.problems.remove(team);
-                Ok(a)
+                Ok(a.unwrap_or_default())
             }
-            (408 | 429 | 500.., _) => Err(away(format!("The knowledge base has a problem of its own (status {status}){why}."))),
+            // It works, but it cannot do this one thing.
+            (500, Some(a)) if a["error"].is_string() => {
+                self.note(team, Fault::Away(broke()));
+                Err(Fault::Refused(500, broke()))
+            }
+            (408 | 429 | 500.., _) => Err(away(broke())),
             (401, _) => Err(self.note("", Fault::Denied(format!("The knowledge base refused the key{why}.")))),
-            (403, _) => Err(self.note(team, Fault::Denied(format!("The knowledge base does not let Hive speak for {team}, there called {there}{why}.")))),
-            (404, Some(a)) if a["error"].is_string() && path.ends_with("/proofs") => Err(Fault::Refused(404, a["error"].as_str().unwrap_or_default().into())),
+            (403, Some(a)) if a["error"].is_string() => {
+                Err(self.note(team, Fault::Denied(format!("The knowledge base does not let Hive speak for {team}, there called {there}{why}."))))
+            }
+            (404, Some(a)) if a["error"].is_string() && path.starts_with("/v1/entries/") => {
+                Err(Fault::Refused(404, a["error"].as_str().unwrap_or_default().into()))
+            }
             (400..=499, Some(a)) if status != 404 && a["error"].is_string() => Err(Fault::Refused(status, clean(a["error"].as_str().unwrap_or_default(), 200))),
             _ => Err(self.note("", Fault::Denied(format!("There is no knowledge base at this address (status {status}).")))),
         }
@@ -239,6 +277,10 @@ fn read(e: &Value) -> Option<Entry> {
     let text = |v: &Value, most| v.as_str().map(|t| clean(t, most)).unwrap_or_default();
     let words = text(&e["text"], TEXT);
     (!words.is_empty() && e["state"].as_str().is_none_or(|s| matches!(s, "valid" | "doubtful"))).then_some(())?;
+    let names =
+        |v: &Value| v.as_str().map_or_else(|| v.as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join(" or "), Into::into);
+    let only = e["applies_to"].as_object().into_iter().flatten().map(|(k, v)| format!("{k} {}", names(v))).collect::<Vec<_>>().join(", ");
+    let words = if only.is_empty() { words } else { format!("Only for {}: {words}", clean(&only, 200)) };
     Some(Entry {
         id: e["id"].as_u64()?,
         text: words,

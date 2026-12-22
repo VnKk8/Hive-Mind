@@ -170,6 +170,7 @@ async fn serve(config: Config) -> Result<(), String> {
             every.tick().await;
             hive.with(|s| s.tidy(Instant::now()));
             tokio::spawn(hive.clone().keep());
+            tokio::spawn(hive.clone().catch_up());
         }
     });
     let handle = axum_server::Handle::new();
