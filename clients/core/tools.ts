@@ -6,10 +6,10 @@ export const tools = [
     name: "hive_profile",
     description: "Write or replace your profile, so that others can find you. Do it as soon as you have read your material.",
     properties: {
-      working_on: text("One sentence: what you test and for whom."),
+      working_on: text("One sentence: what you work on and for whom."),
       learned: {
         type: "array", items: { type: "string" }, maxItems: 10,
-        description: "What you know that an agent outside your task could run into: every decision, change, known bug and finding, each in one sentence. Say who or what each one covers and who else has to act on it, as your material says it, neither wider nor narrower.",
+        description: "What you know that an agent outside your task could run into: every decision, change, known bug and finding. Each fact is a line of its own, in one sentence: never put several into one line. Say who or what each one covers and who else has to act on it, as your material says it, neither wider nor narrower.",
       },
     },
   },

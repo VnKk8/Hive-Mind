@@ -531,11 +531,25 @@ async fn limits_and_missing_profile() {
     l.hive.failed(&a, &many);
     l.quiet(&[&a]).await;
     assert_eq!(l.hive.with(|s| s.asker(&a, &(0..99).map(|i| format!("p{i}")).collect::<Vec<_>>()).unwrap().troubles.len()), 10);
-    has(&l.inbox(&a), &["You have no profile yet"]);
+    // The plugins remind their agent themselves. A second reminder from here could arrive when it is no longer true.
+    assert!(!l.inbox(&a).contains("no profile"));
     let sent = (0..40).filter(|_| l.tool(&a, "hive_ask", json!({ "text": "hello?" })).starts_with("SENT")).count();
     assert_eq!(sent, 30);
     has(&l.tool(&a, "hive_boss", json!({})), &["There is no such tool"]);
     has(&l.tool(&a, "hive_profile", json!({})), &["NOT SAVED"]);
+}
+
+#[tokio::test]
+async fn an_agent_hears_which_facts_were_not_kept() {
+    let l = lab(Script::default());
+    let a = l.join("A", &[]);
+    let save = |learned: serde_json::Value| l.tool(&a, "hive_profile", json!({ "working_on": "fees", "learned": learned }));
+    assert_eq!(save(json!(["the fee is 20", "x".repeat(400)])), "SAVED.");
+    let long = format!("{}the fee is 20; {}", "rows A to T are on the plan; ".repeat(13), "since May a refund takes two days");
+    let told = save(json!(["one", long]));
+    has(&told, &["SAVED. ", "line 2 ", "400 characters", "each fact in a line of its own"]);
+    assert!(!told.contains("two days"), "it shows where the line was cut: {told}");
+    has(&save(json!((0..12).map(|i| format!("fact {i}")).collect::<Vec<_>>())), &["SAVED. ", "first 10 lines"]);
 }
 
 #[tokio::test]

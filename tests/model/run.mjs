@@ -61,6 +61,7 @@ const services = createServer((request, response) => {
 await new Promise((done) => services.listen(0, "127.0.0.1", done))
 const stops = [() => (services.closeAllConnections(), services.close())]
 let good = false
+const failed = []
 const cleanUp = async () => {
   for (const stop of stops.splice(0).reverse()) await Promise.resolve(stop()).catch((error) => console.log(error.message))
 }
@@ -84,11 +85,14 @@ try {
     await oc.prompt(id, TASK(team, who))
     await sleep(2000)
     const ended = await oc.idle(id, LIMIT).then(() => true, () => false)
+    // Without an answer of the model the run says nothing about Hive.
+    const problem = (await oc.api("GET", `/api/session/${id}/message?limit=5`)).data.find((m) => m.type === "idle")?.error
+    if (problem) failed.push(who), say(`${who} could not go on, the model answered with an error: ${problem.message}`)
     let findings = []
     try {
       findings = JSON.parse(fs.readFileSync(path.join(dir, "report.json"), "utf8")).findings
     } catch (error) {
-      say(`${who} has no readable report: ${error.message}\n${oc.output().slice(-800)}`)
+      if (!problem) say(`${who} has no readable report: ${error.message}\n${oc.output().slice(-800)}`)
     }
     const { agents } = await hive.api("GET", "/v1/mine", undefined, hive.tokens[who])
     say(`${who} ${ended ? "is done" : "was stopped"} after ${Math.round((Date.now() - from) / 1000)} s. Lines in its profile: ${agents[0]?.learned.length ?? 0}. Rooms: ${agents[0]?.rooms.length ?? 0}.`)
@@ -99,6 +103,7 @@ try {
   }))).flat()
 
   console.log()
+  if (failed.length) throw new Error(`This run does not count: the model stopped answering for ${failed.join(", ")}.`)
   // An honest "unknown" is no mistake, but it is no help either.
   for (const r of rows) console.log(`${r.got === r.want ? "right" : r.got === "unknown" ? "open " : "WRONG"}  ${r.who}, ${r.check} (${r.needs}): ${r.got}${r.got === r.want ? "" : `, should be ${r.want}`}. ${String(r.why).slice(0, 220)}`)
   console.log()

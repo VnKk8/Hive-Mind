@@ -31,9 +31,9 @@ pub struct Tools {
 
 #[derive(Deserialize, JsonSchema)]
 struct ProfileInput {
-    /// One sentence: what you test and for whom.
+    /// One sentence: what you work on and for whom.
     working_on: String,
-    /// What you know that an agent outside your task could run into: every decision, change, known bug and finding, each in one sentence. Say who or what each one covers and who else has to act on it, as your material says it, neither wider nor narrower.
+    /// What you know that an agent outside your task could run into: every decision, change, known bug and finding. Each fact is a line of its own, in one sentence: never put several into one line. Say who or what each one covers and who else has to act on it, as your material says it, neither wider nor narrower.
     learned: Vec<String>,
 }
 #[derive(Deserialize, JsonSchema)]
@@ -136,7 +136,9 @@ impl Tools {
         }
         self.hive.failed(&id, &checks);
         let next = "SENT. Hive is looking for agents who know about it. Go on with your work. Before you write down why a check failed, call hive_messages with wait_seconds 45.";
-        Ok([next.into(), self.read(&id)].into_iter().filter(|t: &String| !t.is_empty()).collect::<Vec<_>>().join("\n\n"))
+        let blank =
+            if self.hive.with(|s| s.has_profile(&id)) { "" } else { "You have no profile yet, so nobody can find you. Write it now with hive_profile." };
+        Ok([next.into(), blank.into(), self.read(&id)].into_iter().filter(|t: &String| !t.is_empty()).collect::<Vec<_>>().join("\n\n"))
     }
 
     #[tool(

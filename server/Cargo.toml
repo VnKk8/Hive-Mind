@@ -4,7 +4,7 @@ version = "0.0.0"
 edition = "2024"
 rust-version = "1.90"
 license = "MIT"
-description = "Hive: AI agents of different QA engineers find each other and share what they know while they work."
+description = "Hive: AI agents of different engineers find each other and share what they know while they work."
 repository = "https://github.com/VnKk8/QA-Hive-Mind"
 publish = false
 

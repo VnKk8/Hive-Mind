@@ -228,24 +228,24 @@ impl Hive {
                 };
                 let saved = self.with(|s| {
                     s.profile(me, &text("working_on"), &learned)
-                        .map(|added| if added.is_empty() && !s.has_new_work(me) { None } else { s.news(me, added, now) })
+                        .map(|(added, lost)| (if added.is_empty() && !s.has_new_work(me) { None } else { s.news(me, added, now) }, lost))
                 });
-                saved.map(|when| {
+                saved.map(|(when, lost)| {
                     if let Some(wait) = when {
                         tokio::spawn(self.clone().announce(me.into(), wait));
                     }
-                    "SAVED."
+                    format!("SAVED.{lost}")
                 })
             }
             "hive_ask" => self.with(|s| s.ask(me, &text("text"), now)).map(|key| {
                 self.start(me, vec![key]);
-                "SENT. Whoever may know is brought into a room with you. Keep working, answers arrive on their own."
+                "SENT. Whoever may know is brought into a room with you. Keep working, answers arrive on their own.".into()
             }),
-            "hive_say" => self.with(|s| s.say(me, &text("room"), &text("text"), now)).map(|()| "SENT."),
-            "hive_solved" => self.with(|s| s.solved(me, &text("room"), &text("answer"), now)).map(|()| "SENT. Hive keeps the answer for the next one."),
+            "hive_say" => self.with(|s| s.say(me, &text("room"), &text("text"), now)).map(|()| "SENT.".into()),
+            "hive_solved" => self.with(|s| s.solved(me, &text("room"), &text("answer"), now)).map(|()| "SENT. Hive keeps the answer for the next one.".into()),
             _ => Err(format!("There is no such tool. Tools: {}.", TOOLS.join(", "))),
         };
-        done.map_or_else(|e| e, Into::into)
+        done.unwrap_or_else(|e| e)
     }
 
     /// Before an agent finishes: is help still on the way? Returns as soon as there is something to read or nothing left to wait for.

@@ -14,6 +14,8 @@ use std::{
 
 pub const TEXT: usize = 600;
 const LEARNED: usize = 10;
+/// One fact fits easily. Several facts in one line are hard to find and hard to quote.
+const LINE: usize = 400;
 const OPEN_TROUBLES: usize = 10;
 const POSTS_PER_HOUR: usize = 30;
 const REMEMBERED: usize = 200;
@@ -487,11 +489,30 @@ impl Swarm {
         all
     }
 
-    /// Returns what is new, because somebody may have been waiting for exactly that.
-    pub fn profile(&mut self, id: &str, working_on: &str, learned: &[String]) -> Result<Vec<String>, String> {
+    /// Returns what is new, because somebody may have been waiting for exactly that, and tells the agent what was not kept.
+    pub fn profile(&mut self, id: &str, working_on: &str, learned: &[String]) -> Result<(Vec<String>, String), String> {
         let s = self.sessions.get_mut(id).ok_or("NOT SAVED: unknown session.")?;
-        let learned: Vec<String> =
-            learned.iter().flat_map(|l| l.split(" | ")).take(200).map(|l| clean(l, 400)).filter(|l| !l.is_empty()).take(LEARNED).collect();
+        let (mut lines, mut lost) = (vec![], String::new());
+        for (n, line) in learned.iter().enumerate().flat_map(|(n, l)| l.split(" | ").map(move |l| (n + 1, l))).take(200) {
+            let all = clean(line, usize::MAX);
+            let kept = all.chars().take(LINE).collect::<String>().trim_end().to_string();
+            if kept.is_empty() {
+                continue;
+            }
+            if lines.len() == LEARNED {
+                lost += &format!(" Only the first {LEARNED} lines are kept.");
+                break;
+            }
+            if all.len() > kept.len() {
+                let end: String = kept.chars().skip(kept.chars().count() - 40).collect();
+                lost += &format!(" The end of line {n} is lost: a line holds {LINE} characters, so it stops at \"{end}\".")
+            }
+            lines.push(kept)
+        }
+        if !lost.is_empty() {
+            lost += " Write your profile again, with each fact in a line of its own and the most useful ones first."
+        }
+        let learned = lines;
         let working_on = clean(working_on, 300);
         if learned.is_empty() && working_on.is_empty() {
             return Err("NOT SAVED: empty.".into());
@@ -514,7 +535,11 @@ impl Swarm {
         for id in empty {
             self.forget(&id)
         }
-        Ok(added)
+        Ok((added, lost))
+    }
+
+    pub fn has_profile(&self, id: &str) -> bool {
+        self.sessions.get(id).is_some_and(|s| s.profile.is_some())
     }
 
     /// When to compare these new lines with the open problems of others. None: a comparison that will include them is on its way.
@@ -590,11 +615,8 @@ impl Swarm {
             self.open_case(id, &key, false, now)
         }
         if !fresh.is_empty() {
-            let (team, blank) = self.sessions.get(id).map(|s| (s.team.clone(), s.profile.is_none())).expect("there");
-            self.note("check failed", None, vec![team]);
-            if blank {
-                self.tell(id, None, "[Hive] You have no profile yet, so nobody can find you. Write it now with hive_profile.".into(), [])
-            }
+            let team = self.sessions.get(id).expect("there").team.clone();
+            self.note("check failed", None, vec![team])
         }
         fresh
     }

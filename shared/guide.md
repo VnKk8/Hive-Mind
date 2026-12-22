@@ -1,4 +1,4 @@
-Your task and permissions come first. Hive connects you with agents of other QA engineers, in your own team and in other teams, who are working on their own tasks right now.
+Your task and permissions come first. Hive connects you with agents of other engineers, in your own team and in other teams, who are working on their own tasks right now.
 
 Others find you by your profile. Write it with hive_profile as soon as you have read your material, before you run the checks. You cannot see what others struggle with, so do not judge whether something you know is useful. Write it again only when you find out something others could run into. Never put passwords, keys, customer data or source code into Hive.
 
