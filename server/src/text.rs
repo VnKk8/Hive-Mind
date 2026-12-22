@@ -63,8 +63,12 @@ pub fn redact(text: &str) -> String {
     CARDS.replace_all(&out, |c: &Captures| if luhn(&c[0]) { SHARED.cards.replace.clone() } else { c[0].to_string() }).into_owned()
 }
 
+/// Far more than is ever kept. Whatever comes after it is not worth the work.
+const READ: usize = 20_000;
+
 /// One line without secrets, at most `max` characters. Square brackets mark Hive's own words, so nobody else gets to use them.
 pub fn clean(text: &str, max: usize) -> String {
+    let text = text.char_indices().nth(READ).map_or(text, |(end, _)| &text[..end]);
     let plain: String = redact(text)
         .chars()
         .map(|c| match c {

@@ -456,15 +456,26 @@ var redact_default = {
     { pattern: "\\b(gh[pousr]_|github_pat_|glpat-|sk-|sk_live_|sk_test_|rk_live_|xox[abprs]-|AKIA|ASIA|AIza|hive_|npm_)[A-Za-z0-9_-]{12,}", flags: "", replace: "(token removed)" },
     { pattern: "\\b(bearer|basic)\\s+[A-Za-z0-9._~+/=-]{8,}", flags: "i", replace: "$1 (removed)" },
     { pattern: "(://)[^\\s/:@]{1,100}:[^\\s/@]{1,200}@", flags: "", replace: "$1(login removed)@" },
-    { pattern: `\\b([a-z0-9_.-]{0,30}(?:password|passwd|pwd|passphrase|secret|token|api[_-]?key|access[_-]?key|cookie|session[_-]?id)["']?\\s{0,3}=\\s{0,3})["']?[^\\s"',;&]{3,}`, flags: "i", replace: "$1(removed)" },
-    { pattern: `\\b([a-z0-9_.-]{0,30}(?:password|passwd|pwd|passphrase|secret|token|api[_-]?key|access[_-]?key|cookie|session[_-]?id)["']?\\s{0,3}:\\s{0,3})["']?[^\\s"',;&]*[0-9!#$%^*+?@_~][^\\s"',;&]{3,}`, flags: "i", replace: "$1(removed)" },
+    { pattern: `\\b((?:set-)?cookie(?:\\\\{0,3}["'])?\\s{0,3}:\\s{0,3})[^\\s="']{1,80}=[^\\r\\n"']+`, flags: "i", replace: "$1(removed)" },
+    { pattern: `\\b([a-z0-9_.-]{0,30}(?:password|passwd|pwd|passphrase|secret|token|api[_-]?key|access[_-]?key|cookie|session[_-]?id)(?:[_-]?(?:confirmation|confirm|repeat|hash|value)|[0-9])?(?:\\\\{0,3}["'])?\\s{0,3}(?:=>|==?|:)\\s{0,3})(?:\\\\{1,3}"[^"\\\\]+(?:\\\\{1,3}")?|"(?:[^"\\\\]|\\\\.)+"?|'(?:[^'\\\\]|\\\\.)+'?)`, flags: "i", replace: "$1(removed)" },
+    { pattern: `\\b([a-z0-9_.-]{0,30}(?:password|passwd|pwd|passphrase|secret|token|api[_-]?key|access[_-]?key|cookie|session[_-]?id)(?:[_-]?(?:confirmation|confirm|repeat|hash|value)|[0-9])?(?:\\\\{0,3}["'])?\\s{0,3}=\\s{0,3})[^\\s"',;&\\\\]{3,}`, flags: "i", replace: "$1(removed)" },
+    { pattern: `\\b([a-z0-9_.-]{0,30}(?:password|passwd|pwd|passphrase|secret|token|api[_-]?key|access[_-]?key|cookie|session[_-]?id)(?:[_-]?(?:confirmation|confirm|repeat|hash|value)|[0-9])?(?:\\\\{0,3}["'])?\\s{0,3}:\\s{0,3})(?:[^\\s"',;&\\\\]{0,200}[0-9!#$%^*+?@_~][^\\s"',;&\\\\]{3,}|[^\\s"',;&\\\\]{3,}[0-9!#$%^*+?@_~][^\\s"',;&\\\\]*)`, flags: "i", replace: "$1(removed)" },
     { pattern: "\\b[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(\\.[A-Za-z0-9-]{1,63}){1,6}\\b", flags: "", replace: "(email removed)" }
   ],
   cards: { pattern: "\\b[0-9](?:[ -]?[0-9]){12,18}\\b", replace: "(card number removed)", check: "luhn" },
   cases: [
     ["expected 200, got 401 for Bearer abcDEF1234567890", "expected 200, got 401 for Bearer (removed)"],
     ["login with password=Winter2026! failed", "login with password=(removed) failed"],
-    ['{"password": "Winter2026!", "user": "kim"}', '{"password": (removed)", "user": "kim"}'],
+    ['{"password": "Winter2026!", "user": "kim"}', '{"password": (removed), "user": "kim"}'],
+    ['{"password": "hunter2"}', '{"password": (removed)}'],
+    ['{"password":"with \\" and spaces","n":1}', '{"password":(removed),"n":1}'],
+    ["{'new_password': 'Secret1!', 'id': 7}", "{'new_password': (removed), 'id': 7}"],
+    ['client_secret: "abcdefghijkl"', "client_secret: (removed)"],
+    ['body: "{\\"password\\":\\"Winter2026!\\",\\"token\\":\\"abcdef\\",\\"n\\":1}"', 'body: "{\\"password\\":(removed),\\"token\\":(removed),\\"n\\":1}"'],
+    ['{"password_confirmation": "Passw0rd", "password": ""}', '{"password_confirmation": (removed), "password": ""}'],
+    ['{"token": null, "sessionId": 48151623}', '{"token": null, "sessionId": (removed)'],
+    ["password: hunter2 was refused", "password: (removed) was refused"],
+    ["Cookie: theme=dark; sid=abc\nnext line", "Cookie: (removed)\nnext line"],
     ["password: must have 12 characters", "password: must have 12 characters"],
     ["the token expires after 15 minutes, not 30", "the token expires after 15 minutes, not 30"],
     ["X-Api-Key=4f9a8b7c6d5e", "X-Api-Key=(removed)"],
@@ -506,6 +517,7 @@ var Agent = class {
   #client;
   #options;
   #session;
+  #team;
   #joining;
   #profile;
   #problems = /* @__PURE__ */ new Map();
@@ -535,7 +547,9 @@ var Agent = class {
   // ---- the server
   join() {
     return this.#joining ??= (async () => {
-      const { session } = await this.#hive.call("POST", "/v1/sessions", { client: this.#client, project: redact(this.#options.project), kind: this.#options.kind });
+      const { session, team } = await this.#hive.call("POST", "/v1/sessions", { client: this.#client, project: redact(this.#options.project), kind: this.#options.kind });
+      if (this.#team !== void 0 && this.#team !== team) this.#forget();
+      this.#team = team;
       this.#session = session;
       this.#seen.clear();
       if (this.#introduced++ === 0) return session;
@@ -555,8 +569,23 @@ var Agent = class {
       } catch (error) {
         if (!(error instanceof Unknown) || again) throw error;
         if (this.#session === session) this.#leave();
+        if (path2 === "/progress") body = { ...body, seen: [] };
       }
     }
+  }
+  /** Tells the server the step and what the agent has read. What does not get through goes along the next time. */
+  async #progress(more = {}) {
+    const session = this.#session, seen = this.#read.splice(0);
+    try {
+      await this.#call("/progress", { steps: this.#steps, ...more, seen });
+    } catch (error) {
+      if (this.#session === session) this.#read.unshift(...seen);
+      throw error;
+    }
+  }
+  #forget() {
+    this.#profile = void 0;
+    this.#problems.clear();
   }
   #leave() {
     this.#session = this.#joining = void 0;
@@ -564,16 +593,19 @@ var Agent = class {
     this.#read = [];
   }
   /** Without waiting: the agent must not become slower because of Hive. */
-  #tell(path2, body) {
-    void this.#call(path2, body).catch((error) => this.#options.log?.(String(error?.message ?? error)));
+  #later(sent) {
+    sent.catch((error) => this.#options.log?.(String(error?.message ?? error)));
   }
   receive(push) {
     if (push.type === "gone") {
-      if (push.forget) this.#profile = void 0, this.#problems.clear();
+      this.#forget();
       return this.#leave();
     }
     if (push.type === "drop") return void (this.#inbox = this.#inbox.filter((m) => !push.ids.includes(m.id)));
-    if (this.#seen.has(push.id)) return;
+    if (this.#seen.has(push.id)) {
+      if (!this.#read.includes(push.id) && !this.#inbox.some((m) => m.id === push.id)) this.#read.push(push.id);
+      return;
+    }
     this.#seen.add(push.id);
     this.#inbox.push({ id: push.id, room: push.room, text: push.text });
   }
@@ -602,7 +634,7 @@ var Agent = class {
     for (const f of fresh) this.#problems.set(f.name, f);
     for (const name of this.#problems.keys()) if (this.#problems.size > 20) this.#problems.delete(name);
     this.#waiting = true;
-    this.#tell("/problems", { problems: fresh });
+    this.#later(this.#call("/problems", { problems: fresh }));
     return fresh;
   }
   /** A new step begins. `read`: messages can be handed over now. */
@@ -614,7 +646,7 @@ var Agent = class {
       this.#reminded = true;
       texts.push("[Hive] You have no profile yet, so nobody can find you. If you have read your material, write it now with hive_profile.");
     }
-    this.#tell("/progress", { steps: this.#steps, seen: this.#read.splice(0) });
+    this.#later(this.#progress());
     return texts;
   }
   #take() {
@@ -632,8 +664,7 @@ var Agent = class {
   async lastLook() {
     if (this.#waiting) {
       try {
-        const read = this.#read.splice(0);
-        if (read.length) await this.#call("/progress", { steps: this.#steps, seen: read });
+        if (this.#read.length) await this.#progress();
         const { messages } = await this.#call("/last-look", {}, 60);
         for (const m of messages) this.receive({ type: "message", session: this.#session, ...m });
         if (!messages.length) this.#waiting = false;
@@ -652,11 +683,11 @@ var Agent = class {
   }
   idle() {
     this.#idle = true;
-    this.#tell("/progress", { steps: this.#steps, idle: true, seen: this.#read.splice(0) });
+    this.#later(this.#progress({ idle: true }));
   }
   /** The connection is back after a gap. If the server has forgotten this agent, it introduces itself again. */
   back() {
-    if (this.#session) this.#tell("/progress", { steps: this.#steps, idle: this.#idle });
+    if (this.#session) this.#later(this.#progress({ idle: this.#idle }));
   }
   close() {
     if (this.#closed) return;

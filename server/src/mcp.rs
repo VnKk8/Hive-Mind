@@ -1,6 +1,11 @@
 //! The same tools for every other program: Claude Code, Codex and whatever speaks MCP.
 //! MCP cannot push a message into a running agent, so waiting messages come with the next answer of a tool.
-use crate::{engine::Hive, people::Person, search::Trouble, swarm::Message};
+use crate::{
+    engine::Hive,
+    people::Person,
+    search::Trouble,
+    swarm::{Message, SILENT},
+};
 use rmcp::{
     ErrorData, RoleServer, ServerHandler,
     handler::server::{router::tool::ToolRouter, wrapper::Parameters},
@@ -70,21 +75,26 @@ struct MessagesInput {
 }
 
 /// The session behind a request: the MCP session if there is one, otherwise the person and the project named in the header.
-fn session(hive: &Hive, context: &RequestContext<RoleServer>) -> Result<String, ErrorData> {
+fn session(hive: &Arc<Hive>, context: &RequestContext<RoleServer>) -> Result<String, ErrorData> {
     let parts = context.extensions.get::<axum::http::request::Parts>().ok_or_else(|| ErrorData::internal_error("no request", None))?;
     let person = parts.extensions.get::<Person>().ok_or_else(|| ErrorData::invalid_request("not signed in", None))?;
     let header = |n: &str| parts.headers.get(n).and_then(|v| v.to_str().ok()).unwrap_or_default().to_string();
     let project = header("x-hive-project");
-    let key = Some(header("mcp-session-id")).filter(|s| !s.is_empty()).unwrap_or_else(|| project.clone());
+    // Newer versions of MCP have no sessions. Then only the project tells the agents of one person apart.
+    let key =
+        Some(header("mcp-session-id")).filter(|s| !s.is_empty()).or_else(|| (!project.is_empty()).then(|| format!("project {project}"))).ok_or_else(|| {
+            ErrorData::invalid_request(
+                "Hive cannot tell your agents apart. Add the header x-hive-project with the name of the project to the MCP settings of this program.",
+                None,
+            )
+        })?;
     let client = format!("mcp:{key}");
-    let now = Instant::now();
-    Ok(hive.with(|s| {
-        let id = s
-            .find(&person.name, &client)
-            .unwrap_or_else(|| s.open(&person.name, &person.team, &client, if project.is_empty() { "a project" } else { &project }, "mcp", now));
-        s.stepped(&id, now);
-        id
-    }))
+    let id = hive
+        .with(|s| s.find(&person.name, &client).or_else(|| s.open(&person.name, &client, &project, "mcp", Instant::now())))
+        .ok_or_else(|| ErrorData::invalid_request("not signed in", None))?;
+    hive.here(&id);
+    hive.with(|s| s.stepped(&id, Instant::now()));
+    Ok(id)
 }
 
 fn show(messages: &[Message]) -> String {
@@ -170,6 +180,9 @@ impl ServerHandler for Tools {
 
 pub fn service(hive: Arc<Hive>) -> StreamableHttpService<Tools, LocalSessionManager> {
     // Every request carries a personal token, so there is nothing to gain for a website that points its own name at this server.
-    let config = StreamableHttpServerConfig::default().disable_allowed_hosts();
-    StreamableHttpService::new(move || Ok(Tools::new(hive.clone())), LocalSessionManager::default().into(), config)
+    let config = StreamableHttpServerConfig::default().disable_allowed_hosts().with_max_request_body_bytes(256 * 1024);
+    let mut sessions = LocalSessionManager::default();
+    // Longer than Hive itself waits for a sign of life. An agent can be busy with a long test run in between.
+    sessions.session_config.keep_alive = Some(SILENT * 2);
+    StreamableHttpService::new(move || Ok(Tools::new(hive.clone())), sessions.into(), config)
 }

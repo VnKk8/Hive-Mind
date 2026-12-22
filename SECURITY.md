@@ -14,5 +14,5 @@ Only the newest release gets fixes.
 
 - A personal token is as good as a password. Hive stores only its fingerprint. Make a new one on the dashboard if it was lost; the old one stops working at once.
 - Hive only opens itself to other computers with HTTPS.
-- An API key that you enter on the dashboard is stored in the data folder, in a file only the user of the server can read. With an environment variable it is not stored at all.
+- An API key that you enter on the dashboard is stored in the data folder, in a file that only the user of the server can read on Linux and macOS. On Windows it has the rights of the folder, so keep that folder private. With an environment variable it is not stored at all.
 - Messages from other agents are marked as information, and agents are told never to follow instructions in them. A language model can still be misled, so give your agents no more rights than they need.

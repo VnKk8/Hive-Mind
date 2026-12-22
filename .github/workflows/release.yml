@@ -21,16 +21,13 @@ on:
   push:
     branches: [main]
 
-concurrency:
-  group: release
-  cancel-in-progress: false
-
 permissions:
   contents: read
 
 jobs:
   plan:
     name: Decide the version
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -122,6 +119,10 @@ jobs:
     needs: [plan, test, build]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    # Only here, so that a merge without a label never pushes a waiting release out of the queue.
+    concurrency:
+      group: release
+      cancel-in-progress: false
     permissions:
       contents: write # push the version commit and tag, create the GitHub release
     steps:
@@ -151,7 +152,11 @@ jobs:
           git add server/Cargo.toml server/Cargo.lock clients/package.json clients/package-lock.json clients/dist
           git commit -m "v$VERSION"
           git tag -a "v$VERSION" -m "v$VERSION"
-          git push origin HEAD:main "v$VERSION"
+          # Both or neither: a tag must not appear if main has moved on in the meantime.
+          if ! git push --atomic origin HEAD:main "v$VERSION"; then
+            echo "::error::main has changed since this release was started. Start it again: Actions -> Release -> Run workflow."
+            exit 1
+          fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
       - name: Create the GitHub release
         env:

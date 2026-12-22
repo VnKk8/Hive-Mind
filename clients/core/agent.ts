@@ -16,6 +16,7 @@ export class Agent {
   readonly #client: string
   readonly #options: AgentOptions
   #session: string | undefined
+  #team: string | undefined
   #joining: Promise<string> | undefined
   #profile: unknown
   readonly #problems = new Map<string, Failure>()
@@ -49,7 +50,10 @@ export class Agent {
 
   join(): Promise<string> {
     return (this.#joining ??= (async () => {
-      const { session } = await this.#hive.call("POST", "/v1/sessions", { client: this.#client, project: redact(this.#options.project), kind: this.#options.kind })
+      const { session, team } = await this.#hive.call("POST", "/v1/sessions", { client: this.#client, project: redact(this.#options.project), kind: this.#options.kind })
+      // Moved to another team in the meantime: what was written for the old one stays behind.
+      if (this.#team !== undefined && this.#team !== team) this.#forget()
+      this.#team = team
       this.#session = session
       this.#seen.clear()
       if (this.#introduced++ === 0) return session as string
@@ -71,8 +75,26 @@ export class Agent {
       } catch (error) {
         if (!(error instanceof Unknown) || again) throw error
         if (this.#session === session) this.#leave()
+        // The new session has other messages.
+        if (path === "/progress") body = { ...(body as object), seen: [] }
       }
     }
+  }
+
+  /** Tells the server the step and what the agent has read. What does not get through goes along the next time. */
+  async #progress(more: { idle?: boolean } = {}) {
+    const session = this.#session, seen = this.#read.splice(0)
+    try {
+      await this.#call("/progress", { steps: this.#steps, ...more, seen })
+    } catch (error) {
+      if (this.#session === session) this.#read.unshift(...seen)
+      throw error
+    }
+  }
+
+  #forget() {
+    this.#profile = undefined
+    this.#problems.clear()
   }
 
   #leave() {
@@ -82,17 +104,21 @@ export class Agent {
   }
 
   /** Without waiting: the agent must not become slower because of Hive. */
-  #tell(path: string, body: unknown) {
-    void this.#call(path, body).catch((error) => this.#options.log?.(String(error?.message ?? error)))
+  #later(sent: Promise<unknown>) {
+    sent.catch((error) => this.#options.log?.(String(error?.message ?? error)))
   }
 
   receive(push: Push) {
     if (push.type === "gone") {
-      if (push.forget) (this.#profile = undefined), this.#problems.clear()
+      this.#forget()
       return this.#leave()
     }
     if (push.type === "drop") return void (this.#inbox = this.#inbox.filter((m) => !push.ids.includes(m.id)))
-    if (this.#seen.has(push.id)) return
+    if (this.#seen.has(push.id)) {
+      // Sent again although it was read: the server has not heard of it.
+      if (!this.#read.includes(push.id) && !this.#inbox.some((m) => m.id === push.id)) this.#read.push(push.id)
+      return
+    }
     this.#seen.add(push.id)
     this.#inbox.push({ id: push.id, room: push.room, text: push.text })
   }
@@ -125,7 +151,7 @@ export class Agent {
     // A long run should not keep every failure it ever had.
     for (const name of this.#problems.keys()) if (this.#problems.size > 20) this.#problems.delete(name)
     this.#waiting = true
-    this.#tell("/problems", { problems: fresh })
+    this.#later(this.#call("/problems", { problems: fresh }))
     return fresh
   }
 
@@ -138,7 +164,7 @@ export class Agent {
       this.#reminded = true
       texts.push("[Hive] You have no profile yet, so nobody can find you. If you have read your material, write it now with hive_profile.")
     }
-    this.#tell("/progress", { steps: this.#steps, seen: this.#read.splice(0) })
+    this.#later(this.#progress())
     return texts
   }
 
@@ -158,8 +184,7 @@ export class Agent {
   async lastLook(): Promise<string[]> {
     if (this.#waiting) {
       try {
-        const read = this.#read.splice(0)
-        if (read.length) await this.#call("/progress", { steps: this.#steps, seen: read })
+        if (this.#read.length) await this.#progress()
         const { messages } = await this.#call("/last-look", {}, 60)
         for (const m of messages as Message[]) this.receive({ type: "message", session: this.#session!, ...m })
         // After one look without news there is nothing left to wait for until something new happens.
@@ -181,12 +206,12 @@ export class Agent {
 
   idle() {
     this.#idle = true
-    this.#tell("/progress", { steps: this.#steps, idle: true, seen: this.#read.splice(0) })
+    this.#later(this.#progress({ idle: true }))
   }
 
   /** The connection is back after a gap. If the server has forgotten this agent, it introduces itself again. */
   back() {
-    if (this.#session) this.#tell("/progress", { steps: this.#steps, idle: this.#idle })
+    if (this.#session) this.#later(this.#progress({ idle: this.#idle }))
   }
 
   close() {

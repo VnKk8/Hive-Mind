@@ -22,7 +22,7 @@ async function server() {
   const calls: Call[] = [], streams = new Set<ServerResponse>()
   let sessions = 0
   const lab = {
-    calls, streams, known: new Set<string>(), news: [] as { id: number; room?: string; text: string }[], refuse: false,
+    calls, streams, known: new Set<string>(), news: [] as { id: number; room?: string; text: string }[], refuse: false, lost: false, team: "A",
     of: (end: string) => calls.filter((c) => c.path.endsWith(end)),
     push: (push: unknown) => streams.forEach((s) => s.write(`data: ${JSON.stringify(push)}\n\n`)),
     url: "",
@@ -42,10 +42,11 @@ async function server() {
     if (path === "/v1/sessions") {
       const session = `s${++sessions}`
       lab.known.add(session)
-      return answer(200, { session, name: "kim", team: "A" })
+      return answer(200, { session, name: "kim", team: lab.team })
     }
     if (!lab.known.has(path.split("/")[3])) return answer(404, { error: "unknown_session" })
     if (path.includes("/tools/")) return answer(200, { text: path.endsWith("hive_profile") ? "SAVED." : "SENT." })
+    if (lab.lost && path.endsWith("/progress")) return void request.socket.destroy()
     if (path.endsWith("/last-look")) return answer(200, { messages: lab.news, waited_ms: 0 })
     answer(204)
   })
@@ -107,12 +108,45 @@ test("after a restart of the server the agent introduces itself again", async ()
   await until(() => lab.known.has("s2") && lab.of("s2/problems").length, "a new session")
   assert.deepEqual(lab.of("s2/tools/hive_profile")[0].body, { working_on: "fees", learned: ["fee rule"] })
   // Moved to another team: the old profile stays behind.
-  lab.push({ type: "gone", session: "s2", forget: true })
+  lab.push({ type: "gone", session: "s2" })
   await until(() => !agent.session, "gone")
   agent.step()
   await until(() => lab.known.has("s3"), "a third session")
   await wait(50)
   assert.equal(lab.of("s3/tools/hive_profile").length, 0)
+})
+
+test("moved to another team while offline: the old words stay behind", async () => {
+  const lab = await server(), { agent } = start(lab.url)
+  await agent.tool("hive_profile", { working_on: "team A", learned: ["only for team A"] })
+  agent.output(FAIL)
+  await until(() => lab.of("/problems").length, "problems")
+  lab.team = "B"
+  lab.known.clear()
+  lab.calls.length = 0
+  lab.streams.forEach((s) => s.destroy())
+  await until(() => lab.known.has("s2") && lab.of("s2/progress").length, "a new session")
+  await wait(50)
+  assert.deepEqual([lab.of("hive_profile").length, lab.of("/problems").length], [0, 0])
+})
+
+test("a lost confirmation is sent again", async () => {
+  const lab = await server(), { agent } = start(lab.url)
+  await until(() => lab.streams.size && agent.session, "connected")
+  const message = { type: "message", session: agent.session, id: 7, room: "r1", text: "help" }
+  lab.push(message)
+  await wait(100)
+  lab.lost = true
+  assert.deepEqual(agent.step(), ["help"])
+  await wait(100)
+  lab.lost = false
+  assert.deepEqual(agent.step(), [])
+  await until(() => lab.of("/progress").at(-1)?.body.seen.includes(7), "confirmed with the next step")
+  // The answer got lost on the way back: the server sends it again, the agent does not see it twice.
+  lab.push(message)
+  await wait(100)
+  assert.deepEqual(agent.step(), [])
+  await until(() => lab.of("/progress").at(-1)?.body.seen.includes(7), "confirmed again")
 })
 
 test("the last look is only taken while something is open", async () => {

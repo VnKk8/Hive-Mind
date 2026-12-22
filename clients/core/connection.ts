@@ -4,7 +4,8 @@ export type Message = { id: number; room?: string; text: string }
 export type Push =
   | ({ type: "message"; session: string } & Message)
   | { type: "drop"; session: string; ids: number[] }
-  | { type: "gone"; session: string; forget: boolean }
+  /** The person changed teams or was removed: nothing the agent wrote before may come along. */
+  | { type: "gone"; session: string }
 
 export type ConnectionOptions = {
   url: string

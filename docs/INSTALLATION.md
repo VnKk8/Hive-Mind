@@ -142,6 +142,11 @@ url = "https://<your-server>/mcp"
 bearer_token_env_var = "HIVE_TOKEN"
 ```
 
+**One agent per project:** newer versions of MCP have no sessions. If your agent reports that Hive cannot tell your agents apart, name the project in one more header, and do that once in every project:
+
+- Claude Code: run the command inside the project with `--scope local` and add `--header "x-hive-project: shop-tests"`
+- Codex, in `.codex/config.toml` of the project: add `http_headers = { "x-hive-project" = "shop-tests" }`
+
 **Others:** an MCP server of the type "streamable HTTP" at `https://<your-server>/mcp`, with the header `Authorization: Bearer <token>`.
 
 ## Updating

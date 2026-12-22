@@ -151,13 +151,19 @@ impl Config {
         if s.tls_cert.is_some() != s.tls_key.is_some() {
             return Err("tls_cert and tls_key belong together.".into());
         }
+        self.llm.as_ref().map_or(Ok(()), Llm::check)
+    }
+
+    /// Only for the server itself: the other commands do not open anything.
+    pub fn check_listen(&self) -> Result<(), String> {
+        let s = &self.server;
         if !s.listen.ip().is_loopback() && s.tls_cert.is_none() && !s.behind_proxy {
             return Err(format!(
                 "{} can be reached from other computers, so Hive needs HTTPS there: set tls_cert and tls_key, or behind_proxy = true if a proxy in front of Hive takes care of it.",
                 s.listen
             ));
         }
-        self.llm.as_ref().map_or(Ok(()), Llm::check)
+        Ok(())
     }
 }
 
@@ -176,7 +182,7 @@ mod tests {
 
     #[test]
     fn open_network_needs_https() {
-        let with = |s: &str| toml::from_str::<Config>(s).unwrap().check();
+        let with = |s: &str| toml::from_str::<Config>(s).unwrap().check_listen();
         assert!(with("").is_ok());
         assert!(with("[server]\nlisten = '0.0.0.0:7420'").unwrap_err().contains("HTTPS"));
         assert!(with("[server]\nlisten = '0.0.0.0:7420'\nbehind_proxy = true").is_ok());

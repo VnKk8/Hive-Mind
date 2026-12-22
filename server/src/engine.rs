@@ -80,8 +80,20 @@ impl Hive {
         let number = self.streams_opened.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let key = (person.to_string(), client.to_string());
         self.streams.lock().unwrap().insert(key.clone(), (number, tx));
-        self.with(|s| s.connected(person, client, true, Instant::now()));
+        let back = self.with(|s| {
+            let back = s.connected(person, client, true, Instant::now());
+            back.into_iter().map(|id| (s.alone(&id), id)).collect::<Vec<_>>()
+        });
+        for (keys, id) in back {
+            self.start(&id, keys)
+        }
         (Connected { hive: self.clone(), key, number }, rx)
+    }
+
+    /// A sign of life. Whoever was away gets the search that did not happen in the meantime.
+    pub fn here(self: &Arc<Self>, me: &str) {
+        let keys = self.with(|s| if s.here(me, Instant::now()) { s.alone(me) } else { vec![] });
+        self.start(me, keys)
     }
 
     // ---- searching
@@ -91,7 +103,7 @@ impl Hive {
         let _run = run;
         let mut hints: HashMap<String, Vec<crate::search::Hit>> = HashMap::new();
         for (size, look) in [(QUICK, Look::Quick), (THOROUGH, Look::Thorough)] {
-            let left: Vec<String> = self.with(|s| keys.iter().filter(|k| !s.has_room(&me, k)).cloned().collect());
+            let left: Vec<String> = self.with(|s| keys.iter().filter(|k| !s.has_help(&me, k)).cloned().collect());
             let (asker, cards) = self.with(|s| (s.asker(&me, &left), s.cards(&me)));
             let Some(asker) = asker else { return };
             if cards.is_empty() {
@@ -139,8 +151,13 @@ impl Hive {
     }
 
     /// Something new was learned: somebody may have been waiting for exactly this. One waiting agent per question, because short questions are quick and miss less.
-    async fn announce(self: Arc<Self>, me: String, added: Vec<String>) {
+    async fn announce(self: Arc<Self>, me: String, wait: Duration) {
+        tokio::time::sleep(wait).await;
         let (card, waiting) = self.with(|s| {
+            let added = s.take_news(&me);
+            if added.is_empty() {
+                return (None, vec![]);
+            }
             let waiting = s.waiting_for(&me, Instant::now());
             for w in &waiting {
                 s.search_started(&w.id)
@@ -187,9 +204,11 @@ impl Hive {
                     Value::Array(a) => a.iter().filter_map(|x| x.as_str().map(Into::into)).collect(),
                     v => v.as_str().map(|s| s.lines().map(Into::into).collect()).unwrap_or_default(),
                 };
-                self.with(|s| s.profile(me, &text("working_on"), &learned)).map(|added| {
-                    if !added.is_empty() {
-                        tokio::spawn(self.clone().announce(me.into(), added));
+                let saved =
+                    self.with(|s| s.profile(me, &text("working_on"), &learned).map(|added| if added.is_empty() { None } else { s.news(me, added, now) }));
+                saved.map(|when| {
+                    if let Some(wait) = when {
+                        tokio::spawn(self.clone().announce(me.into(), wait));
                     }
                     "SAVED."
                 })

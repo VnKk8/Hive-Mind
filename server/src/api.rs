@@ -116,7 +116,8 @@ async fn headers(request: Request, next: Next) -> Response {
 }
 
 fn cookie(headers: &HeaderMap) -> Option<&str> {
-    headers.get(header::COOKIE)?.to_str().ok()?.split(';').find_map(|c| c.trim().strip_prefix("hive="))
+    // Over HTTP/2 a browser may send its cookies in several headers.
+    headers.get_all(header::COOKIE).iter().filter_map(|h| h.to_str().ok()).flat_map(|h| h.split(';')).find_map(|c| c.trim().strip_prefix("hive="))
 }
 
 async fn sign_in(State(app): State<Arc<App>>, mut request: Request, next: Next) -> Response {
@@ -159,14 +160,21 @@ async fn open(State(app): State<Arc<App>>, Extension(p): Extension<Person>, Json
     if o.client.is_empty() || o.client.len() > 80 || o.client.starts_with("mcp:") {
         return Err(bad("client must have 1 to 80 characters."));
     }
-    let id = app.hive.with(|s| s.open(&p.name, &p.team, &o.client, &o.project, &o.kind, Instant::now()));
-    Ok(Json(json!({ "session": id, "name": p.name, "team": p.team })))
+    let opened = app.hive.with(|s| {
+        let id = s.open(&p.name, &o.client, &o.project, &o.kind, Instant::now())?;
+        Some((s.session(&id)?.team.clone(), id))
+    });
+    let (team, id) = opened.ok_or(Fail(StatusCode::UNAUTHORIZED, "You have been removed from Hive.".into()))?;
+    Ok(Json(json!({ "session": id, "name": p.name, "team": team })))
 }
 
 /// Everybody only reaches their own sessions. A strange one looks like one that does not exist.
 fn own(app: &App, p: &Person, id: &str) -> Result<(), Fail> {
-    let mine = app.hive.with(|s| s.session(id).is_some_and(|s| s.person == p.name && s.online));
-    if mine { Ok(()) } else { Err(Fail(StatusCode::NOT_FOUND, "unknown_session".into())) }
+    if !app.hive.with(|s| s.owns(&p.name, id)) {
+        return Err(Fail(StatusCode::NOT_FOUND, "unknown_session".into()));
+    }
+    app.hive.here(id);
+    Ok(())
 }
 
 async fn close(State(app): State<Arc<App>>, Extension(p): Extension<Person>, Path(id): Path<String>) -> Result<StatusCode, Fail> {

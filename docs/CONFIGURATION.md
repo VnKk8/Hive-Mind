@@ -46,7 +46,7 @@ body = { temperature = 0, chat_template_kwargs = { enable_thinking = false } }
 headers = { "api-key" = "..." }
 ```
 
-**How much it uses.** For each failed check or question Hive asks about a few open profiles at a time, so the number of requests grows with the number of agents online. The dashboard shows requests and tokens.
+**How much it uses.** For each failed check or question Hive asks about a few open profiles at a time, so the number of requests grows with the number of agents online and with the sessions closed in the last 24 hours (`keep_profiles_hours`), whose knowledge still counts. The dashboard shows requests and tokens.
 
 ## The OpenCode plugin
 

@@ -290,3 +290,75 @@ async fn mcp_programs_report_failed_checks_themselves() {
     assert!(heard.contains("fee-is-15") && heard.contains("the fee rule is 20"), "{heard}");
     assert_eq!(call(&a, "hive_failed", json!({ "checks": [] })).await, "Name at least one check.");
 }
+
+/// Sends bytes as they are, with a pause between the parts.
+async fn raw(at: &str, parts: &[&str]) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut s = tokio::net::TcpStream::connect(at.trim_start_matches("http://")).await.unwrap();
+    for p in parts {
+        s.write_all(p.as_bytes()).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(400)).await
+    }
+    let mut out = String::new();
+    let _ = tokio::time::timeout(Duration::from_secs(5), s.read_to_string(&mut out)).await;
+    out
+}
+
+#[tokio::test]
+async fn cookies_may_come_in_several_headers() {
+    let l = lab(true).await;
+    let login = l.http.post(format!("{}/v1/login", l.at)).json(&json!({ "token": l.tokens["ann"] })).send().await.unwrap();
+    let cookie = login.headers()["set-cookie"].to_str().unwrap().split(';').next().unwrap().to_string();
+    let r = raw(&l.at, &[&format!("GET /v1/me HTTP/1.1\r\nHost: x\r\nConnection: close\r\nCookie: a=1\r\nCookie: {cookie}\r\n\r\n")]).await;
+    assert!(r.starts_with("HTTP/1.1 200"), "{r}");
+}
+
+#[tokio::test]
+async fn a_slow_request_does_not_bring_back_the_old_team() {
+    let l = lab(true).await;
+    let body = json!({ "client": "slow", "project": "p" }).to_string();
+    let head = format!(
+        "POST /v1/sessions HTTP/1.1\r\nHost: x\r\nConnection: close\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
+        l.tokens["ben"],
+        body.len()
+    );
+    let (parts, admin) = ([head.as_str(), body.as_str()], async {
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        l.call("ann", Method::PATCH, "/v1/admin/people/ben", json!({ "team": "C" })).await.0
+    });
+    let (r, moved) = tokio::join!(raw(&l.at, &parts), admin);
+    assert!(moved.is_success() && r.contains("\"team\":\"C\""), "{moved} {r}");
+    assert!(l.hive.with(|s| s.overview(None))["teams"].as_array().unwrap().iter().all(|t| t["name"] != "B"));
+}
+
+#[tokio::test]
+async fn mcp_without_sessions_needs_the_project() {
+    let l = lab(true).await;
+    let call = |project: Option<&'static str>, tool: &'static str, input: Value| {
+        let name = "io.modelcontextprotocol";
+        let meta = json!({ format!("{name}/protocolVersion"): "2026-07-28", format!("{name}/clientInfo"): { "name": "t", "version": "1" }, format!("{name}/clientCapabilities"): {} });
+        let mut r = l
+            .http
+            .post(format!("{}/mcp", l.at))
+            .bearer_auth(&l.tokens["ann"])
+            .header("accept", "application/json, text/event-stream")
+            .header("mcp-protocol-version", "2026-07-28")
+            .header("mcp-method", "tools/call")
+            .header("mcp-name", tool)
+            .json(&json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": tool, "arguments": input, "_meta": meta } }));
+        if let Some(p) = project {
+            r = r.header("x-hive-project", p)
+        }
+        async move {
+            let r = r.send().await.unwrap();
+            (r.status(), r.text().await.unwrap())
+        }
+    };
+    let profile = json!({ "working_on": "fees", "learned": ["the fee rule is 20"] });
+    assert!(call(None, "hive_profile", profile.clone()).await.1.contains("x-hive-project"));
+    for p in ["shop", "maps", "shop"] {
+        assert!(call(Some(p), "hive_profile", profile.clone()).await.1.contains("SAVED."))
+    }
+    assert_eq!(l.hive.with(|s| s.mine("ann"))["agents"].as_array().unwrap().len(), 2, "one agent for each project");
+    assert_eq!(call(Some("shop"), "hive_ask", json!({ "text": "x ".repeat(200_000) })).await.0, StatusCode::PAYLOAD_TOO_LARGE);
+}
