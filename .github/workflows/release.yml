@@ -5,7 +5,10 @@ name: Release
 # Two ways to start it:
 #   1. Merging a pull request into main that has one of the labels release:patch, release:minor or release:major.
 #      Merged pull requests without one of these labels release nothing.
-#   2. Manually: Actions -> Release -> Run workflow, then pick patch, minor or major (or type an exact version).
+#   2. Manually, only by the owner: Actions -> Release -> Run workflow, then pick patch, minor or major (or type an exact version).
+#
+# main and the version tags are protected. Only the key RELEASE_KEY may write there without a pull request. It lies in the
+# environment "release", which only runs on main can open.
 on:
   workflow_dispatch:
     inputs:
@@ -31,7 +34,7 @@ permissions:
 jobs:
   plan:
     name: Decide the version
-    if: github.ref == 'refs/heads/main' || inputs.dry_run
+    if: inputs.dry_run || (github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.actor == github.repository_owner))
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -125,18 +128,20 @@ jobs:
     needs: [plan, test, build]
     if: ${{ !inputs.dry_run }}
     runs-on: ubuntu-24.04
+    environment: release
     timeout-minutes: 15
     # Only here, so that a merge without a label never pushes a waiting release out of the queue.
     concurrency:
       group: release
       cancel-in-progress: false
     permissions:
-      contents: write # push the version commit and tag, create the GitHub release
+      contents: write # create the GitHub release
       packages: write # the server image
     steps:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
+          ssh-key: ${{ secrets.RELEASE_KEY }}
       - uses: actions/setup-node@v6
         with:
           node-version: '24'
