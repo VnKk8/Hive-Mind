@@ -13,6 +13,7 @@ use std::{
 pub struct Config {
     pub server: Server,
     pub llm: Option<Llm>,
+    pub knowledge: Option<Knowledge>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -106,6 +107,66 @@ impl Llm {
     }
 }
 
+/// A knowledge base that lasts: Hive asks it when something fails and saves there what was settled. See docs/KNOWLEDGE.md.
+#[derive(Clone, Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Knowledge {
+    pub url: String,
+    #[serde(default)]
+    pub api_key: String,
+    /// What a team is called there, if it is not simply the name in small letters: "Team A" is `team-a`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub teams: BTreeMap<String, String>,
+}
+
+impl std::fmt::Debug for Knowledge {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Knowledge").field("url", &self.url).field("has_key", &!self.api_key.is_empty()).finish_non_exhaustive()
+    }
+}
+
+impl Knowledge {
+    /// None: the name has no letters that could become one, so somebody has to say what the team is called there.
+    pub fn team(&self, name: &str) -> Option<String> {
+        if let Some(there) = self.teams.get(name) {
+            return Some(there.clone());
+        }
+        let small: String = name.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { ' ' }).collect();
+        let small = small.split_whitespace().collect::<Vec<_>>().join("-");
+        (!small.is_empty() && name.is_ascii()).then_some(small)
+    }
+
+    pub fn address(&self) -> &str {
+        let url = self.url.trim().trim_end_matches('/');
+        url.strip_suffix("/v1").unwrap_or(url)
+    }
+
+    pub fn check(&self) -> Result<(), String> {
+        let url = reqwest::Url::parse(self.address()).map_err(|_| "The address of the knowledge base is not a valid URL.".to_string())?;
+        if !matches!(url.scheme(), "http" | "https") {
+            return Err("The address of the knowledge base must start with http:// or https://.".into());
+        }
+        if self.api_key.trim().is_empty() || !self.api_key.trim().chars().all(|c| c.is_ascii_graphic()) {
+            return Err("The key of the knowledge base is missing, or it contains a character that no key has.".into());
+        }
+        match self.teams.iter().find(|(_, there)| there.is_empty() || !there.chars().all(|c| c.is_ascii_graphic())) {
+            Some((name, _)) => Err(format!("The name of {name} in the knowledge base may only have letters, digits and signs, without spaces.")),
+            None => Ok(()),
+        }
+    }
+}
+
+/// `Team A=payments, Team B=orders`
+fn pairs(text: &str) -> Result<BTreeMap<String, String>, String> {
+    text.split(',')
+        .filter(|p| !p.trim().is_empty())
+        .map(|p| {
+            let (name, there) = p.split_once('=').ok_or(format!("HIVE_KNOWLEDGE_TEAMS has to look like this: Team A=payments, Team B=orders. This part does not: {}", p.trim()))?;
+            Ok((name.trim().to_string(), there.trim().to_string()))
+        })
+        .collect()
+}
+
 impl Config {
     pub fn load(path: Option<&Path>) -> Result<Self, String> {
         let default = Path::new("hive.toml");
@@ -143,6 +204,18 @@ impl Config {
         } else if let Some(url) = url {
             self.llm = Some(Llm::new(&url, &model.ok_or("HIVE_LLM_URL is set, but HIVE_LLM_MODEL is missing.")?, &key.unwrap_or_default()));
         }
+        let (url, key, teams) = (var("HIVE_KNOWLEDGE_URL"), var("HIVE_KNOWLEDGE_API_KEY"), var("HIVE_KNOWLEDGE_TEAMS"));
+        if let Some(url) = url {
+            self.knowledge.get_or_insert(Knowledge { url: String::new(), api_key: String::new(), teams: BTreeMap::new() }).url = url
+        }
+        if let Some(k) = &mut self.knowledge {
+            if let Some(v) = key {
+                k.api_key = v
+            }
+            if let Some(v) = teams {
+                k.teams = pairs(&v)?
+            }
+        }
         Ok(())
     }
 
@@ -151,7 +224,8 @@ impl Config {
         if s.tls_cert.is_some() != s.tls_key.is_some() {
             return Err("tls_cert and tls_key belong together.".into());
         }
-        self.llm.as_ref().map_or(Ok(()), Llm::check)
+        self.llm.as_ref().map_or(Ok(()), Llm::check)?;
+        self.knowledge.as_ref().map_or(Ok(()), Knowledge::check)
     }
 
     /// Only for the server itself: the other commands do not open anything.
@@ -187,6 +261,24 @@ mod tests {
         assert!(with("[server]\nlisten = '0.0.0.0:7420'").unwrap_err().contains("HTTPS"));
         assert!(with("[server]\nlisten = '0.0.0.0:7420'\nbehind_proxy = true").is_ok());
         assert!(toml::from_str::<Config>("[server]\nlissten = 'x'").is_err());
+    }
+
+    #[test]
+    fn a_knowledge_base_needs_an_address_and_a_key() {
+        let with = |vars: &[(&str, &str)]| {
+            let mut c = Config::default();
+            c.apply(|k| vars.iter().find(|v| v.0 == k).map(|v| v.1.into())).and_then(|()| c.check()).map(|()| c.knowledge)
+        };
+        assert!(with(&[]).unwrap().is_none());
+        assert!(with(&[("HIVE_KNOWLEDGE_URL", "http://know:8100")]).unwrap_err().contains("key"));
+        assert!(with(&[("HIVE_KNOWLEDGE_URL", "know:8100"), ("HIVE_KNOWLEDGE_API_KEY", "k")]).unwrap_err().contains("http"));
+        let all = [("HIVE_KNOWLEDGE_URL", "http://know:8100/v1/"), ("HIVE_KNOWLEDGE_API_KEY", "secret"), ("HIVE_KNOWLEDGE_TEAMS", "Team A=payments, Ж = zh,")];
+        let k = with(&all).unwrap().unwrap();
+        assert_eq!((k.address(), k.team("Team A").as_deref(), k.team("Ж").as_deref()), ("http://know:8100", Some("payments"), Some("zh")));
+        assert_eq!((k.team("Web & Shop").as_deref(), k.team("Я"), k.team("Team Ж")), (Some("web-shop"), None, None));
+        assert!(!format!("{k:?}").contains("secret"));
+        assert!(with(&[all[0], all[1], ("HIVE_KNOWLEDGE_TEAMS", "Team A")]).unwrap_err().contains("Team A"));
+        assert!(with(&[all[0], all[1], ("HIVE_KNOWLEDGE_TEAMS", "Team A=pay ments")]).unwrap_err().contains("Team A"));
     }
 
     #[test]
