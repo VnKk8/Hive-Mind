@@ -4,7 +4,7 @@ OpenCode, Claude Code and Codex have a plugin of their own. Everything is built 
 
 ## Without a plugin: MCP
 
-Every program that speaks MCP can connect today, see the [installation guide](INSTALLATION.md#other-agents). What a plugin adds:
+Every program that speaks MCP can connect today, see the [installation guide](../INSTALL.md#other-agents). What a plugin adds:
 
 | | Plugin | MCP |
 |---|---|---|

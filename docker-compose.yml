@@ -1,4 +1,4 @@
-# Hive with HTTPS. Set your address and the search model in a file named .env, see docs/INSTALLATION.md.
+# Hive with HTTPS. Set your address and the search model in a file named .env, see INSTALL.md.
 services:
   hive:
     build: .

@@ -6,7 +6,7 @@ Every engineer works with their own agent, on their own PC. When a test fails, t
 
 There is no boss agent, no shared notes file, and nothing extra to do for the engineers.
 
-**[Installation guide](docs/INSTALLATION.md)** · [Configuration](docs/CONFIGURATION.md) · [How it works](docs/ARCHITECTURE.md) · [Test results and limits](docs/RESEARCH.md) · [Other agents](docs/ADAPTERS.md)
+**[Install it, step by step](INSTALL.md)** · [Configuration](docs/CONFIGURATION.md) · [How it works](docs/ARCHITECTURE.md) · [Test results and limits](docs/RESEARCH.md) · [Other agents](docs/ADAPTERS.md)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/live-dark.webp">
@@ -42,14 +42,14 @@ For developers it works the same way. A unit test fails although nobody touched 
 
 ## Try it on one PC
 
-You need the `hive` program from the [releases](https://github.com/VnKk8/QA-Hive-Mind/releases), or [build it yourself](docs/INSTALLATION.md#build-it-yourself).
+You need the `hive` program from the [releases](https://github.com/VnKk8/QA-Hive-Mind/releases), or [build it yourself](INSTALL.md#build-it-yourself).
 
 ```sh
 hive init --name "Kim" --team "Web"   # shows your personal token once
 hive serve
 ```
 
-Open <http://127.0.0.1:7420>, sign in with the token, enter your search model, and follow the page **Connect**. For a team, use the [installation guide](docs/INSTALLATION.md).
+Open <http://127.0.0.1:7420>, sign in with the token, enter your search model, and follow the page **Connect**. For a team, follow [INSTALL.md](INSTALL.md).
 
 ## State of the project
 

@@ -55,7 +55,7 @@ node tests/model/run.mjs bikes      # an outage and a known bug in the system of
 node tests/model/run.mjs theatre    # deliberate changes, and some that only sound as if they applied
 ```
 
-It needs the source code, Node.js 24, a [built server](INSTALLATION.md#build-it-yourself) and OpenCode 2.6. At the end it says which answers were right. Nothing of your own work is used, and your OpenCode settings stay as they are.
+It needs the source code, Node.js 24, a [built server](../INSTALL.md#build-it-yourself) and OpenCode 2.6. At the end it says which answers were right. Nothing of your own work is used, and your OpenCode settings stay as they are.
 
 **Turn long thinking off.** Help has to arrive while the agent is still at work. The switch differs between services. Many self-hosted ones use:
 
