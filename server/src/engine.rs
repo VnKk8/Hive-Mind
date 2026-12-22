@@ -296,6 +296,7 @@ impl Hive {
     /// Saves what was settled and is not there yet, and objects to what was removed here. Whatever does not work now stays for the next time.
     pub async fn keep(self: Arc<Self>) {
         let (Ok(_alone), Some(settings), true) = (self.keeping.try_lock(), self.knowledge.settings(), self.knowledge.is_ready()) else { return };
+        self.knowledge.forget_problems_except(&self.people.read().unwrap().teams().iter().filter_map(|t| settings.team(&t.name)).collect());
         // Teams it does not know, and answers it did not take: the others should not wait for them.
         let (mut teams, mut tried) = (BTreeSet::new(), BTreeSet::new());
         for o in self.with(|s| s.take_objections()) {
@@ -321,6 +322,15 @@ impl Hive {
         }
     }
 
+    /// Without a verdict it counts as new. Rather twice than lost.
+    async fn compare(&self, a: &ToKeep, known: &[Entry]) -> Verdict {
+        if known.is_empty() {
+            return Verdict::New;
+        }
+        let texts: Vec<String> = known.iter().map(|k| k.text.clone()).collect();
+        self.search.compare(&a.text, &texts).await.unwrap_or(Verdict::New)
+    }
+
     /// Under which number the answer is there afterwards: as a new entry, or as one that says the same already.
     async fn save(&self, settings: &Knowledge, a: &ToKeep) -> Result<Kept, Fault> {
         let visible_to = a.readers.as_ref().map(|r| r.iter().filter_map(|t| settings.team(t)).collect::<Vec<_>>());
@@ -331,28 +341,41 @@ impl Hive {
         let seen_by_all =
             |k: &Entry| k.limited.as_ref().is_none_or(|v| new.visible_to.as_ref().is_some_and(|readers| readers.iter().all(|r| v.contains(r) || k.team == *r)));
         let known: Vec<_> = self.knowledge.search(&a.team, &a.text).await?.into_iter().filter(seen_by_all).collect();
-        // The same words: an earlier try got through after all. Then it recognizes them itself.
-        if !known.is_empty() && !known.iter().any(|k| k.text == a.text) {
-            let texts: Vec<String> = known.iter().map(|k| k.text.clone()).collect();
-            // Without a verdict it counts as new. Rather twice than lost.
-            match self.search.compare(&a.text, &texts).await.unwrap_or(Verdict::New) {
-                Verdict::Same(i) => {
-                    let there = Kept { entry: known[i].id, wording: known[i].wording.clone(), written: false };
-                    // Repeating what one was shown is no second opinion.
-                    if a.shown.contains(&there.entry) {
-                        return Ok(there);
-                    }
-                    // If it was not the same after all, its own words are at least in the proof.
-                    let words = a.text.split_once("Settled: ").map_or(a.text.as_str(), |t| t.1);
-                    let proof = Proof { quote: everybody.then(|| words.chars().take(QUOTE).collect()), ..new.proof.clone() };
-                    match self.knowledge.prove(&a.team, there.entry, &there.wording, &proof, true).await {
-                        Err(Fault::Refused(..)) => {}
-                        done => return done.map(|()| there),
-                    }
+        // The same words, from an earlier time or a try that got through after all: it recognizes them itself.
+        let (repeated, mut others): (Vec<_>, Vec<_>) = known.into_iter().partition(|k| k.text == a.text);
+        let doubted = repeated.iter().any(|k| k.doubtful);
+        let mut verdict = if repeated.is_empty() || doubted { self.compare(a, &others).await } else { Verdict::New };
+        let mut same = None;
+        if let Verdict::Same(i) = verdict {
+            let there = others.remove(i);
+            // It was in doubt and is right after all. Then what spoke against it is wrong.
+            verdict = if there.doubtful { self.compare(a, &others).await } else { Verdict::New };
+            same = repeated.is_empty().then_some(there)
+        }
+        // An objection that not everybody can read would leave the others puzzled.
+        let wrong: Vec<&Entry> = if let (Verdict::Contradicts(all), true) = (verdict, everybody) { all.iter().map(|i| &others[*i]).collect() } else { vec![] };
+        new.overrides = wrong.iter().map(|k| k.id).collect();
+        // Repeating what one was shown is no second opinion.
+        if let (Some(k), true) = (repeated.iter().find(|k| a.shown.contains(&k.id)), wrong.is_empty()) {
+            return Ok(Kept { entry: k.id, wording: k.wording.clone(), written: false });
+        }
+        if let Some(there) = same {
+            // If it was not the same after all, its own words are at least in the proof.
+            let words = a.text.split_once("Settled: ").map_or(a.text.as_str(), |t| t.1);
+            let proof = Proof { quote: everybody.then(|| words.chars().take(QUOTE).collect()), ..new.proof.clone() };
+            for k in wrong {
+                match self.knowledge.prove(&a.team, k.id, &k.wording, &proof, false).await {
+                    Err(Fault::Refused(..)) => {}
+                    done => done?,
                 }
-                // An objection that not everybody can read would leave the others puzzled.
-                Verdict::Contradicts(all) if everybody => new.overrides = all.iter().map(|i| known[*i].id).collect(),
-                _ => {}
+            }
+            let kept = Kept { entry: there.id, wording: there.wording, written: false };
+            if a.shown.contains(&kept.entry) {
+                return Ok(kept);
+            }
+            match self.knowledge.prove(&a.team, kept.entry, &kept.wording, &proof, true).await {
+                Err(Fault::Refused(..)) => {}
+                done => return done.map(|()| kept),
             }
         }
         let saved = match self.knowledge.save(&a.team, &new).await {

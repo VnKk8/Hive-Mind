@@ -13,6 +13,7 @@ It is a service of its own, with its own address and key. Hive works with every 
 | An agent got help and wants to finish without saying what the answer was | It asks the agent once. Only a settled answer can help the next one |
 | The answer is there already in other words | It confirms the old entry, quotes the new words, and saves nothing new. If the agent only repeats an entry that it was shown, that confirms nothing |
 | The new answer cannot be true together with old ones | It saves the new one and says which old ones it contradicts |
+| An old answer that was in doubt is right again | It confirms the old one and objects to those that spoke against it. Then both are in doubt, and Hive shows them only as possible links until a person decides |
 | Hive remembers an answer itself, and it fits | It looks whether the entry is still there. If a person has removed or corrected it, Hive forgets its own copy |
 | Somebody removes an answer in the monitor | It objects to the entry. The entry stays there, and a person decides |
 
@@ -50,7 +51,7 @@ The same in the configuration, which wins over the monitor:
 
 - **Hive asks in the name of the agent's team,** so the knowledge base decides what this team may read.
 - **If all your teams may meet,** an answer is saved for everybody who has a key of the knowledge base, also for teams that are not in Hive.
-- **Teams that you keep apart in Hive stay apart.** If not all teams may meet the ones in the room, Hive saves the answer only for those that may. If one of them is unknown there, only for the own team. If you separate teams later, Hive stops showing them each other's entries at once. It does not change who may read there what is saved already.
+- **Teams that you keep apart in Hive stay apart.** If not all teams may meet the ones in the room, Hive saves the answer only for those that may. If one of them is unknown there, only for the own team. If you separate teams later, Hive stops showing them each other's entries at once. It does not change who may read there what is saved already, and an entry of a third team can still contain what one of them said.
 - **Hive does not pass on what only some teams may read.** An answer that rests on such an entry stays in the own team, in the knowledge base and in Hive. The agent is told that the entry is only for its team. It can still mention it in its own words.
 - **Passwords, keys and email addresses** are taken out before anything is sent, as everywhere in Hive.
 

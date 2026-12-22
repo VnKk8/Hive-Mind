@@ -827,6 +827,63 @@ async fn what_only_some_may_read_is_not_contradicted_in_public() {
     assert_eq!(l.saved()[0].1.get("overrides"), None);
 }
 
+/// 60, then 80, then 60 again. The 80 must not win because nobody objected to it.
+#[tokio::test]
+async fn an_answer_that_comes_back_objects_to_what_replaced_it() {
+    for (first, confirms) in [("shipping, known long: from 60", true), ("shipping maybe, known long: from 60", false)] {
+        let l = lab(Script { same: Some("known long"), against: Some("from 80"), ..Script::default() }).await;
+        l.knows(vec![entry(7, "a", first, json!({ "state": "doubtful" })), entry(8, "a", "shipping, now from 80", json!({}))]);
+        let a = l.join("A", &["own"]);
+        if confirms {
+            l.join("B", &["shipping rule of B"]);
+        }
+        l.settle(&a, "shipping is free", "It is 60 again.").await;
+        let proofs = l.base.lock().unwrap().proofs.clone();
+        let said: Vec<_> = proofs.iter().map(|(id, p)| (*id, p["result"].as_str().unwrap())).collect();
+        assert_eq!(said, [(8, "contradicted"), (7, "confirmed")][..1 + usize::from(confirms)], "{first}");
+        has(proofs[0].1["proof"]["quote"].as_str().unwrap(), &["It is 60 again."]);
+        assert_eq!((l.saved().len(), l.hive.with(|s| s.waiting_to_be_kept())), (0, 0));
+    }
+}
+
+#[tokio::test]
+async fn repeating_an_entry_word_for_word_confirms_nothing_either() {
+    let l = lab(Script::default()).await;
+    let a = l.join("A", &["own"]);
+    let text = "Failed check in project-A: shipping rule: expected 0, received 4.90. Settled: It is 60.";
+    l.knows(vec![entry(7, "a", text, json!({}))]);
+    l.fail(&a, "shipping rule", "expected 0, received 4.90").await;
+    has(&l.inbox(&a), &["entry 7"]);
+    l.tool(&a, "hive_solved", json!({ "room": "r1", "answer": "It is 60." }));
+    l.kept().await;
+    let proofs = l.base.lock().unwrap().proofs.len();
+    assert_eq!((l.saved().len(), proofs, l.hive.with(|s| s.waiting_to_be_kept())), (0, 0, 0));
+}
+
+#[tokio::test]
+async fn the_same_words_again_object_to_what_replaced_them() {
+    let l = lab(Script { against: Some("from 80"), ..Script::default() }).await;
+    let (a, _b) = (l.join("A", &["own"]), l.join("B", &["shipping rule of B"]));
+    l.settle(&a, "shipping is free", "It is 60.").await;
+    let text = l.saved()[0].1["text"].as_str().unwrap().to_string();
+    // Hive was started again, and in between somebody found 80.
+    let there = l.hive.knowledge.settings();
+    l.hive.with(|s| s.answers(None))["answers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .for_each(|x| assert!(l.hive.with(|s| s.remove_answer(x["id"].as_u64().unwrap(), None))));
+    l.hive.with(|s| s.take_objections());
+    l.hive.knowledge.set(there);
+    l.knows(vec![entry(1, "a", &text, json!({ "state": "doubtful" })), entry(8, "a", "shipping, now from 80", json!({}))]);
+    let again = l.join("A", &["own"]);
+    l.fail(&again, "shipping is free", "expected 0, received 4.90").await;
+    l.tool(&again, "hive_solved", json!({ "room": "r2", "answer": "It is 60." }));
+    l.kept().await;
+    let last = l.saved().pop().unwrap().1;
+    assert_eq!((last["text"].as_str().unwrap(), &last["overrides"]), (text.as_str(), &json!([8])));
+}
+
 #[tokio::test]
 async fn an_answer_for_the_own_team_does_not_contradict_what_everybody_reads() {
     let l = lab(Script { against: Some("from 50"), ..Script::default() }).await;
@@ -1013,6 +1070,15 @@ async fn one_team_without_a_name_there_does_not_hold_up_the_others() {
     l.tool(&a, "hive_solved", json!({ "room": "r2", "answer": "Second." }));
     l.kept().await;
     assert_eq!((l.saved().len(), l.hive.with(|s| s.waiting_to_be_kept())), (1, 1));
+    let problem = || l.hive.knowledge.usage.lock().unwrap().problem().cloned();
+    has(&problem().unwrap().1, &["nobody-knows"]);
+    {
+        let mut people = l.hive.people.write().unwrap();
+        people.remove_person("pB").unwrap();
+        people.remove_team("B").unwrap();
+    }
+    l.kept().await;
+    assert_eq!((problem(), l.hive.with(|s| s.waiting_to_be_kept())), (None, 0), "a team that is gone is no problem any more");
 }
 
 #[tokio::test]

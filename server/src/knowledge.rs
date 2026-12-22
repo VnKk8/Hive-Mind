@@ -5,7 +5,7 @@ use reqwest::Method;
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     sync::{Arc, Mutex, RwLock},
     time::{Duration, Instant, SystemTime},
 };
@@ -186,6 +186,11 @@ impl Client {
     /// Whether the key may speak for this team. Leaves no trace there.
     pub async fn try_team(&self, team: &str) -> Result<(), Fault> {
         self.call(Method::GET, "/v1/entries?about=hive:test", team, None, ASK).await.map(|_| ())
+    }
+
+    /// Nobody asks for a team that is gone, so nothing else would end its problem.
+    pub fn forget_problems_except(&self, teams: &BTreeSet<String>) {
+        self.usage.lock().unwrap().problems.retain(|t, _| t.is_empty() || teams.contains(t))
     }
 
     fn note(&self, team: &str, fault: Fault) -> Fault {
