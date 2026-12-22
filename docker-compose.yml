@@ -1,7 +1,7 @@
-# Hive with HTTPS. Set your address and the search model in a file named .env, see INSTALL.md.
+# Hive with HTTPS. The version, your address and the search model stand in a file named .env, see INSTALL.md.
 services:
   hive:
-    build: .
+    image: ghcr.io/vnkk8/qa-hive-mind:${HIVE_VERSION:-latest}
     restart: unless-stopped
     environment:
       HIVE_BEHIND_PROXY: "true"

@@ -5,6 +5,11 @@ on:
   pull_request:
   workflow_dispatch:
   workflow_call:
+    inputs:
+      release:
+        description: Test the server image as this version and keep it for the release
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -72,11 +77,30 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v6
-      - run: docker build -t hive .
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Build the image
+        env:
+          RELEASE: ${{ inputs.release }}
+        run: |
+          if [ -n "$RELEASE" ]; then VERSION="$(node scripts/version.mjs "$RELEASE")"; else VERSION=test; fi
+          printf 'HIVE_VERSION=%s\nHIVE_HOST=localhost\n' "$VERSION" > .env
+          docker compose -f docker-compose.yml -f docker-compose.build.yml build
+          echo "IMAGE=$(docker compose config --images | grep hive)" >> "$GITHUB_ENV"
       - name: Start it as the installation guide says
         run: |
-          docker volume create hive
-          docker run --rm -v hive:/data hive init --name Kim --team Web | grep -q '^hive_'
-          docker run -d --name hive -v hive:/data -e HIVE_BEHIND_PROXY=true -p 127.0.0.1:7420:7420 hive
-          for i in $(seq 1 20); do curl -fsS http://127.0.0.1:7420/healthz && exit 0; sleep 1; done
-          docker logs hive; exit 1
+          docker compose run --rm -T hive init --name Kim --team Web | grep -q '^hive_'
+          docker compose up -d
+          for i in $(seq 1 30); do curl -fsSk https://localhost/healthz && break; sleep 1; done
+          curl -fsSk https://localhost/clients/hive.mjs | head -1 | grep 'updates itself' || { docker compose logs; exit 1; }
+      # What was tested here is what gets released.
+      - if: inputs.release
+        run: docker save "$IMAGE" | gzip > image.tar.gz
+      - if: inputs.release
+        uses: actions/upload-artifact@v7
+        with:
+          name: image
+          path: image.tar.gz
+          retention-days: 1

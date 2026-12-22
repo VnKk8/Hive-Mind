@@ -52,11 +52,22 @@ Everything Hive knows is in memory and gone after a restart. Only people, teams 
 | `server/src/people.rs` | People, teams, tokens, access |
 | `server/dashboard` | The dashboard |
 | `clients/core` | Everything on the PC that has nothing to do with a certain agent |
+| `clients/core/newest.ts` | How an installed file gets the program of the server |
 | `clients/opencode` | The OpenCode plugin |
 | `clients/hooks` | The program for Claude Code and Codex: a small MCP server on the PC, called by their hooks, and its setup |
 | `shared` | The guide for the agents and the rules for secrets, used by both sides |
 | `tests/e2e` | The real programs against a real server, with a scripted model |
 | `tests/model` | Real agents on made-up tasks, to see whether a model can do the job |
+
+## Versions
+
+**The server decides which version everybody uses.** It contains the monitor and the programs for OpenCode, Claude Code and Codex. The file on a PC only starts them: it asks the server for the newest program, keeps a copy in `~/.cache/hive`, and runs it (`clients/core/newest.ts`).
+
+- **The installed file is never changed.** It may be in a repository, and Codex asks its user again when something in the settings changes.
+- **Nothing depends on the update.** If the server is away for more than 3 seconds, sends something else, or the program does not start, the last good copy runs, otherwise the installed file.
+- **Only over HTTPS** or on the same PC. The answer is a program, so nobody on the way may change it.
+- **Installed files stay for years.** So three things may never change: the address `/clients/<name>`, the words `updates itself` in the first line, and the function `run`.
+- **A new server has to understand the programs of the version before it,** because agents that are running keep theirs until they are started again.
 
 ## Limits
 

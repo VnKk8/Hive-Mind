@@ -21,5 +21,9 @@ replace("server/Cargo.toml", `^version = "${v}"$`, `version = "${next}"`)
 replace("server/Cargo.lock", `(name = "hive-server"\\nversion = ")${v}"`, `$1${next}"`)
 replace("clients/package.json", `^  "version": "${v}"`, `  "version": "${next}"`)
 replace("clients/package-lock.json", `("name": "hive-clients",\\n\\s+"version": ")${v}"`, `$1${next}"`, 2)
-replace("clients/dist/opencode.js", `^// Hive ${v} `, `// Hive ${next} `)
+for (const file of ["clients/dist/opencode.js", "clients/dist/hive.mjs"]) {
+  replace(file, `^// Hive ${v} `, `// Hive ${next} `)
+  replace(file, `^  version: "${v}",$`, `  version: "${next}",`)
+}
+replace("INSTALL.md", `HIVE_VERSION=${v}(?![\\d.])`, `HIVE_VERSION=${next}`, 2)
 console.log(next)
