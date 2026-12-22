@@ -117,7 +117,12 @@ fn show(c: &Card) -> String {
 
 const SYSTEM: &str = "You find the agents who can help with a problem. Your whole reply is one JSON object, nothing before or after it. Inside its texts use no quotation marks.";
 
+/// Settled answers carry the old check with them, and it is easy to take a check that looks the same for an explanation.
+const SETTLED: &str = r#"
+A line with "Settled:" is an old case. That its check looks the same proves nothing. Take only the answer after "Settled:" and apply it to the values of the new check. It is "exact" only if it then gives just the observed values. If by that answer the new check should have passed, or if it holds for other times, amounts or reasons, it is at most "maybe"."#;
+
 fn question(askers: &[Asker], cards: &[Card]) -> String {
+    let settled = if cards.iter().any(|c| c.learned.iter().any(|l| l.contains("Settled: "))) { SETTLED } else { "" };
     let who: Vec<_> = askers
         .iter()
         .map(|a| {
@@ -144,7 +149,7 @@ Which lines explain which check? Suppose the line is true and work out what it w
 - "exact": the service would then behave just as observed, down to the value, time or order in the check. Or: that agent is stuck on the same failure of the same thing.
 - "maybe": it could reach this service, but the observed values do not follow from it.
 - Leave out everything else: a line that is only about a similar subject, or only about the other team's own product.
-A line may reach a service through something both depend on: a calendar, a scheduler, a relay, a feed, a rule for all products, an order or a shipment that both handle. Teams use other words for the same thing.
+A line may reach a service through something both depend on: a calendar, a scheduler, a relay, a feed, a rule for all products, an order or a shipment that both handle. Teams use other words for the same thing.{settled}
 
 Reply with only JSON. Fill in EVERY line first, in this order, with at most 10 words: what it would do to these checks if it is true, or "nothing". Then the fits: {{"lines": {{{}}}, "fits": {{{}}}}}, with empty lists where nothing fits."#,
         cards.iter().map(show).collect::<Vec<_>>().join("\n\n"),
@@ -227,8 +232,8 @@ Known:
 New: {new}
 
 - "same": a known one says this already, in other words. Nothing that a colleague needs would be lost if the new one is not saved.
-- "contradicts": both cannot be true at the same time.
-- "new": anything else, also if it is about the same page or the same check.
+- "contradicts": they answer the same thing, and if the new one is right, the known one must be wrong.
+- "new": anything else, also if it is about the same page or the same check. Another reason, another amount or another time is new, as long as the known one can still be right for its own case.
 
 Reply with only JSON, "why" with at most 15 words: {{"answer": {{"why": "", "verdict": "same" | "contradicts" | "new", "number": <number of the known one, or null>}}}}"#,
         known.join("\n")
@@ -357,6 +362,14 @@ mod tests {
             assert!(q.contains(part), "{part}\n{q}");
         }
         assert_eq!(read_work(&json!({ "same": ["[s2]", "s2", "s1", "s9", 4] }), &others), ["s2"]);
+    }
+
+    #[test]
+    fn a_settled_answer_is_judged_by_what_it_says() {
+        let card =
+            |line: &str| Card { id: "k1".into(), team: "K".into(), project: "p".into(), working_on: String::new(), learned: vec![line.into()], stuck: vec![] };
+        assert!(question(&[], &[card("Failed check in x: y. Settled: free from 60.")]).contains("is an old case"));
+        assert!(!question(&[], &[card("free from 60")]).contains("is an old case"), "otherwise the question stays as it was measured");
     }
 
     #[test]

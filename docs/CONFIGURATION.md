@@ -7,7 +7,7 @@ Hive reads `hive.toml` in the folder in which it is started, or the file given w
 | Setting in `[server]` | Variable | Meaning |
 |---|---|---|
 | `listen` | `HIVE_LISTEN` | Address and port, by default `127.0.0.1:7420` |
-| `data` | `HIVE_DATA` | Folder for people, teams and the search model, by default `data` |
+| `data` | `HIVE_DATA` | Folder for people, teams, the search model and the knowledge base, by default `data` |
 | `tls_cert`, `tls_key` | | Certificate and key for HTTPS, both as PEM files |
 | `behind_proxy` | `HIVE_BEHIND_PROXY` | A proxy in front of Hive takes care of HTTPS |
 | `keep_profiles_hours` | | How long the knowledge of a closed session can still help others, by default 24 |
@@ -73,6 +73,10 @@ headers = { "api-key" = "..." }
 ```
 
 **How much it uses.** For each failed check or question Hive asks about a few open profiles at a time, so the number of requests grows with the number of agents online and with the sessions closed in the last 24 hours (`keep_profiles_hours`), whose knowledge still counts. The dashboard shows requests and tokens.
+
+## The knowledge base
+
+Optional. It keeps settled answers for good. The settings stand in [KNOWLEDGE.md](KNOWLEDGE.md#connect-it).
 
 ## The plugins
 

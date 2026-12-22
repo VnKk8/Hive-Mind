@@ -21,3 +21,9 @@ keep_profiles_hours = 24
 # body = { temperature = 0 }
 # parallel = 20
 # timeout_seconds = 25
+
+# Optional: a service that keeps settled answers for good, see docs/KNOWLEDGE.md. You can also enter it on the dashboard.
+# [knowledge]
+# url = "https://knowledge.example.com"
+# api_key = "..."          # better: the environment variable HIVE_KNOWLEDGE_API_KEY
+# teams = { "Team A" = "payments" }   # only if a team has another name there

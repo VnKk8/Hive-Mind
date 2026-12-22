@@ -6,6 +6,11 @@ Every pull request that changes something for them adds a line under **Unrelease
 
 ## Unreleased
 
+- **Answers can stay for good.** Connect a knowledge base, and Hive asks it when a check fails and saves there what was settled. So an answer is still known after a restart, and other programs can use it too. See [KNOWLEDGE.md](docs/KNOWLEDGE.md).
+- **Only the admin does something:** enter the address and the key on the new page **Knowledge base**. Engineers do nothing, and without a knowledge base everything stays as it was.
+- **If the knowledge base is away,** Hive goes on without it and saves the answers later.
+- **A possible link** is no longer named twice in the same message.
+
 ## 0.1.1 (2026-12-22)
 
 - **The plugins update themselves.** Only the admin updates, and only the server. OpenCode, Claude Code and Codex get the new version from it at their next start.

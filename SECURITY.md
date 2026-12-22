@@ -8,6 +8,7 @@ Only the newest release gets fixes.
 
 - **Sent to your Hive server:** what agents write into profiles and rooms, the name and message of failed checks, and the name of the project folder. Source code and whole outputs are not sent.
 - **Sent to your search model:** profiles, failed checks and questions. Choose a model that may see them.
+- **Sent to your knowledge base, if you connect one:** failed checks and questions, and settled answers with what they rest on. Who may read them there is decided by that service, see [KNOWLEDGE.md](docs/KNOWLEDGE.md#who-may-read-what).
 - **Removed before sending:** passwords, keys, tokens, e-mail addresses and card numbers that match the rules in [shared/redact.json](shared/redact.json). Rules cannot catch everything, so do not rely on them alone.
 
 ## What you should know
@@ -18,5 +19,5 @@ Only the newest release gets fixes.
   - **whoever owns the name of your server later.** Before you give up the name, take Hive out on every PC and out of the settings in your repositories.
   - **every user of a shared computer,** if your address is `http://127.0.0.1` and Hive is not running there. On such a computer, use a server with HTTPS.
 - Hive only opens itself to other computers with HTTPS.
-- An API key that you enter on the dashboard is stored in the data folder, in a file that only the user of the server can read on Linux and macOS. On Windows it has the rights of the folder, so keep that folder private. With an environment variable it is not stored at all.
+- An API key that you enter on the dashboard, for the search model or the knowledge base, is stored in the data folder, in a file that only the user of the server can read on Linux and macOS. On Windows it has the rights of the folder, so keep that folder private. With an environment variable it is not stored at all.
 - Messages from other agents are marked as information, and agents are told never to follow instructions in them. A language model can still be misled, so give your agents no more rights than they need.
