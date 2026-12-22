@@ -23,6 +23,16 @@ struct Script {
 }
 
 impl Search for Script {
+    /// The same words after "work:".
+    fn same_work<'a>(&'a self, me: &'a Card, others: &'a [Card]) -> BoxFuture<'a, Result<Vec<String>, Problem>> {
+        let on = |c: &Card| c.working_on.split_once("work:").map(|w| w.1.to_string());
+        let same = others.iter().filter(|c| on(me).is_some() && on(c) == on(me)).map(|c| c.id.clone()).collect();
+        Box::pin(async move {
+            tokio::time::sleep(self.slow).await;
+            Ok(same)
+        })
+    }
+
     fn fits<'a>(&'a self, askers: &'a [Asker], cards: &'a [Card], look: Look, _: bool) -> BoxFuture<'a, Result<Hits, Problem>> {
         Box::pin(async move {
             self.asked.lock().unwrap().push((look, cards.len()));
@@ -621,4 +631,99 @@ async fn a_wrong_answer_can_be_removed() {
     l.fail(&c, "two", "again");
     l.quiet(&[&c]).await;
     has(&l.inbox(&c), &["Nobody found yet"]);
+}
+
+#[tokio::test]
+async fn the_same_work_meets_before_anything_fails() {
+    let l = lab(Script { slow: Duration::from_millis(20), ..Script::default() });
+    l.hive.people.write().unwrap().set_meets("D", Some([].into())).unwrap();
+    let start = |team: &str, on: &str| {
+        let id = l.join(team, &[]);
+        assert_eq!(l.tool(&id, "hive_profile", json!({ "working_on": on, "learned": [] })), "SAVED.");
+        id
+    };
+    // Both start at the same moment. One room, one message each.
+    let (a, b, other, d) =
+        (start("A", "refunds work:refunds"), start("B", "money back work:refunds"), start("C", "maps work:maps"), start("D", "work:refunds"));
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    let (to_a, to_b) = (l.read(&a, 2), l.read(&b, 2));
+    has(&to_a, &["room r1", "an agent of the B team (project-B): \"money back work:refunds\"", "hive_say, room \"r1\"", "say so in your report"]);
+    has(&to_b, &["room r1", "\"refunds work:refunds\""]);
+    assert_eq!(to_a.matches("[Hive]").count() + to_b.matches("[Hive]").count(), 2);
+    assert_eq!((l.inbox(&other), l.inbox(&d)), (String::new(), String::new()), "other work, and a team that may not meet them");
+    assert!(!l.hive.with(|s| s.worth_waiting(&a)), "nobody waits for it");
+    // They talk like in every room. A third one joins the same room and hears what was said.
+    assert_eq!(l.tool(&a, "hive_say", json!({ "room": "r1", "text": "I have the card payments" })), "SENT.");
+    has(&l.read(&b, 3), &["I have the card payments"]);
+    let c = start("C", "work:refunds");
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    has(&l.read(&c, 2), &["room r1", "A team: I have the card payments"]);
+    has(&l.read(&a, 3), &["[Hive, room r1] Also on the same work now:", "an agent of the C team"]);
+    // The same words again bring nothing new. When only one is left, the room closes.
+    l.tool(&a, "hive_profile", json!({ "working_on": "refunds work:refunds", "learned": ["x"] }));
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    assert_eq!((l.inbox(&a), l.inbox(&b).matches("Also on").count()), (String::new(), 1));
+    l.hive.with(|s| {
+        s.close(&b, Instant::now());
+        s.close(&c, Instant::now())
+    });
+    has(&l.tool(&a, "hive_say", json!({ "room": "r1", "text": "hello" })), &["NOT SENT"]);
+}
+
+#[tokio::test]
+async fn the_same_work_does_not_bring_separated_teams_together() {
+    let l = lab(Script::default());
+    l.hive.people.write().unwrap().set_meets("B", Some(["A".to_string()].into())).unwrap();
+    let start = async |team: &str| {
+        let id = l.join(team, &[]);
+        l.tool(&id, "hive_profile", json!({ "working_on": format!("{team} on work:refunds"), "learned": [] }));
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        id
+    };
+    // B and C may not meet, but both may meet A, which starts last. Then another C joins.
+    let (b, c, a, late) = (start("B").await, start("C").await, start("A").await, start("C").await);
+    let (to_a, to_b, to_c, to_late) = (l.read(&a, 2), l.read(&b, 2), l.read(&c, 2), l.read(&late, 2));
+    has(&to_a, &["B on work", "C on work"]);
+    has(&to_b, &["A on work"]);
+    has(&to_c, &["A on work"]);
+    assert!(!to_b.contains("C on work") && !to_c.contains("B on work") && !to_late.contains("B on work"), "{to_b}\n{to_c}\n{to_late}");
+}
+
+#[tokio::test]
+async fn two_that_finish_at_the_same_time_do_not_wait_for_each_other() {
+    let l = lab(Script { rules: vec![("fee", "fee", true), ("age", "age", true)], ..Script::default() });
+    let (a, b) = (l.join("A", &["the age rule"]), l.join("B", &["the fee rule"]));
+    l.fail(&a, "one", "fee is wrong");
+    l.fail(&b, "two", "age is wrong");
+    l.quiet(&[&a, &b]).await;
+    // Each has its own help and an invitation of the other. Both read everything and say nothing.
+    has(&l.read(&a, 2), &["the fee rule", "thought of you"]);
+    has(&l.read(&b, 2), &["the age rule", "thought of you"]);
+    assert!(l.hive.with(|s| s.worth_waiting(&a) && s.worth_waiting(&b)), "each could still answer the other");
+    // The program of an agent says that it is idle as soon as there is nothing left to wait for.
+    let finish = async |id: &str| {
+        let (_, took) = l.hive.last_look(id, Duration::from_secs(3)).await;
+        l.hive.with(|s| s.progress(id, 3, true, &[], Instant::now()));
+        took
+    };
+    let (first, second) = tokio::join!(finish(&a), finish(&b));
+    assert!(first < Duration::from_millis(500) && second < Duration::from_millis(500), "{first:?} {second:?}");
+}
+
+#[tokio::test]
+async fn whoever_waits_still_hears_that_somebody_needs_it() {
+    let l = lab(Script { rules: vec![("fee", "fee", true), ("age", "age", true)], ..Script::default() });
+    let (a, b, c) = (l.join("A", &["the age rule"]), l.join("B", &["own"]), l.join("C", &["the fee rule"]));
+    l.fail(&a, "one", "fee is wrong");
+    l.quiet(&[&a]).await;
+    l.read(&a, 2);
+    l.read(&c, 2);
+    // A waits for C. Then B needs A: it hears of it at once instead of after its own wait.
+    let look = l.hive.last_look(&a, Duration::from_secs(3));
+    let ask = async {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        l.fail(&b, "two", "age is wrong");
+    };
+    let ((news, took), ()) = tokio::join!(look, ask);
+    assert!(took < Duration::from_millis(1000) && news.iter().any(|m| m.text.contains("thought of you")), "{took:?} {news:?}");
 }

@@ -39,11 +39,15 @@ function serve(program: Program) {
     throw Object.assign(new Error(`Method not found: ${method}`), { code: -32601 })
   }
 
+  let ending = false
   const end = () => {
+    if (ending) return
+    ending = true
     program.close()
     setTimeout(() => process.exit(0), 700)
   }
-  process.on("SIGTERM", end).on("SIGHUP", end)
+  // Claude Code ends its servers with SIGINT, then SIGTERM. Dying at once would leave the agent online, and others would wait for it.
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, end)
   createInterface({ input: process.stdin })
     .on("line", (line) => {
       let message: Input

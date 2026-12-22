@@ -25,7 +25,7 @@ before(() => {
 after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5 }))
 
 async function server() {
-  const calls: Call[] = [], lab = { calls, news: [] as { id: number; text: string }[], url: "", of: (end: string) => calls.filter((c) => c.path.endsWith(end)) }
+  const calls: Call[] = [], lab = { calls, news: [] as { id: number; room?: string; text: string }[], url: "", of: (end: string) => calls.filter((c) => c.path.endsWith(end)) }
   const http = createServer(async (request, response) => {
     let raw = ""
     for await (const chunk of request) raw += chunk
@@ -98,14 +98,17 @@ test("while its own subagents work, an agent is not held up", async () => {
 
 test("a bug report waits for news, also when it is written on the command line", async () => {
   const lab = await server(), claude = await start(lab.url), input = JSON.stringify({ command: `gh issue create --title "Fee is wrong" --body x` })
-  lab.news.push({ id: 1, text: "It was changed on purpose." })
+  lab.news.push({ id: 1, text: "Nobody found yet." })
+  const other = JSON.stringify({ command: `gh issue create --title "Colour is off"` })
+  assert.equal(await claude.event("PreToolUse", { tool: "Bash", input: other }), null, "that nobody knows anything holds nothing back")
+  lab.news.splice(0, 1, { id: 2, room: "r1", text: "It was changed on purpose." })
   const held = (await claude.event("PreToolUse", { tool: "Bash", input })).hookSpecificOutput
   assert.equal(held.permissionDecision, "deny")
   assert.match(held.permissionDecisionReason, /It was changed on purpose/)
-  assert.deepEqual(lab.of("/problems").map((c) => c.body.problems[0].name), ["Fee is wrong"], "nobody had looked for help before")
+  assert.deepEqual(lab.of("/problems").map((c) => c.body.problems[0].name), ["Colour is off", "Fee is wrong"], "nobody had looked for help before")
   const reworded = JSON.stringify({ command: `gh issue create --title "Fee is wrong for students"` })
   assert.equal(await claude.event("PreToolUse", { tool: "Bash", input: reworded }), null, "the second time it goes through")
-  assert.equal(lab.of("/problems").length, 1)
+  assert.equal(lab.of("/problems").length, 2)
   assert.equal(await claude.event("PreToolUse", { tool: "Bash", input: JSON.stringify({ command: "gh issue list" }) }), null)
   assert.equal((await claude.event("PreToolUse", { tool: "mcp__plugin_hive_hive__hive_ask", input: "{}" })).hookSpecificOutput.permissionDecision, "allow")
 })

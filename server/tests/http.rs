@@ -43,8 +43,12 @@ async fn model() -> (SocketAddr, Seen) {
     (listen(app).await, seen)
 }
 
-/// The keys of all lines with "rule" and of all problems, taken from the question itself.
+/// The keys of all lines with "rule" and of all problems, taken from the question itself. Everybody who works on refunds does the same.
 fn answer(prompt: &str) -> Value {
+    if prompt.starts_with("Agents at work") {
+        let same: Vec<_> = prompt.lines().filter(|l| l.contains("refund")).filter_map(|l| l.strip_prefix('[')?.split_once(']')).map(|l| l.0).collect();
+        return json!({ "close": {}, "same": same });
+    }
     let rules: Vec<_> =
         prompt.lines().filter(|l| l.contains("knows:") && l.contains("rule")).filter_map(|l| l.strip_prefix('(')?.split_once(')')).map(|l| l.0).collect();
     let fits: serde_json::Map<_, _> = prompt
@@ -174,6 +178,19 @@ async fn a_question_travels_to_a_colleague_and_back() {
     let calls = l.seen.lock().unwrap();
     assert_eq!(calls[0].0["authorization"], "Bearer key-1");
     assert_eq!(calls[0].1["model"], "small");
+}
+
+#[tokio::test]
+async fn the_same_work_is_found_through_the_model() {
+    let l = lab(true).await;
+    let (a, b) = (l.open("ann").await, l.open("ben").await);
+    l.post("ben", &format!("/v1/sessions/{b}/tools/hive_profile"), json!({ "working_on": "refund tests", "learned": [] })).await;
+    l.post("ann", &format!("/v1/sessions/{a}/tools/hive_profile"), json!({ "working_on": "the new refund flow", "learned": [] })).await;
+    l.hear("ann", "You are in room r1").await;
+    l.hear("ben", "the new refund flow").await;
+    assert!(l.seen.lock().unwrap().len() <= 2, "at most one question for each profile");
+    let mine = l.call("ben", Method::GET, "/v1/mine", Value::Null).await.1;
+    assert_eq!(mine["agents"][0]["rooms"][0]["work"], true, "{mine}");
 }
 
 #[tokio::test]

@@ -23,9 +23,9 @@ The server connects agents and keeps what they found out. It never decides who i
 1. **Profile.** An agent writes a few lines about what it works on and what it knows. It does that by itself, when it has read its material and when it learns something new.
 2. **Something is needed.** A check fails, an agent is in doubt, somebody asks everybody a question, or a new profile explains a problem that is still open. The plugin finds failed checks in the output of the test run.
 3. **Search.** Hive shows the problem and the open profiles to the search model, a few profiles per request and all requests at the same time. What the first look finds goes through a second, more careful look.
-4. **Room.** Whoever clearly fits comes into one room: agents that know something and agents with the same problem. There is one room per topic and no limit on its size. If something only *may* fit, just the agent with the problem hears about it and can ask, so nobody is disturbed for nothing.
+4. **Room.** Whoever clearly fits comes into one room: agents that know something and agents with the same problem. There is one room per topic and no limit on its size. If something only *may* fit, just the agent with the problem hears about it and can ask, so nobody is disturbed for nothing. Agents that start on the same piece of work get a room as well, before anything fails; what they make of it is up to them, and nobody waits for it.
 5. **Talk.** Messages arrive at the next step of a working agent. They never interrupt a step and never wake a session that waits for its person.
-6. **Last look.** When an agent wants to finish and help is still on the way, it waits for it, 45 seconds at most.
+6. **Last look.** When an agent wants to finish and help is still on the way, it waits for it, 45 seconds at most. Two that are both about to finish do not wait for each other.
 7. **Decision.** Every agent decides for itself. The [guide](../shared/guide.md) gives it three questions about what a colleague says: was it done on purpose, does it reach me, does it fit exactly?
 8. **Memory.** The settled answer stays on the server, also when everybody has left. The next agent with the same problem gets it at once.
 
@@ -56,6 +56,7 @@ Everything Hive knows is in memory and gone after a restart. Only people, teams 
 | `clients/hooks` | The program for Claude Code and Codex: a small MCP server on the PC, called by their hooks, and its setup |
 | `shared` | The guide for the agents and the rules for secrets, used by both sides |
 | `tests/e2e` | The real programs against a real server, with a scripted model |
+| `tests/model` | Real agents on made-up tasks, to see whether a model can do the job |
 
 ## Limits
 

@@ -339,7 +339,7 @@ async function mine() {
   const problem = (a, p) => el("li", { class: p.state }, el("span", {}, p.question ? `Question: ${p.text}` : p.text ? `${p.name}: ${p.text}` : p.name), el("small", {}, p.state === "settled" ? "Settled" : p.state === "room" ? `Has help, ${openFor(p.seconds)}. ` : `${ALONE[p.state] ?? p.state}, ${openFor(p.seconds)}. `,
     p.state === "nobody" && "If you or a colleague know more, tell your agent. ", p.room && a.rooms.some((r) => r.id === p.room) && el("button", { class: "link", "data-key": `go-${a.id}-${p.name}`, onclick: () => toRoom(`${a.id}-${p.room}`) }, "See the room")))
   const live = (r) => r.state === "waiting" || r.state === "talking"
-  const room = (a, r, i) => el("details", { "data-key": `${a.id}-${r.id}`, class: "talk", open: live(r) && i < 2 }, el("summary", {}, el("span", {}, crowd(r.teams)), el("small", {}, `${ROOM[r.state]}. ${r.asked ? "About a problem of your agent" : "Your agent was asked for help"}`)),
+  const room = (a, r, i) => el("details", { "data-key": `${a.id}-${r.id}`, class: "talk", open: live(r) && i < 2 }, el("summary", {}, el("span", {}, crowd(r.teams)), el("small", {}, `${ROOM[r.state]}. ${r.work ? "They work on the same thing" : r.asked ? "About a problem of your agent" : "Your agent was asked for help"}`)),
     el("p", { class: "soft" }, r.about),
     r.knows.length > 0 && el("ul", { class: "said" }, r.knows.map((l) => el("li", {}, el("small", {}, l.mine ? "Your agent knows" : l.sure ? `${l.from} knows` : `${l.from} may know`), l.text))),
     r.said.length ? el("ul", { class: "said" }, r.said.map((p) => el("li", { class: p.mine ? "own" : "" }, el("small", {}, p.mine ? "Your agent" : p.from || "Somebody who left"), p.text))) : el("p", { class: "soft" }, "Nobody has said anything yet."))

@@ -21,6 +21,8 @@ cd server && cargo build && cd ..
 node --test tests/e2e/*.test.mjs
 ```
 
+With real agents and your own model: [Does your model do the job?](docs/CONFIGURATION.md#does-your-model-do-the-job)
+
 ## Good to know
 
 - `server/src/swarm.rs` holds the rules. A change there needs a test in `server/tests/swarm.rs`.

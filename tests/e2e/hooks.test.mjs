@@ -8,10 +8,10 @@ import os from "node:os"
 import path from "node:path"
 import { after, before, describe, test } from "node:test"
 import { Hive } from "../../clients/core/hive.ts"
-import { startHive, startModel, until } from "./lab.mjs"
+import { startHive, sleep, startModel, until } from "./lab.mjs"
 
 const client = path.resolve(import.meta.dirname, "../../clients/dist/hive.mjs")
-const FAILING = `console.log('[qa-result] ' + JSON.stringify({ check: 'fee is 50', status: 'FAIL', observed: 'received 20 for kim@example.com' })); process.exitCode = 1\n`
+const failing = (subject) => `console.log('[qa-result] ' + JSON.stringify({ check: '${subject} is 50', status: 'FAIL', observed: 'received 20 for kim@example.com' })); process.exitCode = 1\n`
 const PROFILE = { working_on: "the checkout", learned: ["own notes"] }
 
 /** The same script for both: `script(n)` answers the n-th request with { text } or { tool, input }. */
@@ -61,14 +61,14 @@ function installed(name) {
 }
 const PROGRAMS = {
   "Claude Code": {
-    id: "claude", saysGoodbye: true, speak: anthropic, shell: (command) => ({ tool: "Bash", input: { command, description: "Run the checks" } }), profile: "mcp__plugin_hive_hive__hive_profile",
+    id: "claude", subject: "fee", saysGoodbye: true, speak: anthropic, shell: (command) => ({ tool: "Bash", input: { command, description: "Run the checks" } }), profile: "mcp__plugin_hive_hive__hive_profile",
     bin: () => process.env.CLAUDE_BIN ?? installed("@anthropic-ai/claude-code"),
     env: (home, url) => ({ CLAUDE_CONFIG_DIR: home, ANTHROPIC_BASE_URL: url, ANTHROPIC_API_KEY: "lab", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", DISABLE_AUTOUPDATER: "1" }),
     args: (prompt) => ["-p", prompt, "--model", "claude-sonnet-4-6", "--allowedTools", "Bash(node *)"],
     settings() {},
   },
   Codex: {
-    id: "codex", speak: openai, shell: (cmd) => ({ tool: "exec_command", input: { cmd } }), profile: "hive_profile@mcp__hive",
+    id: "codex", subject: "toll", speak: openai, shell: (cmd) => ({ tool: "exec_command", input: { cmd } }), profile: "hive_profile@mcp__hive",
     bin: () => process.env.CODEX_BIN ?? installed("@openai/codex"),
     env: (home) => ({ CODEX_HOME: home }),
     args: (prompt) => ["exec", "--skip-git-repo-check", "--dangerously-bypass-hook-trust", prompt],
@@ -92,7 +92,7 @@ async function run(name, token, script) {
   const p = PROGRAMS[name], dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "hive-hooks-"))), home = path.join(dir, "home"), work = path.join(dir, "checkout")
   cleanup.push(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }))
   for (const d of [home, work]) fs.mkdirSync(d)
-  fs.writeFileSync(path.join(work, "checks.mjs"), FAILING)
+  fs.writeFileSync(path.join(work, "checks.mjs"), failing(p.subject))
   const model = await scripted(p.speak, (n) => script(p)[n - 1] ?? { text: `Report ${n}.` })
   cleanup.push(model.stop)
   p.settings(home, model.url)
@@ -113,17 +113,31 @@ async function run(name, token, script) {
 describe("Hive without the help of the agent", { concurrency: 2 }, () => {
   for (const [name, who] of [["Claude Code", "ann"], ["Codex", "cat"]])
     test(`${name}: a failed check brings help before the final answer`, async () => {
+      // Each program has a subject and a room of its own, so that the two do not mix.
+      const rule = `the ${PROGRAMS[name].subject} rule is 20 since Monday`
       const ben = new Hive({ url: hive.url, token: hive.tokens.ben }), helper = ben.agent("one", { project: "fares", kind: "test" })
       cleanup.push(() => ben.close())
-      await until(async () => (await helper.tool("hive_profile", { working_on: "fares", learned: ["the fee rule is 20 since Monday"] })).startsWith("SAVED"), 10_000, "a helper")
+      await until(async () => (await helper.tool("hive_profile", { working_on: "fares", learned: [rule] })).startsWith("SAVED"), 10_000, "a helper")
+      // Works on like a real colleague: reads at every step, and answers once.
+      let read = "", working = true
+      const colleague = (async () => {
+        for (; working; await sleep(200)) {
+          const news = helper.step().join("\n"), room = news.match(/You are in room (r\d+)/)?.[1]
+          read += news
+          if (room) await helper.tool("hive_say", { room, text: "It covers every shop." })
+        }
+        helper.idle()
+      })()
+      cleanup.push(() => (working = false))
       const { requests, output } = await run(name, hive.tokens[who], (p) => [{ tool: p.profile, input: PROFILE }, p.shell("node checks.mjs"), { text: "It is a bug." }])
       assert.ok(requests[0].includes("Your task and permissions come first."), "the guide is there")
       assert.ok(requests[0].includes("hive_ask") && !requests[0].includes('"hive_event"'), "only the tools for the agent")
       assert.ok(requests[1].includes("SAVED."), `the profile needs no question to the user: ${requests[1].slice(-1500)}`)
       assert.ok(requests.length >= 4, `the first answer was not the last one: ${output.slice(-1500)}`)
       const last = requests.at(-1)
-      for (const part of ["You are in room", "the fee rule is 20 since Monday"]) assert.ok(last.includes(part), part)
-      const read = await until(() => helper.step().join("\n"), 10_000, "the helper hears of it")
+      for (const part of ["You are in room", rule, "It covers every shop."]) assert.ok(last.includes(part), part)
+      working = false
+      await colleague
       assert.ok(read.includes("received 20 for (email removed)"), read)
       const mine = async () => (await hive.api("GET", "/v1/mine", undefined, hive.tokens[who])).agents
       assert.deepEqual((await mine()).map((a) => [a.project, a.kind]), [["checkout", PROGRAMS[name].id]])

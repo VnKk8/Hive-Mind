@@ -30,6 +30,20 @@ pub struct Hive {
     last_look: Duration,
 }
 
+/// Counts a last look, also if the client gives up on it.
+struct Looking<'a>(&'a Hive, &'a str);
+impl<'a> Looking<'a> {
+    fn new(hive: &'a Hive, me: &'a str) -> Self {
+        hive.with(|s| s.looks(me, true));
+        Self(hive, me)
+    }
+}
+impl Drop for Looking<'_> {
+    fn drop(&mut self) {
+        self.0.with(|s| s.looks(self.1, false))
+    }
+}
+
 /// Counts a running search, also if it ends early.
 pub struct Running(Arc<Hive>, String);
 impl Drop for Running {
@@ -153,6 +167,14 @@ impl Hive {
     /// Something new was learned: somebody may have been waiting for exactly this. One waiting agent per question, because short questions are quick and miss less.
     async fn announce(self: Arc<Self>, me: String, wait: Duration) {
         tokio::time::sleep(wait).await;
+        if let Some((mine, others)) = self.with(|s| s.take_work(&me)) {
+            let (hive, me) = (self.clone(), me.clone());
+            tokio::spawn(async move {
+                if let Ok(same) = hive.search.same_work(&mine, &others).await {
+                    hive.with(|s| s.share(&me, &same, Instant::now()))
+                }
+            });
+        }
         let (card, waiting) = self.with(|s| {
             let added = s.take_news(&me);
             if added.is_empty() {
@@ -204,8 +226,10 @@ impl Hive {
                     Value::Array(a) => a.iter().filter_map(|x| x.as_str().map(Into::into)).collect(),
                     v => v.as_str().map(|s| s.lines().map(Into::into).collect()).unwrap_or_default(),
                 };
-                let saved =
-                    self.with(|s| s.profile(me, &text("working_on"), &learned).map(|added| if added.is_empty() { None } else { s.news(me, added, now) }));
+                let saved = self.with(|s| {
+                    s.profile(me, &text("working_on"), &learned)
+                        .map(|added| if added.is_empty() && !s.has_new_work(me) { None } else { s.news(me, added, now) })
+                });
                 saved.map(|when| {
                     if let Some(wait) = when {
                         tokio::spawn(self.clone().announce(me.into(), wait));
@@ -228,6 +252,7 @@ impl Hive {
     pub async fn last_look(&self, me: &str, at_most: Duration) -> (Vec<Message>, Duration) {
         let started = Instant::now();
         let until = started + at_most.min(self.last_look);
+        let _looking = Looking::new(self, me);
         loop {
             let changed = self.changed.notified();
             tokio::pin!(changed);

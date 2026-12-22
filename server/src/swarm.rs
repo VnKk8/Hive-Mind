@@ -113,11 +113,15 @@ pub struct Session {
     inbox: Vec<Message>,
     /// Searches still running for it.
     pub searching: u32,
+    /// Last looks it is waiting in. Meanwhile it says nothing.
+    looking: u32,
     posts: VecDeque<Instant>,
     searches: VecDeque<Instant>,
     news: VecDeque<Instant>,
     /// Lines that wait to be compared together.
     added: Vec<String>,
+    /// Has started on something else since anybody looked who does the same.
+    new_work: bool,
     keys: u32,
     contact: Instant,
     lost: Option<Instant>,
@@ -178,6 +182,8 @@ struct Room {
     active: Instant,
     closed: bool,
     solved: bool,
+    /// Nobody has a problem here: the members work on the same thing.
+    work: bool,
     /// Turned out to be about the same as this older room.
     merged: Option<String>,
 }
@@ -366,6 +372,8 @@ impl Swarm {
                 searches: VecDeque::new(),
                 news: VecDeque::new(),
                 added: vec![],
+                new_work: false,
+                looking: 0,
                 keys: 0,
                 contact: now,
                 lost: None,
@@ -490,6 +498,7 @@ impl Swarm {
         }
         let old = s.profile.take().unwrap_or_default();
         let added = learned.iter().filter(|l| !old.learned.contains(l)).cloned().collect();
+        s.new_work |= !working_on.is_empty() && working_on != old.working_on;
         s.profile = Some(Profile { working_on: if working_on.is_empty() { s.project.clone() } else { working_on }, learned });
         // Closed sessions of the same person do not need to say the same again, least of all to this one.
         let (person, now) = (s.person.clone(), s.profile.clone().unwrap_or_default().learned);
@@ -754,6 +763,7 @@ impl Swarm {
             active: now,
             closed: false,
             solved: false,
+            work: false,
             merged: None,
         });
         self.rooms.len() - 1
@@ -1005,6 +1015,79 @@ impl Swarm {
         fresh.push(l);
     }
 
+    // ---- the same work, before anything fails
+
+    pub fn has_new_work(&self, me: &str) -> bool {
+        self.sessions.get(me).is_some_and(|s| s.new_work)
+    }
+
+    /// What the agent has started on, and everybody at work it may meet and is not talking with yet.
+    pub fn take_work(&mut self, me: &str) -> Option<(Card, Vec<Card>)> {
+        let s = self.sessions.get_mut(me)?;
+        if !std::mem::take(&mut s.new_work) || !s.online {
+            return None;
+        }
+        let team = s.team.clone();
+        let card = |id: &String, s: &Session| {
+            let working_on = s.profile.as_ref().map(|p| p.working_on.clone()).unwrap_or_default();
+            Card { id: id.clone(), team: s.team.clone(), project: s.project.clone(), working_on, ..Card::default() }
+        };
+        let others: Vec<Card> = self
+            .sessions
+            .iter()
+            .filter(|(id, o)| *id != me && o.online && !o.idle && o.profile.is_some() && self.may(&team, &o.team) && !self.together(me, id))
+            .map(|(id, o)| card(id, o))
+            .collect();
+        (!others.is_empty()).then(|| (card(&me.to_string(), &self.sessions[me]), others))
+    }
+
+    fn together(&self, a: &str, b: &str) -> bool {
+        self.rooms.iter().any(|r| !r.closed && [a, b].iter().all(|x| r.members.iter().any(|m| m == x)))
+    }
+
+    /// One open room for everybody on the same piece of work. It asks nothing of them, and nobody waits for it.
+    pub fn share(&mut self, me: &str, ids: &[String], now: Instant) {
+        let Some(mine) = self.sessions.get(me).filter(|s| s.online).map(|s| s.team.clone()) else { return };
+        let ids: Vec<String> = ids
+            .iter()
+            .filter(|id| *id != me && !self.together(me, id) && self.sessions.get(*id).is_some_and(|s| s.online && self.may(&mine, &s.team)))
+            .cloned()
+            .collect();
+        if ids.is_empty() {
+            return;
+        }
+        let there = self.rooms.iter().position(|r| r.work && !r.closed && self.may_all(&mine, &r.teams) && ids.iter().any(|id| r.members.contains(id)));
+        let on = |s: &Self, id: &str| s.sessions[id].profile.as_ref().map(|p| p.working_on.clone()).unwrap_or_default();
+        let r = there.unwrap_or_else(|| {
+            let r = self.new_room(format!("The same work: {}", on(self, me)), now);
+            self.rooms[r].work = true;
+            r
+        });
+        let before = self.rooms[r].members.clone();
+        self.join(r, me, false);
+        for id in &ids {
+            self.join(r, id, false);
+        }
+        self.rooms[r].active = now;
+        let (id, members, teams) = (self.rooms[r].id.clone(), self.rooms[r].members.clone(), self.rooms[r].teams.clone());
+        self.note(if there.is_some() { "room grew" } else { "room opened" }, Some(r), teams.iter().cloned().collect());
+        let line = |s: &Self, m: &String| format!("- {}: \"{}\"", s.label(m), on(s, m));
+        for m in &members {
+            let text = if before.contains(m) {
+                let new: Vec<_> = members.iter().filter(|x| !before.contains(x)).map(|x| line(self, x)).collect();
+                format!("[Hive, room {id}] Also on the same work now:\n{}", new.join("\n"))
+            } else {
+                let others: Vec<_> = members.iter().filter(|x| *x != m).map(|x| line(self, x)).collect();
+                let said = if self.rooms[r].posts.is_empty() { String::new() } else { format!("\nSaid so far:\n{}", self.said(&self.rooms[r].posts)) };
+                format!(
+                    "[Hive] You seem to be working on the same thing as others. You are in room {id} with:\n{}{said}\nTell them once with hive_say, room \"{id}\", what you have found so far and what you do next, so that nobody does it twice. If you use something they found, say so in your report. If it is not the same after all, just go on.",
+                    others.join("\n")
+                )
+            };
+            self.tell(m, Some(id.clone()), text, teams.clone())
+        }
+    }
+
     /// False if the agent may not meet everybody whose words are in the room.
     fn join(&mut self, r: usize, id: &str, asks: bool) -> bool {
         let Some(team) = self.sessions.get(id).map(|s| s.team.clone()) else { return false };
@@ -1197,11 +1280,16 @@ impl Swarm {
 
     // ---- the last look before an agent finishes
 
-    /// Unread words that concern a problem of its own.
+    /// Unread words that concern a problem of its own, or a room that has not heard from it yet. Somebody there may be waiting for its answer.
     pub fn has_news(&self, me: &str) -> bool {
-        self.sessions
-            .get(me)
-            .is_some_and(|s| s.inbox.iter().any(|m| m.room.as_deref().and_then(|r| self.at(r)).is_some_and(|r| self.rooms[r].askers.iter().any(|a| a == me))))
+        let concerns = |r: &Room| r.askers.iter().any(|a| a == me) || (!r.work && !r.posts.iter().any(|p| p.from == me));
+        self.sessions.get(me).is_some_and(|s| s.inbox.iter().any(|m| m.room.as_deref().and_then(|r| self.at(r)).is_some_and(|r| concerns(&self.rooms[r]))))
+    }
+
+    pub fn looks(&mut self, me: &str, on: bool) {
+        if let Some(s) = self.sessions.get_mut(me) {
+            s.looking = if on { s.looking + 1 } else { s.looking.saturating_sub(1) }
+        }
     }
 
     /// Worth waiting for: a search that is still running, or a working colleague who has hardly had a chance to answer.
@@ -1213,6 +1301,8 @@ impl Swarm {
                     && r.askers.iter().any(|a| a == me)
                     && r.members.iter().any(|m| {
                         m != me
+                            // Two that are both about to finish do not wait for each other.
+                            && (self.sessions.get(m).is_some_and(|o| o.looking == 0) || self.has_news(m))
                             && self.sessions.get(m).is_some_and(|o| o.online && !o.idle && o.steps > 0 && r.read_at.get(m).is_none_or(|at| o.steps < at + 2))
                             && !r.posts.iter().any(|p| p.from == *m)
                     })
@@ -1257,8 +1347,11 @@ impl Swarm {
     fn close_finished_rooms(&mut self, now: Instant) {
         for r in 0..self.rooms.len() {
             let room = &self.rooms[r];
-            let open =
-                room.askers.iter().any(|a| self.sessions.get(a).is_some_and(|s| s.troubles.iter().any(|t| !t.solved && s.rooms.get(&t.key) == Some(&room.id))));
+            let open = if room.work {
+                !room.solved && room.members.iter().filter(|m| self.sessions.get(*m).is_some_and(|s| !s.ended)).count() > 1
+            } else {
+                room.askers.iter().any(|a| self.sessions.get(a).is_some_and(|s| s.troubles.iter().any(|t| !t.solved && s.rooms.get(&t.key) == Some(&room.id))))
+            };
             if !room.closed && (!open || now.duration_since(room.active) > QUIET_ROOM) {
                 self.shut(r)
             }
@@ -1437,7 +1530,7 @@ impl Swarm {
                 "working_on": profile.working_on, "learned": profile.learned,
                 "problems": s.troubles.iter().rev().map(|t| json!({ "name": t.name, "text": t.text, "question": t.question, "seconds": t.since.elapsed().as_secs(), "state": self.stands(id, s, t), "room": s.rooms.get(&t.key) })).collect::<Vec<_>>(),
                 "rooms": rooms.into_iter().take(10).map(|r| json!({
-                    "id": r.id, "teams": self.seats(r), "state": Self::state(r), "about": r.text, "opened": unix(r.opened), "asked": r.askers.contains(id),
+                    "id": r.id, "teams": self.seats(r), "state": Self::state(r), "about": r.text, "opened": unix(r.opened), "asked": r.askers.contains(id), "work": r.work,
                     "knows": r.lines.iter().chain(r.maybe.iter().filter(|l| self.may_all(&s.team, &self.teams_of(l)))).map(|l| json!({ "from": self.whose(l), "text": l.text, "sure": l.sure, "mine": l.from == Source::Session(id.clone()) })).collect::<Vec<_>>(),
                     "said": r.posts.iter().map(|p| json!({ "mine": p.from == *id, "from": self.sessions.get(&p.from).map_or("", |s| &s.team), "text": p.text })).collect::<Vec<_>>(),
                 })).collect::<Vec<_>>(),

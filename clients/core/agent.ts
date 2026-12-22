@@ -172,9 +172,10 @@ export class Agent {
       this.#waiting = true
       await this.#call("/problems", { problems: [problem] }).catch((error) => this.#options.log?.(String(error?.message ?? error)))
     }
-    const news = await this.lastLook()
-    this.#held = news.length > 0
-    return news
+    await this.#look()
+    // That nobody knows anything is no reason to hold a report back. It comes with the next step.
+    this.#held = this.#inbox.some((m) => m.room)
+    return this.#held ? this.#take() : []
   }
 
   /** A new step begins. `read`: messages can be handed over now. Without a profile the agent is told once, at the latest when it has tested something. */
@@ -204,19 +205,22 @@ export class Agent {
 
   /** The agent wants to finish or to report a bug: what is new, and is help still on the way? Waits at most 45 seconds, and only if it is worth it. */
   async lastLook(): Promise<string[]> {
-    if (this.#waiting) {
-      try {
-        if (this.#read.length) await this.#progress()
-        const { messages } = await this.#call("/last-look", {}, 60)
-        for (const m of messages as Message[]) this.receive({ type: "message", session: this.#session!, ...m })
-        // After one look without news there is nothing left to wait for until something new happens.
-        if (!messages.length) this.#waiting = false
-      } catch (error) {
-        this.#waiting = false
-        this.#options.log?.(String((error as Error)?.message ?? error))
-      }
-    }
+    await this.#look()
     return this.#take()
+  }
+
+  async #look() {
+    if (!this.#waiting) return
+    try {
+      if (this.#read.length) await this.#progress()
+      const { messages } = await this.#call("/last-look", {}, 60)
+      for (const m of messages as Message[]) this.receive({ type: "message", session: this.#session!, ...m })
+      // After one look without news there is nothing left to wait for until something new happens.
+      if (!messages.length) this.#waiting = false
+    } catch (error) {
+      this.#waiting = false
+      this.#options.log?.(String((error as Error)?.message ?? error))
+    }
   }
 
   /** Once: the final answer leaves something open, and nobody was asked. The answer itself stays on this PC. */

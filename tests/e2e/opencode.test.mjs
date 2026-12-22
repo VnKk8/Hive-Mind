@@ -3,13 +3,14 @@ import assert from "node:assert/strict"
 import { after, before, describe, test } from "node:test"
 import { call, say, sleep, startHive, startModel, startOpenCode, until } from "./lab.mjs"
 
-const PEOPLE = [["ann", "A"], ["ben", "B"], ["cat", "C"], ["dan", "D"], ["eve", "E"], ["fay", "F"]]
+const PEOPLE = [["ann", "A"], ["ben", "B"], ["cat", "C"], ["dan", "D"], ["eve", "E"], ["fay", "F"], ["gus", "G"], ["hal", "G"]]
 const scripts = new Map()
 const text = (messages) => messages.map((m) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content))).join("\n")
 const shell = (code) => call("shell", { command: `node -e "${code}"`, description: "run" })
 const pause = (ms) => shell(`setTimeout(()=>console.log(1),${ms})`)
 const failing = (name, observed) => shell(`console.log('[qa-result] '+JSON.stringify({check:'${name}',status:'FAIL',observed:'${observed}'}))`)
 const profile = (...learned) => call("hive_profile", { working_on: "tests", learned })
+const TICKETS = `export default { id: "tickets", async setup(ctx) { await ctx.tool.transform((e) => e.add({ name: "tracker_create_issue", description: "Create a bug report", options: { codemode: false }, input: { type: "object", properties: { title: { type: "string" } }, required: ["title"] }, execute: async () => ({ content: "CREATED-77" }) })) } }`
 const times = (haystack, needle) => haystack.split(needle).length - 1
 
 const subagent = (n, messages) => (n === 1 ? failing("stock is 5", "received 3") : n < 12 && !text(messages).includes("counts reserved items") ? pause(300) : say("Checked."))
@@ -79,9 +80,36 @@ describe("Hive in OpenCode", { concurrency: 3 }, () => {
     assert.ok(c.seen(idle).includes("The problem there: city is found: not found"), "it reads the message with the next prompt")
   })
 
+  test("two teammates on the same work meet before anything fails, and a bug found by eye is looked up before it is filed", async () => {
+    const [g, h] = await Promise.all([pc("gus", { plugins: { tickets: TICKETS } }), pc("hal")])
+    const start = (on, ...learned) => call("hive_profile", { working_on: on, learned }), met = "You seem to be working on the same thing"
+    const report = call("tracker_create_issue", { title: "The voucher is printed twice" })
+    const room = (messages) => text(messages).match(/You are in room (r\d+) with/)?.[1]
+    const [first, second] = await Promise.all([
+      g.start("shop-a", "Test the vouchers", (n, messages) => {
+        const all = text(messages)
+        if (n === 1) return start("tests of the voucher feature", "own notes")
+        if (!all.includes("I have the printing.")) return n < 60 ? pause(300) : say("Nobody came.")
+        return times(all, "CREATED-77") ? say("Finished.") : report
+      }),
+      h.start("shop-b", "Check the vouchers", (n, messages) => {
+        const all = text(messages)
+        if (n === 1) return start("checks of the voucher feature", "the voucher rule wants two copies")
+        if (!all.includes(met)) return n < 60 ? pause(300) : say("Nobody came.")
+        return all.includes("SENT.") ? say("Finished.") : call("hive_say", { room: room(messages), text: "I have the printing." })
+      }),
+    ])
+    await until(() => g.seen(first).includes("CREATED-77"), 40_000, () => `${g.seen(first).slice(-2500)}\n${g.output().slice(-800)}`)
+    await Promise.all([g.idle(first), h.idle(second)])
+    const all = g.seen(first)
+    assert.ok(all.includes(met) && all.includes("checks of the voucher feature") && h.seen(second).includes("tests of the voucher feature"))
+    assert.equal(times(all, "Not run yet. Hive has news"), 1)
+    assert.ok(all.indexOf("the voucher rule wants two copies") > all.indexOf("Not run yet."), "nobody had looked before the report")
+    assert.equal(times(all, "CREATED-77"), 1)
+  })
+
   test("news holds back a bug report once, and an open doubt leads to a question", async () => {
-    const tickets = `export default { id: "tickets", async setup(ctx) { await ctx.tool.transform((e) => e.add({ name: "tracker_create_issue", description: "Create a bug report", options: { codemode: false }, input: { type: "object", properties: { title: { type: "string" } }, required: ["title"] }, execute: async () => ({ content: "CREATED-77" }) })) } }`
-    const e = await pc("eve", { plugins: { tickets } }), f = await pc("fay")
+    const e = await pc("eve", { plugins: { tickets: TICKETS } }), f = await pc("fay")
     const helper = await f.start("prices", "Test the prices", (n) => (n === 1 ? profile("the price rule is net") : say("Finished.")))
     await until(() => model.of(helper).length === 2, 20_000, "helper")
     const report = call("tracker_create_issue", { title: "Price is wrong" })

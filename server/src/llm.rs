@@ -85,13 +85,13 @@ impl Client {
     }
 
     /// Sends one question and returns the JSON object in the answer. Tries a second time if that can help.
-    pub async fn ask(&self, system: &str, prompt: &str, look: Look, urgent: bool, usable: impl Fn(&Value) -> bool) -> Result<Value, Problem> {
+    pub async fn ask(&self, system: &str, prompt: &str, look: Look, urgent: bool, wanted: &str) -> Result<Value, Problem> {
         let connection = self.connection.read().unwrap().clone().ok_or(Problem::Missing)?;
         let _background = if urgent { None } else { Some(connection.background.acquire().await.expect("never closed")) };
         let _place = connection.all.acquire().await.expect("never closed");
         let mut result = Err(Problem::Missing);
         for _ in 0..2 {
-            result = self.once(&connection.llm, system, prompt, look, &usable).await;
+            result = self.once(&connection.llm, system, prompt, look, wanted).await;
             if !matches!(result, Err(Problem::Failed(_))) {
                 break;
             }
@@ -105,7 +105,7 @@ impl Client {
         result
     }
 
-    async fn once(&self, llm: &Llm, system: &str, prompt: &str, look: Look, usable: &impl Fn(&Value) -> bool) -> Result<Value, Problem> {
+    async fn once(&self, llm: &Llm, system: &str, prompt: &str, look: Look, wanted: &str) -> Result<Value, Problem> {
         let mut body = json!({ "model": llm.model, "messages": [{ "role": "system", "content": system }, { "role": "user", "content": prompt }] });
         merge(body.as_object_mut().expect("object"), &llm.body);
         if look == Look::Thorough {
@@ -168,7 +168,7 @@ impl Client {
             Value::Array(parts) => parts.iter().filter_map(|p| p["text"].as_str()).collect(),
             _ => return Err(Problem::Failed("The model sent an empty answer.".into())),
         };
-        let found = find_json(&text).filter(|v| usable(v)).ok_or_else(|| Problem::Failed("The model did not answer in the requested form.".into()))?;
+        let found = find_json(&text, wanted).ok_or_else(|| Problem::Failed("The model did not answer in the requested form.".into()))?;
         let mut usage = self.usage.lock().unwrap();
         usage.last_success = Some(SystemTime::now());
         usage.last_problem = None;
@@ -187,18 +187,20 @@ fn merge(into: &mut Map<String, Value>, from: &Map<String, Value>) {
     }
 }
 
-/// Models put thoughts, a code fence or a sentence around the object. If the object as a whole is broken, its "fits" part may still be fine.
-pub fn find_json(text: &str) -> Option<Value> {
+/// Models put thoughts, a code fence or a sentence around the object. If the object as a whole is broken, the part that counts may still be fine.
+pub fn find_json(text: &str, wanted: &str) -> Option<Value> {
     let text = text.rsplit("</think>").next().unwrap_or(text);
-    let object = |from: usize| {
+    let filled = |v: &Value| v.is_object() || v.is_array();
+    let value = |from: usize| {
         let mut values = serde_json::Deserializer::from_str(&text[from..]).into_iter::<Value>();
-        values.next().and_then(Result::ok).filter(Value::is_object)
+        values.next().and_then(Result::ok).filter(filled)
     };
-    let whole = text.match_indices('{').take(20).filter_map(|(i, _)| object(i)).find(|v| v.get("fits").is_some());
+    let whole = text.match_indices('{').take(20).filter_map(|(i, _)| value(i)).find(|v| v.get(wanted).is_some_and(filled));
     whole.or_else(|| {
-        let after = text.rfind("\"fits\"")? + 6;
-        let from = after + text[after..].find('{')?;
-        Some(json!({ "fits": object(from)? }))
+        let name = format!("\"{wanted}\"");
+        let after = text.rfind(&name)? + name.len();
+        let from = after + text[after..].find(['{', '['])?;
+        Some(json!({ wanted: value(from)? }))
     })
 }
 
@@ -214,11 +216,15 @@ mod tests {
             "<think>maybe {\"fits\": {}} no</think>\n```json\n{\"lines\": {}, \"fits\": {\"a/p1\": {\"exact\": [\"s1.1\"], \"maybe\": []}}}\n```",
             r#"Here it is: {"lines": {"s1.1": "he said "no" twice"}, "fits": {"a/p1": {"exact": ["s1.1"], "maybe": []}}} Done."#,
         ] {
-            assert_eq!(find_json(text).unwrap()["fits"], good, "{text}");
+            assert_eq!(find_json(text, "fits").unwrap()["fits"], good, "{text}");
         }
         for text in ["", "I do not know.", "{\"fits\": [1", "{}"] {
-            assert!(find_json(text).is_none(), "{text}")
+            assert!(find_json(text, "fits").is_none(), "{text}")
         }
+        for text in [r#"{"close": {"s2": "both test refunds"}, "same": ["s2"]}"#, r#"{"close": {"s2": "the "new" refunds"}, "same": ["s2"]}"#] {
+            assert_eq!(find_json(text, "same").unwrap()["same"], json!(["s2"]), "{text}");
+        }
+        assert_eq!(find_json(r#"{"close": {}, "same": []}"#, "same").unwrap()["same"], json!([]));
     }
 
     #[test]

@@ -53,6 +53,9 @@ pub trait Search: Send + Sync {
     /// Every asker against every card, in one question.
     fn fits<'a>(&'a self, askers: &'a [Asker], cards: &'a [Card], look: Look, urgent: bool) -> BoxFuture<'a, Result<Hits, Problem>>;
 
+    /// Who is doing the same piece of work right now, before anything fails. `others` only say what they are working on.
+    fn same_work<'a>(&'a self, me: &'a Card, others: &'a [Card]) -> BoxFuture<'a, Result<Vec<String>, Problem>>;
+
     /// A second look at everybody the first one would invite, side by side and only with the lines in question. Who does not hold up stays as a hint.
     fn judge<'a>(&'a self, me: &'a Asker, cards: &'a [Card], mut hits: Hits) -> BoxFuture<'a, Hits> {
         Box::pin(async move {
@@ -164,10 +167,49 @@ fn read(answer: &Value, askers: &[Asker], cards: &[Card]) -> Hits {
         .collect()
 }
 
+pub fn work_question(me: &Card, others: &[Card]) -> String {
+    let who = |c: &Card| format!("{} ({}): {}", team(&c.team), c.project, c.working_on);
+    let others: Vec<_> = others.iter().map(|c| format!("[{}] {}", c.id, who(c))).collect();
+    format!(
+        r#"Agents at work right now:
+
+{}
+
+----
+This agent has just started:
+{}
+
+Who of them is doing the same piece of work, so that both would do it twice, or could split it or share what they find? For example the same feature or change, the same suite, the same release check, or the same bug.
+Not enough: the same team, the same product, or the same kind of test on something else. When in doubt, leave them out.
+
+Reply with only JSON. First only those who come close, each with at most 12 words on what both of them would do. Then who really is on the same work: {{"close": {{"s00": ""}}, "same": ["s00"]}}, both empty if nobody is."#,
+        others.join("\n"),
+        who(me)
+    )
+}
+
+fn read_work(answer: &Value, others: &[Card]) -> Vec<String> {
+    let named = answer["same"].as_array().into_iter().flatten().filter_map(Value::as_str).map(|r| r.trim_matches(|c| "()[] ".contains(c)));
+    let mut ids: Vec<String> = vec![];
+    for id in named.filter(|id| others.iter().any(|c| c.id == *id)) {
+        if !ids.iter().any(|x| x == id) {
+            ids.push(id.into())
+        }
+    }
+    ids
+}
+
 impl Search for Client {
+    fn same_work<'a>(&'a self, me: &'a Card, others: &'a [Card]) -> BoxFuture<'a, Result<Vec<String>, Problem>> {
+        Box::pin(async move {
+            let answer = self.ask(SYSTEM, &work_question(me, others), Look::Quick, false, "same").await?;
+            Ok(read_work(&answer, others))
+        })
+    }
+
     fn fits<'a>(&'a self, askers: &'a [Asker], cards: &'a [Card], look: Look, urgent: bool) -> BoxFuture<'a, Result<Hits, Problem>> {
         Box::pin(async move {
-            let answer = self.ask(SYSTEM, &question(askers, cards), look, urgent, |v| v["fits"].is_object()).await?;
+            let answer = self.ask(SYSTEM, &question(askers, cards), look, urgent, "fits").await?;
             Ok(read(&answer, askers, cards))
         })
     }
@@ -250,6 +292,18 @@ mod tests {
         ] {
             assert!(q.contains(part), "{part}\n{q}");
         }
+    }
+
+    #[test]
+    fn the_same_work_is_asked_with_what_everybody_works_on() {
+        let on = |c: Card, work: &str| Card { working_on: work.into(), ..c };
+        let [first, second] = <[Card; 2]>::try_from(cards()).unwrap();
+        let others = [on(first, "regression of the refund flow"), on(second, "map tiles")];
+        let q = work_question(&on(Card { id: "s1".into(), team: "Trips".into(), project: "trips".into(), ..Card::default() }, "refund tests"), &others);
+        for part in ["[s2] Fares team (fares): regression of the refund flow", "[s3] Team C (maps): map tiles", "Trips team (trips): refund tests"] {
+            assert!(q.contains(part), "{part}\n{q}");
+        }
+        assert_eq!(read_work(&json!({ "same": ["[s2]", "s2", "s1", "s9", 4] }), &others), ["s2"]);
     }
 
     #[test]

@@ -31,6 +31,30 @@ A proxy must pass on long answers without collecting them first. For nginx: `pro
 
 What is set here wins over the dashboard, which then shows it but cannot change it.
 
+**`parallel`** decides how many agents can be helped at the same moment. Measured with 40 agents online, a scripted model that needs about 6 seconds for a short answer, and two failed checks for each agent:
+
+| Agents whose checks fail at the same moment | `parallel` | Help arrives after |
+|---|---|---|
+| 10 | 20 | 33 to 44 seconds |
+| 10 | 40 | 22 to 33 seconds |
+| 20 | 40 | 33 to 44 seconds |
+| 40 | 20 | 130 to 152 seconds, so most agents will have finished without it |
+| 40 | 60 | 44 to 55 seconds |
+
+If your model can take more requests, raise it for a large team.
+
+### Does your model do the job?
+
+The button **Test** on the page **Search model** asks one small question. This goes further: three real OpenCode agents test made-up services with your model, and some of their failed checks can only be explained by another team.
+
+```sh
+export HIVE_LLM_URL=http://localhost:8000/v1 HIVE_LLM_MODEL=your-model   # and HIVE_LLM_API_KEY, if it needs one. PowerShell: $env:HIVE_LLM_URL = "..."
+node tests/model/run.mjs bikes      # an outage and a known bug in the system of another team
+node tests/model/run.mjs theatre    # deliberate changes, and some that only sound as if they applied
+```
+
+It needs the source code, Node.js 24, a [built server](INSTALLATION.md#build-it-yourself) and OpenCode 2.6. At the end it says which answers were right. Nothing of your own work is used, and your OpenCode settings stay as they are.
+
 **Turn long thinking off.** Help has to arrive while the agent is still at work. The switch differs between services. Many self-hosted ones use:
 
 ```toml
