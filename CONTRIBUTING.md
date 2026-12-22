@@ -1,6 +1,8 @@
 # Contributing
 
-Ideas, bug reports and pull requests are welcome. For something larger, please open an issue first.
+Ideas and bug reports are welcome as an issue, from everybody. **Only contributors of this repository can open pull requests.** Would you like to become one? Say so in an issue.
+
+Nobody pushes to `main`. Every change is a pull request, and it can be merged when all tests are green and the owner has approved it.
 
 ## Set up
 
