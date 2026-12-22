@@ -11,6 +11,8 @@ export type Options = {
   /** Before these tools the agent looks once more whether help has arrived. `*` stands for anything. */
   reportTools?: string[]
   allowHttp?: boolean
+  /** false: always run the installed file, not the program of the server. */
+  update?: boolean
 }
 
 /** How often in a row Hive lets an agent go on that wanted to finish. */

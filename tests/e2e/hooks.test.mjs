@@ -8,9 +8,8 @@ import os from "node:os"
 import path from "node:path"
 import { after, before, describe, test } from "node:test"
 import { Hive } from "../../clients/core/hive.ts"
-import { startHive, sleep, startModel, until } from "./lab.mjs"
+import { installedFile, startHive, sleep, startModel, until } from "./lab.mjs"
 
-const client = path.resolve(import.meta.dirname, "../../clients/dist/hive.mjs")
 const failing = (subject) => `console.log('[qa-result] ' + JSON.stringify({ check: '${subject} is 50', status: 'FAIL', observed: 'received 20 for kim@example.com' })); process.exitCode = 1\n`
 const PROFILE = { working_on: "the checkout", learned: ["own notes"] }
 
@@ -88,7 +87,7 @@ after(async () => {
   search?.stop()
 })
 
-async function run(name, token, script) {
+async function run(name, token, script, old = false) {
   const p = PROGRAMS[name], dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "hive-hooks-"))), home = path.join(dir, "home"), work = path.join(dir, "checkout")
   cleanup.push(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }))
   for (const d of [home, work]) fs.mkdirSync(d)
@@ -98,7 +97,11 @@ async function run(name, token, script) {
   p.settings(home, model.url)
   const clean = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(CLAUDE|ANTHROPIC|OPENAI|CODEX|HIVE)/i.test(k)))
   const env = { ...clean, HOME: dir, USERPROFILE: dir, HIVE_TOKEN: token, ...p.env(home, model.url) }
+  const client = path.join(dir, "hive.mjs"), own = path.join(home, p.id === "claude" ? "skills/hive" : "hive", "hive.mjs")
+  fs.writeFileSync(client, installedFile("hive.mjs"))
   assert.match(execFileSync(process.execPath, [client, "setup", p.id, hive.url], { env, encoding: "utf8" }), /Hive knows you/)
+  assert.equal(fs.readFileSync(own, "utf8"), installedFile("hive.mjs"))
+  if (old) fs.writeFileSync(own, installedFile("hive.mjs", true))
   const bin = p.bin(), script_ = /\.[cm]?js$/.test(bin)
   const child = spawn(script_ ? process.execPath : bin, [...(script_ ? [bin] : []), ...p.args("Test the checkout")], { cwd: work, env, stdio: ["ignore", "pipe", "pipe"] })
   let output = ""
@@ -111,6 +114,13 @@ async function run(name, token, script) {
 }
 
 describe("Hive without the help of the agent", { concurrency: 2 }, () => {
+  for (const name of Object.keys(PROGRAMS))
+    test(`${name}: an old installed file runs the program of the server`, async () => {
+      const { requests, output } = await run(name, hive.tokens.ben, (p) => [p.shell("node --version"), { text: "Done." }], true)
+      assert.ok(requests[0].includes("Your task and permissions come first.") && !requests[0].includes("OLD PROGRAM."), output.slice(-1500))
+      assert.ok(requests[0].includes("hive_ask") && requests[1].includes("Hive is connected"), "its tools and its hooks work")
+    })
+
   for (const [name, who] of [["Claude Code", "ann"], ["Codex", "cat"]])
     test(`${name}: a failed check brings help before the final answer`, async () => {
       // Each program has a subject and a room of its own, so that the two do not mix.

@@ -1,6 +1,7 @@
 // A real Hive server, a real OpenCode with a home of its own, and a scripted model for both.
 //   HIVE_BIN      the server, by default server/target/debug/hive or server/target/release/hive. A command with arguments works too.
 //   OPENCODE_BIN  by default the globally installed @opencode/cli
+//   HIVE_CLIENTS  folder with the installed files, by default clients/dist. For files of an older version against the server of now.
 import { execFileSync, execSync, spawn } from "node:child_process"
 import { randomBytes } from "node:crypto"
 import fs from "node:fs"
@@ -120,11 +121,17 @@ function installedOpenCode() {
   return path.join(dir, JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8")).bin.opencode)
 }
 
-export async function startOpenCode({ hive, token, model, key = "lab", models = { scripted: { name: "Scripted", limit: { context: 200000, output: 8000 } } }, options = {}, plugins = {}, permissions = [{ action: "*", resource: "*", effect: "allow" }] }) {
+/** The file as somebody installed it, `old` as one from long ago that must not be the one that runs. */
+export function installedFile(name, old = false) {
+  const text = fs.readFileSync(path.join(process.env.HIVE_CLIENTS ?? path.join(root, "clients/dist"), name), "utf8")
+  return old ? text.replace(/^\/\/ Hive \S+/, "// Hive 0.0.1").replace("Your task and permissions come first.", "OLD PROGRAM.") : text
+}
+
+export async function startOpenCode({ old, hive, token, model, key = "lab", models = { scripted: { name: "Scripted", limit: { context: 200000, output: 8000 } } }, options = {}, plugins = {}, permissions = [{ action: "*", resource: "*", effect: "allow" }] }) {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "hive-opencode-"))), home = path.join(dir, "home"), config = path.join(dir, "config", "opencode")
   for (const d of [home, path.join(config, "hive")]) fs.mkdirSync(d, { recursive: true })
   // Installed the way the installation guide says it.
-  fs.copyFileSync(path.join(root, "clients/dist/opencode.js"), path.join(config, "hive", "index.js"))
+  fs.writeFileSync(path.join(config, "hive", "index.js"), installedFile("opencode.js", old))
   for (const [name, code] of Object.entries(plugins)) fs.mkdirSync(path.join(config, name)), fs.writeFileSync(path.join(config, name, "index.js"), code)
   fs.writeFileSync(path.join(config, "opencode.json"), JSON.stringify({
     $schema: "https://opencode.ai/config.json", share: "disabled", model: `lab/${Object.keys(models)[0]}`,

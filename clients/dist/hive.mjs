@@ -1,6 +1,7 @@
-// Hive 0.0.0 for Claude Code and Codex. MIT License. Built from clients/hooks; do not edit.
+// Hive 0.1.0 for Claude Code and Codex, updates itself. MIT License. Built from clients/hooks; do not edit.
 
 // hooks/index.ts
+import { realpathSync } from "node:fs";
 import { createInterface } from "node:readline";
 
 // ../shared/guide.md
@@ -9,7 +10,7 @@ var guide_default = "Your task and permissions come first. Hive connects you wit
 // package.json
 var package_default = {
   name: "hive-clients",
-  version: "0.0.0",
+  version: "0.1.0",
   private: true,
   type: "module",
   license: "MIT",
@@ -27,45 +28,12 @@ var package_default = {
   engines: { node: ">=24" }
 };
 
-// core/tools.ts
-var text = (description) => ({ type: "string", description });
-var tools = [
-  {
-    name: "hive_profile",
-    description: "Write or replace your profile, so that others can find you. Do it as soon as you have read your material.",
-    properties: {
-      working_on: text("One sentence: what you work on and for whom."),
-      learned: {
-        type: "array",
-        items: { type: "string" },
-        maxItems: 10,
-        description: "What you know that an agent outside your task could run into: every decision, change, known bug and finding. Each fact is a line of its own, in one sentence: never put several into one line. Say who or what each one covers and who else has to act on it, as your material says it, neither wider nor narrower."
-      }
-    }
-  },
-  {
-    name: "hive_ask",
-    description: 'Ask everybody at once: "hey, I have a question". Use it whenever you are unsure, not only when a check fails. Hive brings in whoever may know. Answers arrive while you keep working.',
-    properties: { text: text("Your question, with the context a stranger needs. Max 600 characters.") }
-  },
-  {
-    name: "hive_say",
-    description: "Say something in a room you are in. Everybody in it reads it at their next step.",
-    properties: { room: text("The room, for example r3."), text: text("What you want to say. Tell what you checked apart from what you only read or suspect. Max 600 characters.") }
-  },
-  {
-    name: "hive_solved",
-    description: "Tell a room how your problem was settled. Hive keeps the answer for the next one who runs into it.",
-    properties: { room: text("The room, for example r3."), answer: text("What the answer was and why, in one or two sentences.") }
-  }
-];
-
-// hooks/program.ts
-import { closeSync, fstatSync, openSync, readFileSync, readSync, existsSync } from "node:fs";
-import path2 from "node:path";
-
-// core/hive.ts
-import { randomUUID } from "node:crypto";
+// core/newest.ts
+import { createHash, randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
 
 // core/connection.ts
 var Unknown = class extends Error {
@@ -98,9 +66,9 @@ var Connection = class {
   #log(text3) {
     if (text3 !== this.#last) this.#options.log?.(this.#last = text3);
   }
-  async #fetch(path4, init) {
+  async #fetch(path5, init) {
     if (this.#refused) throw new Away("Hive does not accept the token.");
-    const response = await fetch(this.#url + path4, { ...init, redirect: "error", headers: { ...init.headers, authorization: `Bearer ${this.#options.token}` } }).catch(() => {
+    const response = await fetch(this.#url + path5, { ...init, redirect: "error", headers: { ...init.headers, authorization: `Bearer ${this.#options.token}` } }).catch(() => {
       throw new Away("Hive cannot be reached right now.");
     });
     if (response.status === 401) {
@@ -110,9 +78,9 @@ var Connection = class {
     }
     return response;
   }
-  async call(method, path4, body, seconds = 10) {
+  async call(method, path5, body, seconds = 10) {
     const signal = AbortSignal.any([this.#stop.signal, AbortSignal.timeout(seconds * 1e3)]);
-    const response = await this.#fetch(path4, { method, signal, headers: body === void 0 ? {} : { "content-type": "application/json" }, body: body === void 0 ? void 0 : JSON.stringify(body) });
+    const response = await this.#fetch(path5, { method, signal, headers: body === void 0 ? {} : { "content-type": "application/json" }, body: body === void 0 ? void 0 : JSON.stringify(body) });
     const answer = response.status === 204 ? {} : await response.json().catch(() => ({}));
     if (response.status === 404 && answer.error === "unknown_session") throw new Unknown();
     if (!response.ok) throw new Away(typeof answer.error === "string" ? answer.error : `Hive answered with status ${response.status}.`);
@@ -177,6 +145,90 @@ var Connection = class {
     this.#stop.abort();
   }
 };
+
+// core/newest.ts
+var PROGRAM = /^\/\/ Hive .*, updates itself\./;
+function cached(url, name) {
+  const base = process.env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache");
+  return path.join(base, "hive", createHash("sha256").update(url).digest("hex").slice(0, 16), name);
+}
+async function newest({ url = "", name, own, update = true, log: log2, seconds = 3 }) {
+  let from;
+  try {
+    from = checkUrl(url);
+  } catch {
+    return;
+  }
+  if (!update) return;
+  const file = cached(from, name);
+  try {
+    const response = await fetch(`${from}/clients/${name}`, { redirect: "error", signal: AbortSignal.timeout(seconds * 1e3) });
+    const text3 = await response.text();
+    if (response.ok && PROGRAM.test(text3)) {
+      if (text3 === readFileSync(own, "utf8").replaceAll("\r\n", "\n")) return void rmSync(file, { force: true });
+      if (!existsSync(file) || text3 !== readFileSync(file, "utf8")) {
+        const part = `${file}.${randomUUID()}`;
+        mkdirSync(path.dirname(file), { recursive: true, mode: 448 });
+        try {
+          writeFileSync(part, text3, { mode: 384 });
+          renameSync(part, file);
+        } finally {
+          rmSync(part, { force: true });
+        }
+      }
+    }
+  } catch {
+  }
+  if (!existsSync(file)) return;
+  try {
+    const program = await import(pathToFileURL(file).href);
+    if (typeof program.run !== "function") throw new Error("it has nothing to run");
+    return program;
+  } catch (error) {
+    log2(`The program of the Hive server does not start, so the installed one runs: ${error.message}`);
+    rmSync(file, { force: true });
+  }
+}
+
+// core/tools.ts
+var text = (description) => ({ type: "string", description });
+var tools = [
+  {
+    name: "hive_profile",
+    description: "Write or replace your profile, so that others can find you. Do it as soon as you have read your material.",
+    properties: {
+      working_on: text("One sentence: what you work on and for whom."),
+      learned: {
+        type: "array",
+        items: { type: "string" },
+        maxItems: 10,
+        description: "What you know that an agent outside your task could run into: every decision, change, known bug and finding. Each fact is a line of its own, in one sentence: never put several into one line. Say who or what each one covers and who else has to act on it, as your material says it, neither wider nor narrower."
+      }
+    }
+  },
+  {
+    name: "hive_ask",
+    description: 'Ask everybody at once: "hey, I have a question". Use it whenever you are unsure, not only when a check fails. Hive brings in whoever may know. Answers arrive while you keep working.',
+    properties: { text: text("Your question, with the context a stranger needs. Max 600 characters.") }
+  },
+  {
+    name: "hive_say",
+    description: "Say something in a room you are in. Everybody in it reads it at their next step.",
+    properties: { room: text("The room, for example r3."), text: text("What you want to say. Tell what you checked apart from what you only read or suspect. Max 600 characters.") }
+  },
+  {
+    name: "hive_solved",
+    description: "Tell a room how your problem was settled. Hive keeps the answer for the next one who runs into it.",
+    properties: { room: text("The room, for example r3."), answer: text("What the answer was and why, in one or two sentences.") }
+  }
+];
+
+// hooks/program.ts
+import { closeSync, fstatSync, openSync, readFileSync as readFileSync2, readSync, existsSync as existsSync2 } from "node:fs";
+import path3 from "node:path";
+
+// core/hive.ts
+import { randomUUID as randomUUID2 } from "node:crypto";
 
 // core/detect.ts
 var MAX_INPUT = 2 * 1024 * 1024;
@@ -339,9 +391,9 @@ function unittest(lines) {
     do
       start++;
     while (start < body.length && /^\s|^$/.test(body[start]));
-    const path4 = m[2].split(".");
-    if (path4.at(-1) === m[1]) path4.pop();
-    const name = `${path4.at(-1)} > ${m[1]}${m[3]}`;
+    const path5 = m[2].split(".");
+    if (path5.at(-1) === m[1]) path5.pop();
+    const name = `${path5.at(-1)} > ${m[1]}${m[3]}`;
     hits.push({ name, text: message(body.slice(start).filter((l) => !l.startsWith("?"))), at: lines[i].at });
   }
   return hits;
@@ -363,10 +415,10 @@ function surefire(lines) {
     const m = /^(?:\[ERROR\] )?(\S.*?)(?<! ) +(?:-- )?Time elapsed: [\d.,]+ s(?:ec)? +<<< (?:FAILURE|ERROR)!$/.exec(lines[i].s);
     if (!m || m[1].startsWith("Tests run:")) continue;
     const old = /^([^()]+)\(([\w.$]+)\)$/.exec(m[1]);
-    const path4 = (old ? `${old[2]}.${old[1]}` : m[1].replace(/\([^)]*\)/, "")).split(".");
+    const path5 = (old ? `${old[2]}.${old[1]}` : m[1].replace(/\([^)]*\)/, "")).split(".");
     const ends = (l) => /^\[(?:DEBUG|INFO|WARNING|ERROR)\]|^(?:Results ?:|Tests run:)|<<< (?:FAILURE|ERROR)!/.test(l);
     const body = block(lines, i + 1, (l) => ends(l) || STACK.test(l) || /^\s+at |^\s*(?:Caused by|Suppressed):/.test(l));
-    hits.push({ name: path4.slice(-2).join(" > ").replaceAll("$", " > "), text: withCause(body, lines, i + 1, ends), at: lines[i].at });
+    hits.push({ name: path5.slice(-2).join(" > ").replaceAll("$", " > "), text: withCause(body, lines, i + 1, ends), at: lines[i].at });
   }
   return hits;
 }
@@ -389,8 +441,8 @@ function dotnet(lines) {
     const m = /^ {2}Failed (\S.*) \[[^\]]*\]$/.exec(lines[i].s);
     if (!m || lines[i + 1]?.s !== "  Error Message:") continue;
     const open = m[1].indexOf("(");
-    const path4 = (open < 0 ? m[1] : m[1].slice(0, open)).split(".");
-    const name = path4.slice(-2).join(" > ") + (open < 0 ? "" : m[1].slice(open));
+    const path5 = (open < 0 ? m[1] : m[1].slice(0, open)).split(".");
+    const name = path5.slice(-2).join(" > ") + (open < 0 ? "" : m[1].slice(open));
     const body = block(lines, i + 2, (l) => /^ {2}(?:Stack Trace:|Standard |Failed |Passed )|^(?:Failed|Passed)!/.test(l));
     hits.push({ name, text: message(body), at: lines[i].at });
   }
@@ -419,10 +471,10 @@ function golang(plain2) {
   let running = "";
   let target;
   for (const { s, at } of lines) {
-    const run = /^=== (?:RUN|CONT|NAME) +(\S+)$/.exec(s);
+    const run2 = /^=== (?:RUN|CONT|NAME) +(\S+)$/.exec(s);
     const fail = /^\s*--- FAIL: (\S+) \([\d.]+s\)$/.exec(s);
-    if (run) {
-      running = run[1];
+    if (run2) {
+      running = run2[1];
       if (!logs.has(running)) logs.set(running, []);
       target = logs.get(running);
     } else if (fail) {
@@ -546,12 +598,20 @@ var redact_default = {
     { pattern: "\\beyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}(\\.[A-Za-z0-9_-]*)?", flags: "", replace: "(token removed)" },
     { pattern: "\\b(gh[pousr]_|github_pat_|glpat-|sk-|sk_live_|sk_test_|rk_live_|xox[abprs]-|AKIA|ASIA|AIza|hive_|npm_)[A-Za-z0-9_-]{12,}", flags: "", replace: "(token removed)" },
     { pattern: "\\b(bearer|basic)\\s+[A-Za-z0-9._~+/=-]{8,}", flags: "i", replace: "$1 (removed)" },
+    { pattern: `(authorization(?:\\\\{0,3}["'])?\\s{0,3}[:=]\\s{0,3}(?:\\\\{0,3}["'])?)(?:[a-z-]{1,20}\\s{1,3})?(?:[^\\s"',;()\\\\]{0,200}[0-9][^\\s"',;()\\\\]{5,}|[^\\s"',;()\\\\]{5,200}[0-9][^\\s"',;()\\\\]*)`, flags: "i", replace: "$1(removed)" },
+    { pattern: "(<[\\w:.-]{0,40}(?:password|passwd|pwd|passphrase|secret|token|api[_-]?key|access[_-]?key|account[_-]?key)[\\w-]{0,20}(?:\\s[^<>]{0,200})?>)[^<]{1,2000}", flags: "i", replace: "$1(removed)" },
+    { pattern: "(\\s--?(?:password|passwd|pwd|pass|passphrase|secret|token|api-?key)\\s{1,3})(?:[^\\s-][^\\s]{0,200})?[0-9!#$%^*+?@_~][^\\s]*", flags: "i", replace: "$1(removed)" },
+    { pattern: '(\\s(?:-u|--user)\\s{1,3}")[^\\s:"]{1,100}:[^"]{1,200}', flags: "", replace: "$1(login removed)" },
+    { pattern: "(\\s(?:-u|--user)\\s{1,3}')[^\\s:']{1,100}:[^']{1,200}", flags: "", replace: "$1(login removed)" },
+    { pattern: `(\\s(?:-u|--user)\\s{1,3})[^\\s:"'(][^\\s:]{0,99}:[^\\s]{1,200}`, flags: "", replace: "$1(login removed)" },
+    { pattern: `((?:\\b|_)pass\\s{0,3}=\\s{0,3})(?:[^\\s"',;&\\\\]{0,200}[a-z][^\\s"',;&\\\\]{0,200}[0-9!#$%^*+?@_~]|[^\\s"',;&\\\\]{0,200}[0-9!#$%^*+?@_~][^\\s"',;&\\\\]{0,200}[a-z])[^\\s"',;&\\\\]*`, flags: "i", replace: "$1(removed)" },
+    { pattern: `((?:passwort|kennwort|contraseña|senha|hasło|пароль|парола)(?:\\\\{0,3}["'])?\\s{0,3}[:=]\\s{0,3})(?:"[^"]+"?|'[^']+'?|[^\\s"',;&\\\\]{0,200}[0-9!#$%^*+?@_~][^\\s"',;&\\\\]{3,}|[^\\s"',;&\\\\]{3,}[0-9!#$%^*+?@_~][^\\s"',;&\\\\]*)`, flags: "i", replace: "$1(removed)" },
     { pattern: "(://)[^\\s/:@]{1,100}:[^\\s/@]{1,200}@", flags: "", replace: "$1(login removed)@" },
     { pattern: `\\b((?:set-)?cookie(?:\\\\{0,3}["'])?\\s{0,3}:\\s{0,3})[^\\s="']{1,80}=[^\\r\\n"']+`, flags: "i", replace: "$1(removed)" },
-    { pattern: `\\b([a-z0-9_.-]{0,30}(?:password|passwd|pwd|passphrase|secret|token|api[_-]?key|access[_-]?key|cookie|session[_-]?id)(?:[_-]?(?:confirmation|confirm|repeat|hash|value)|[0-9])?(?:\\\\{0,3}["'])?\\s{0,3}(?:=>|==?|:)\\s{0,3})(?:\\\\{1,3}"[^"\\\\]+(?:\\\\{1,3}")?|"(?:[^"\\\\]|\\\\.)+"?|'(?:[^'\\\\]|\\\\.)+'?)`, flags: "i", replace: "$1(removed)" },
-    { pattern: `\\b([a-z0-9_.-]{0,30}(?:password|passwd|pwd|passphrase|secret|token|api[_-]?key|access[_-]?key|cookie|session[_-]?id)(?:[_-]?(?:confirmation|confirm|repeat|hash|value)|[0-9])?(?:\\\\{0,3}["'])?\\s{0,3}=\\s{0,3})[^\\s"',;&\\\\]{3,}`, flags: "i", replace: "$1(removed)" },
-    { pattern: `\\b([a-z0-9_.-]{0,30}(?:password|passwd|pwd|passphrase|secret|token|api[_-]?key|access[_-]?key|cookie|session[_-]?id)(?:[_-]?(?:confirmation|confirm|repeat|hash|value)|[0-9])?(?:\\\\{0,3}["'])?\\s{0,3}:\\s{0,3})(?:[^\\s"',;&\\\\]{0,200}[0-9!#$%^*+?@_~][^\\s"',;&\\\\]{3,}|[^\\s"',;&\\\\]{3,}[0-9!#$%^*+?@_~][^\\s"',;&\\\\]*)`, flags: "i", replace: "$1(removed)" },
-    { pattern: "\\b[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(\\.[A-Za-z0-9-]{1,63}){1,6}\\b", flags: "", replace: "(email removed)" }
+    { pattern: `\\b([a-z0-9_.-]{0,30}(?:password|passwd|pwd|passphrase|secret|token|api[_-]?key|access[_-]?key|account[_-]?key|cookie|session[_-]?id)(?:[_-]?(?:confirmation|confirm|repeat|hash|value)|[0-9])?(?:\\\\{0,3}["'])?\\s{0,3}(?:=>|==?|:)\\s{0,3})(?:\\\\{1,3}"[^"\\\\]+(?:\\\\{1,3}")?|"(?:[^"\\\\]|\\\\.)+"?|'(?:[^'\\\\]|\\\\.)+'?)`, flags: "i", replace: "$1(removed)" },
+    { pattern: `\\b([a-z0-9_.-]{0,30}(?:password|passwd|pwd|passphrase|secret|token|api[_-]?key|access[_-]?key|account[_-]?key|cookie|session[_-]?id)(?:[_-]?(?:confirmation|confirm|repeat|hash|value)|[0-9])?(?:\\\\{0,3}["'])?\\s{0,3}=\\s{0,3})[^\\s"',;&\\\\]{3,}`, flags: "i", replace: "$1(removed)" },
+    { pattern: `\\b([a-z0-9_.-]{0,30}(?:password|passwd|pwd|passphrase|secret|token|api[_-]?key|access[_-]?key|account[_-]?key|cookie|session[_-]?id)(?:[_-]?(?:confirmation|confirm|repeat|hash|value)|[0-9])?(?:\\\\{0,3}["'])?\\s{0,3}:\\s{0,3})(?:[^\\s"',;&\\\\]{0,200}[0-9!#$%^*+?@_~][^\\s"',;&\\\\]{3,}|[^\\s"',;&\\\\]{3,}[0-9!#$%^*+?@_~][^\\s"',;&\\\\]*)`, flags: "i", replace: "$1(removed)" },
+    { pattern: "\\b[A-Za-z0-9._%+-]{1,64}@(?:[A-Za-z0-9-]{1,63}\\.){1,6}[A-Za-z]{2,24}\\b", flags: "", replace: "(email removed)" }
   ],
   cards: { pattern: "\\b[0-9](?:[ -]?[0-9]){12,18}\\b", replace: "(card number removed)", check: "luhn" },
   cases: [
@@ -577,6 +637,22 @@ var redact_default = {
     ["card 4111 1111 1111 1111 was declined", "card (card number removed) was declined"],
     ["order 1234567890123456 has total 129.90", "order 1234567890123456 has total 129.90"],
     ["limit is 50 euros since 2026-12-01 10:30:00", "limit is 50 euros since 2026-12-01 10:30:00"],
+    ["<user>kim</user><password>Winter2026!</password>", "<user>kim</user><password>(removed)</password>"],
+    ['<ns:ClientSecret type="text">abcdef</ns:ClientSecret>', '<ns:ClientSecret type="text">(removed)</ns:ClientSecret>'],
+    ["mysql --user kim --password Winter2026! shop", "mysql --user kim --password (removed) shop"],
+    ["the option --password is missing", "the option --password is missing"],
+    ["curl -u kim:Winter2026! https://shop.example", "curl -u (login removed) https://shop.example"],
+    ["curl --user 'kim:pa55 word' https://shop.example", "curl --user '(login removed)' https://shop.example"],
+    ["db_pass=Winter2026! was refused", "db_pass=(removed) was refused"],
+    ["pass=12, fail=3, bypass=true", "pass=12, fail=3, bypass=true"],
+    ["Passwort: Winter2026!, парола: Зима2026!", "Passwort: (removed), парола: (removed)"],
+    ["Passwort: 12 Zeichen", "Passwort: 12 Zeichen"],
+    ["AccountName=shop;AccountKey=abcDEF123+/==;", "AccountName=shop;AccountKey=(removed);"],
+    ["Authorization: Token 9944b09199c62bcf9418", "Authorization: (removed)"],
+    ['{"Authorization": "ApiKey abc123def456"}', '{"Authorization": "(removed)"}'],
+    ["Authorization: Bearer abcDEF1234567890", "Authorization: Bearer (removed)"],
+    ["Authorization: error 401, required for every call", "Authorization: error 401, required for every call"],
+    ["react@18.2.0 and @scope/shop@1.2.3 are installed", "react@18.2.0 and @scope/shop@1.2.3 are installed"],
     ["-----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY----- found", "(key removed) found"]
   ]
 };
@@ -657,15 +733,15 @@ var Agent = class {
       throw error;
     });
   }
-  async #call(path4, body, seconds) {
+  async #call(path5, body, seconds) {
     for (let again = false; ; again = true) {
       const session = await this.join();
       try {
-        return await this.#hive.call("POST", `/v1/sessions/${session}${path4}`, body, seconds);
+        return await this.#hive.call("POST", `/v1/sessions/${session}${path5}`, body, seconds);
       } catch (error) {
         if (!(error instanceof Unknown) || again) throw error;
         if (this.#session === session) this.#leave();
-        if (path4 === "/progress") body = { ...body, seen: [] };
+        if (path5 === "/progress") body = { ...body, seen: [] };
       }
     }
   }
@@ -814,7 +890,7 @@ var Agent = class {
 // core/hive.ts
 var Hive = class {
   connection;
-  #client = randomUUID();
+  #client = randomUUID2();
   #agents = /* @__PURE__ */ new Map();
   constructor(options) {
     this.connection = new Connection({ ...options, client: this.#client });
@@ -850,11 +926,11 @@ var Hive = class {
 };
 
 // core/options.ts
-import path from "node:path";
+import path2 from "node:path";
 var LOOKS = 3;
 function included(directory, projects) {
   if (!projects?.length) return true;
-  const plain2 = (p) => path.resolve(p).replaceAll("\\", "/").toLowerCase();
+  const plain2 = (p) => path2.resolve(p).replaceAll("\\", "/").toLowerCase();
   const at = plain2(directory);
   return projects.some((p) => /[\\/]/.test(p) ? at === plain2(p) || at.startsWith(`${plain2(p)}/`) : at.split("/").includes(p.toLowerCase()));
 }
@@ -889,10 +965,10 @@ function reports(tools2 = REPORT_TOOLS) {
 
 // hooks/program.ts
 var log = (text3) => console.error(`[hive] ${text3}`);
-function settings() {
+function settings(dir) {
   let file = {};
   try {
-    file = JSON.parse(readFileSync(path2.join(import.meta.dirname, "hive.json"), "utf8"));
+    file = JSON.parse(readFileSync2(path3.join(dir, "hive.json"), "utf8"));
   } catch (error) {
     if (error.code !== "ENOENT") log(`hive.json cannot be read: ${error.message}`);
   }
@@ -900,9 +976,9 @@ function settings() {
   return { ...file, url: env("HIVE_URL") ?? file.url, token: env("HIVE_TOKEN") ?? file.token };
 }
 function project(from) {
-  for (let at = from; ; at = path2.dirname(at)) {
-    if (existsSync(path2.join(at, ".git"))) return path2.basename(at);
-    if (path2.dirname(at) === at) return path2.basename(from) || from;
+  for (let at = from; ; at = path3.dirname(at)) {
+    if (existsSync2(path3.join(at, ".git"))) return path3.basename(at);
+    if (path3.dirname(at) === at) return path3.basename(from) || from;
   }
 }
 var RUNS = /^(?:bash|powershell|shell\w*|exec_command|write_stdin|bashoutput|taskoutput|mcp__.+)$/i;
@@ -929,7 +1005,7 @@ function printed(tool, input, response) {
   if (!RUNS.test(tool) || /hive_(?:profile|ask|say|solved|event)$/.test(tool)) return "";
   const text3 = plain(response);
   const saved = /^<persisted-output>\s+Output too large[^\n]*? Full output saved to: ([^\n]+)/.exec(text3);
-  if (!saved || path2.basename(path2.dirname(saved[1].trim())) !== "tool-results") return text3;
+  if (!saved || path3.basename(path3.dirname(saved[1].trim())) !== "tool-results") return text3;
   try {
     return end(saved[1].trim());
   } catch {
@@ -937,9 +1013,9 @@ function printed(tool, input, response) {
   }
 }
 var Program = class {
-  #options = settings();
-  #patterns = readPatterns(this.#options.patterns, log);
-  #reports = reports(this.#options.reportTools);
+  #options;
+  #patterns;
+  #reports;
   #told = /* @__PURE__ */ new Map();
   #hive;
   #kind = "mcp";
@@ -947,7 +1023,11 @@ var Program = class {
   /** The session the hooks spoke of last: a tool call of Claude Code does not say where it comes from. */
   #current = process.env.CLAUDE_CODE_SESSION_ID || "main";
   #hooked = false;
-  constructor() {
+  /** The folder in which Hive was set up. The program itself may lie somewhere else. */
+  constructor(dir) {
+    this.#options = settings(dir);
+    this.#patterns = readPatterns(this.#options.patterns, log);
+    this.#reports = reports(this.#options.reportTools);
     if (!included(process.cwd(), this.#options.projects)) return;
     const { url, token, allowHttp } = this.#options;
     try {
@@ -1043,9 +1123,9 @@ ${news.join("\n\n")}`;
 };
 
 // hooks/setup.ts
-import { copyFileSync, existsSync as existsSync2, mkdirSync, readFileSync as readFileSync2, rmSync, writeFileSync } from "node:fs";
-import os from "node:os";
-import path3 from "node:path";
+import { copyFileSync, existsSync as existsSync3, mkdirSync as mkdirSync2, readFileSync as readFileSync3, rmSync as rmSync2, writeFileSync as writeFileSync2 } from "node:fs";
+import os2 from "node:os";
+import path4 from "node:path";
 var FILE = "hive.mjs";
 var TIMEOUT = 90;
 var call = (server, event, values, matcher) => ({
@@ -1119,11 +1199,11 @@ ${NOT_LAZY}
   return [own.trimEnd(), codexBlock(file)].filter(Boolean).join("\n\n").replace(/\r?\n/g, eol) + eol;
 }
 var home = {
-  claude: () => path3.join(process.env.CLAUDE_CONFIG_DIR || path3.join(os.homedir(), ".claude"), "skills", "hive"),
-  codex: () => path3.join(process.env.CODEX_HOME || path3.join(os.homedir(), ".codex"), "hive")
+  claude: () => path4.join(process.env.CLAUDE_CONFIG_DIR || path4.join(os2.homedir(), ".claude"), "skills", "hive"),
+  codex: () => path4.join(process.env.CODEX_HOME || path4.join(os2.homedir(), ".codex"), "hive")
 };
-var settingsOf = (dir) => path3.join(path3.dirname(dir), "config.toml");
-var text2 = (file) => existsSync2(file) ? readFileSync2(file, "utf8") : "";
+var settingsOf = (dir) => path4.join(path4.dirname(dir), "config.toml");
+var text2 = (file) => existsSync3(file) ? readFileSync3(file, "utf8") : "";
 async function signIn(url, say) {
   const token = process.env.HIVE_TOKEN;
   if (!token) return say("Next: store your token in the environment variable HIVE_TOKEN. The page Connect on your Hive server shows how.");
@@ -1148,21 +1228,23 @@ async function setup(args, version, say) {
   const dir = home[program](), config = settingsOf(dir);
   try {
     if (what === "remove") {
-      if (program === "codex" && existsSync2(config)) writeFileSync(config, withoutHive(text2(config)));
-      rmSync(dir, { recursive: true, force: true });
+      if (program === "codex" && existsSync3(config)) writeFileSync2(config, withoutHive(text2(config)));
+      const { url: url2 } = JSON.parse(text2(path4.join(dir, "hive.json")) || "{}");
+      if (url2) rmSync2(cached(url2, FILE), { force: true });
+      rmSync2(dir, { recursive: true, force: true });
       say(`Hive is removed from ${program === "claude" ? "Claude Code" : "Codex"}.`);
       return 0;
     }
-    const file = path3.join(dir, "hive.json"), before = JSON.parse(text2(file) || "{}");
+    const file = path4.join(dir, "hive.json"), before = JSON.parse(text2(file) || "{}");
     const url = checkUrl(address, before.allowHttp);
-    const settings2 = program === "codex" ? withHive(text2(config), path3.join(dir, FILE)) : "";
-    mkdirSync(path3.join(dir, program === "claude" ? ".claude-plugin" : ""), { recursive: true });
-    if (path3.resolve(own) !== path3.join(dir, FILE)) copyFileSync(own, path3.join(dir, FILE));
-    writeFileSync(file, `${JSON.stringify({ ...before, url }, null, 2)}
+    const settings2 = program === "codex" ? withHive(text2(config), path4.join(dir, FILE)) : "";
+    mkdirSync2(path4.join(dir, program === "claude" ? ".claude-plugin" : ""), { recursive: true });
+    if (path4.resolve(own) !== path4.join(dir, FILE)) copyFileSync(own, path4.join(dir, FILE));
+    writeFileSync2(file, `${JSON.stringify({ ...before, url }, null, 2)}
 `);
-    if (program === "claude") writeFileSync(path3.join(dir, ".claude-plugin", "plugin.json"), `${JSON.stringify(claudePlugin(version), null, 2)}
+    if (program === "claude") writeFileSync2(path4.join(dir, ".claude-plugin", "plugin.json"), `${JSON.stringify(claudePlugin(version), null, 2)}
 `);
-    else writeFileSync(config, settings2);
+    else writeFileSync2(config, settings2);
     say(`Hive ${version} is set up in ${dir}.`);
     await signIn(url, say);
     say(program === "claude" ? "Start Claude Code again. You do not have to do anything else." : "Start Codex again and allow the hooks of Hive once with /hooks. Without them it cannot see your failed checks.");
@@ -1223,5 +1305,15 @@ function serve(program) {
     );
   }).on("close", end2);
 }
-if (process.argv.length > 2 || process.stdin.isTTY) process.exitCode = await setup(process.argv.slice(2), package_default.version, (text3) => console.log(text3));
-else serve(new Program());
+var run = (dir) => serve(new Program(dir));
+if (process.argv[1] && realpathSync(process.argv[1]) === import.meta.filename) {
+  if (process.argv.length > 2 || process.stdin.isTTY) process.exitCode = await setup(process.argv.slice(2), package_default.version, (text3) => console.log(text3));
+  else {
+    const { url, update } = settings(import.meta.dirname);
+    const program = await newest({ url, update, name: "hive.mjs", own: import.meta.filename, log });
+    (program?.run ?? run)(import.meta.dirname);
+  }
+}
+export {
+  run
+};

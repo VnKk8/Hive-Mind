@@ -10,5 +10,5 @@ for (const [name, from, what] of [["opencode.js", "opencode", "OpenCode"], ["hiv
   bundle: true, format: "esm", platform: "node", target: "node22", charset: "utf8",
   loader: { ".md": "text" },
   legalComments: "none",
-  banner: { js: `// Hive ${version} for ${what}. MIT License. Built from clients/${from}; do not edit.` },
+  banner: { js: `// Hive ${version} for ${what}, updates itself. MIT License. Built from clients/${from}; do not edit.` },
 })

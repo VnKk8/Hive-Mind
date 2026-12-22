@@ -5,6 +5,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSyn
 import os from "node:os"
 import path from "node:path"
 import { checkUrl } from "../core/connection.ts"
+import { cached } from "../core/newest.ts"
 
 const FILE = "hive.mjs"
 /** Longer than the last look, which takes up to 45 seconds. */
@@ -104,6 +105,8 @@ export async function setup(args: string[], version: string, say: (text: string)
   try {
     if (what === "remove") {
       if (program === "codex" && existsSync(config)) writeFileSync(config, withoutHive(text(config)))
+      const { url } = JSON.parse(text(path.join(dir, "hive.json")) || "{}")
+      if (url) rmSync(cached(url, FILE), { force: true })
       rmSync(dir, { recursive: true, force: true })
       say(`Hive is removed from ${program === "claude" ? "Claude Code" : "Codex"}.`)
       return 0
