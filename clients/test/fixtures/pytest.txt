@@ -1,0 +1,70 @@
+[1m============================= test session starts =============================[0m
+platform win32 -- Python 3.12.13, pytest-9.2.0, pluggy-1.7.0
+rootdir: C:\work\shop\pt
+plugins: rerunfailures-16.7
+collected 10 items / 5 deselected / 5 selected
+
+tests\test_shop.py [31mF[0m[31mF[0m[31mF[0m[31mF[0m[31mE[0m[31m                                                 [100%][0m
+
+=================================== ERRORS ====================================
+[31m[1m_____________________ ERROR at setup of test_loads_orders _____________________[0m
+
+    [0m[37m@pytest[39;49;00m.fixture[90m[39;49;00m
+    [94mdef[39;49;00m[90m [39;49;00m[92mdb[39;49;00m():[90m[39;49;00m
+>       [94mraise[39;49;00m [96mConnectionError[39;49;00m([33m"[39;49;00m[33mdatabase refused connection on port 5432[39;49;00m[33m"[39;49;00m)[90m[39;49;00m
+[1m[31mE       ConnectionError: database refused connection on port 5432[0m
+
+[1m[31mtests\test_shop.py[0m:33: ConnectionError
+================================== FAILURES ===================================
+[31m[1m_____________________________ test_lists_products _____________________________[0m
+
+    [0m[94mdef[39;49;00m[90m [39;49;00m[92mtest_lists_products[39;49;00m():[90m[39;49;00m
+>       [94massert[39;49;00m [94m3[39;49;00m > [94m5[39;49;00m[90m[39;49;00m
+[1m[31mE       assert 3 > 5[0m
+
+[1m[31mtests\test_shop.py[0m:4: AssertionError
+[31m[1m_________________ TestCheckout.test_pays_with_an_expired_card _________________[0m
+
+self = <test_shop.TestCheckout object at 0x000001967B7494F0>
+
+    [0m[94mdef[39;49;00m[90m [39;49;00m[92mtest_pays_with_an_expired_card[39;49;00m([96mself[39;49;00m):[90m[39;49;00m
+        status = [94m402[39;49;00m[90m[39;49;00m
+>       [94massert[39;49;00m status == [94m200[39;49;00m[90m[39;49;00m
+[1m[31mE       assert 402 == 200[0m
+
+[1m[31mtests\test_shop.py[0m:9: AssertionError
+[31m[1m___________________ TestCheckout.test_shows_the_cart_total ____________________[0m
+
+self = <test_shop.TestCheckout object at 0x000001967B7497C0>
+
+    [0m[94mdef[39;49;00m[90m [39;49;00m[92mtest_shows_the_cart_total[39;49;00m([96mself[39;49;00m):[90m[39;49;00m
+>       [94massert[39;49;00m [33m"[39;49;00m[33mtotal: 41.90 EUR[39;49;00m[33m"[39;49;00m == [33m"[39;49;00m[33mtotal: 39.90 EUR[39;49;00m[33m"[39;49;00m[90m[39;49;00m
+[1m[31mE       AssertionError: assert 'total: 41.90 EUR' == 'total: 39.90 EUR'[0m
+[1m[31mE         [0m
+[1m[31mE         [0m[91m- total: 39.90 EUR[39;49;00m[90m[39;49;00m[0m
+[1m[31mE         ?        ^^[90m[39;49;00m[0m
+[1m[31mE         [92m+ total: 41.90 EUR[39;49;00m[90m[39;49;00m[0m
+[1m[31mE         ?        ^^[90m[39;49;00m[0m
+
+[1m[31mtests\test_shop.py[0m:12: AssertionError
+[31m[1m______________________ TestCheckout.test_applies_coupon _______________________[0m
+
+self = <test_shop.TestCheckout object at 0x000001967B749AC0>
+
+    [0m[94mdef[39;49;00m[90m [39;49;00m[92mtest_applies_coupon[39;49;00m([96mself[39;49;00m):[90m[39;49;00m
+>       [94massert[39;49;00m {[33m"[39;49;00m[33mtotal[39;49;00m[33m"[39;49;00m: [94m90[39;49;00m, [33m"[39;49;00m[33mcurrency[39;49;00m[33m"[39;49;00m: [33m"[39;49;00m[33mEUR[39;49;00m[33m"[39;49;00m} == {[33m"[39;49;00m[33mtotal[39;49;00m[33m"[39;49;00m: [94m80[39;49;00m, [33m"[39;49;00m[33mcurrency[39;49;00m[33m"[39;49;00m: [33m"[39;49;00m[33mEUR[39;49;00m[33m"[39;49;00m}[90m[39;49;00m
+[1m[31mE       AssertionError: assert {'total': 90,...rency': 'EUR'} == {'total': 80,...rency': 'EUR'}[0m
+[1m[31mE         [0m
+[1m[31mE         Omitting 1 identical items, use -vv to show[0m
+[1m[31mE         Differing items:[0m
+[1m[31mE         [0m{[33m'[39;49;00m[33mtotal[39;49;00m[33m'[39;49;00m: [94m90[39;49;00m}[90m[39;49;00m != [0m{[33m'[39;49;00m[33mtotal[39;49;00m[33m'[39;49;00m: [94m80[39;49;00m}[90m[39;49;00m[0m
+[1m[31mE         Use -v to get more diff[0m
+
+[1m[31mtests\test_shop.py[0m:15: AssertionError
+[36m[1m=========================== short test summary info ===========================[0m
+[31mFAILED[0m tests/test_shop.py::[1mtest_lists_products[0m - assert 3 > 5
+[31mFAILED[0m tests/test_shop.py::[1mTestCheckout::test_pays_with_an_expired_card[0m - assert 402 == 200
+[31mFAILED[0m tests/test_shop.py::[1mTestCheckout::test_shows_the_cart_total[0m - AssertionError: assert 'total: 41.90 EUR' == 'total: 39.90 EUR'
+[31mFAILED[0m tests/test_shop.py::[1mTestCheckout::test_applies_coupon[0m - AssertionError: assert {'total': 90,...rency': 'EUR'} == {'total': 80,...re...
+[31mERROR[0m tests/test_shop.py::[1mtest_loads_orders[0m - ConnectionError: database refused connection on port 5432
+[31m================== [31m[1m4 failed[0m, [33m5 deselected[0m, [31m[1m1 error[0m[31m in 0.12s[0m[31m ===================[0m

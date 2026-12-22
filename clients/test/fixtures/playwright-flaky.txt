@@ -1,0 +1,110 @@
+
+[2mRunning [22m4[2m tests using [22m1[2m worker[22m
+
+  [31mx[39m  [2m1 [22m[31m[chromium] › shop.spec.ts:12:5 › checkout › charges VAT for DE[39m[2m (4ms)[22m
+  [31mx[39m  [2m2 [22m[31m[chromium] › shop.spec.ts:12:5 › checkout › charges VAT for DE[39m[33m (retry #1)[39m[2m (4ms)[22m
+  [31mx[39m  [2m3 [22m[31m[chromium] › shop.spec.ts:14:3 › checkout › confirms by mail[39m[2m (4ms)[22m
+  [32mok[39m [2m4 [22m[chromium] › shop.spec.ts:14:3 › checkout › confirms by mail[33m (retry #1)[39m[2m (4ms)[22m
+  [32mok[39m [2m5 [22m[chromium] › shop.spec.ts:15:3 › checkout › keeps the address[2m (0ms)[22m
+  [31mx[39m  [2m6 [22m[31m[chromium] › shop.spec.ts:16:3 › checkout › has a delivery date[39m[2m (1ms)[22m
+  [31mx[39m  [2m7 [22m[31m[chromium] › shop.spec.ts:16:3 › checkout › has a delivery date[39m[33m (retry #1)[39m[2m (4ms)[22m
+
+
+[31m  1) [chromium] › shop.spec.ts:12:5 › checkout › charges VAT for DE [2m────────────────────────────────[22m[39m
+
+    Error: [2mexpect([22m[31mreceived[39m[2m).[22mtoBe[2m([22m[32mexpected[39m[2m) // Object.is equality[22m
+
+    Expected: [32m19[39m
+    Received: [31m18[39m
+
+     [90m 10 |[39m   test([32m"sums the invoice"[39m[33m,[39m [36masync[39m () [33m=>[39m { expect[33m.[39msoft([35m12[39m)[33m.[39mtoBe([35m10[39m)[33m;[39m expect[33m.[39msoft([32m"draft"[39m)[33m.[39mtoBe([32m"sent"[39m) })
+     [90m 11 |[39m   [36mfor[39m ([36mconst[39m [country[33m,[39m vat] [36mof[39m [[[32m"DE"[39m[33m,[39m [35m19[39m][33m,[39m [[32m"FR"[39m[33m,[39m [35m20[39m]] [36mas[39m [36mconst[39m) {
+    [31m[1m>[22m[39m[90m 12 |[39m     test([32m`charges VAT for ${country}`[39m[33m,[39m [36masync[39m () [33m=>[39m { expect([35m18[39m)[33m.[39mtoBe(vat) })
+     [90m    |[39m                                                                 [31m[1m^[22m[39m
+     [90m 13 |[39m   }
+     [90m 14 |[39m   test([32m"confirms by mail"[39m[33m,[39m [36masync[39m ({}[33m,[39m info) [33m=>[39m { expect(info[33m.[39mretry[33m,[39m [32m"mail was queued"[39m)[33m.[39mtoBe([35m1[39m) })
+     [90m 15 |[39m   test([32m"keeps the address"[39m[33m,[39m [36masync[39m () [33m=>[39m { expect([35m1[39m)[33m.[39mtoBe([35m1[39m) })
+    [2m    at C:\work\shop\pw\shop.spec.ts:12:65[22m
+
+[2m    Error Context: ..\test-results\shop-checkout-charges-VAT-for-DE-chromium\error-context.md[22m
+
+[90m    Retry #1 [2m───────────────────────────────────────────────────────────────────────────────────────[22m[39m
+
+    Error: [2mexpect([22m[31mreceived[39m[2m).[22mtoBe[2m([22m[32mexpected[39m[2m) // Object.is equality[22m
+
+    Expected: [32m19[39m
+    Received: [31m18[39m
+
+     [90m 10 |[39m   test([32m"sums the invoice"[39m[33m,[39m [36masync[39m () [33m=>[39m { expect[33m.[39msoft([35m12[39m)[33m.[39mtoBe([35m10[39m)[33m;[39m expect[33m.[39msoft([32m"draft"[39m)[33m.[39mtoBe([32m"sent"[39m) })
+     [90m 11 |[39m   [36mfor[39m ([36mconst[39m [country[33m,[39m vat] [36mof[39m [[[32m"DE"[39m[33m,[39m [35m19[39m][33m,[39m [[32m"FR"[39m[33m,[39m [35m20[39m]] [36mas[39m [36mconst[39m) {
+    [31m[1m>[22m[39m[90m 12 |[39m     test([32m`charges VAT for ${country}`[39m[33m,[39m [36masync[39m () [33m=>[39m { expect([35m18[39m)[33m.[39mtoBe(vat) })
+     [90m    |[39m                                                                 [31m[1m^[22m[39m
+     [90m 13 |[39m   }
+     [90m 14 |[39m   test([32m"confirms by mail"[39m[33m,[39m [36masync[39m ({}[33m,[39m info) [33m=>[39m { expect(info[33m.[39mretry[33m,[39m [32m"mail was queued"[39m)[33m.[39mtoBe([35m1[39m) })
+     [90m 15 |[39m   test([32m"keeps the address"[39m[33m,[39m [36masync[39m () [33m=>[39m { expect([35m1[39m)[33m.[39mtoBe([35m1[39m) })
+    [2m    at C:\work\shop\pw\shop.spec.ts:12:65[22m
+
+[2m    Error Context: ..\test-results\shop-checkout-charges-VAT-for-DE-chromium-retry1\error-context.md[22m
+
+[31m  2) [chromium] › shop.spec.ts:16:3 › checkout › has a delivery date [2m───────────────────────────────[22m[39m
+
+    Error: [2mexpect([22m[31mreceived[39m[2m).[22mtoContain[2m([22m[32mexpected[39m[2m) // indexOf[22m
+
+    Expected value: [32m"tue"[39m
+    Received array: [31m["mon"][39m
+
+     [90m 14 |[39m   test([32m"confirms by mail"[39m[33m,[39m [36masync[39m ({}[33m,[39m info) [33m=>[39m { expect(info[33m.[39mretry[33m,[39m [32m"mail was queued"[39m)[33m.[39mtoBe([35m1[39m) })
+     [90m 15 |[39m   test([32m"keeps the address"[39m[33m,[39m [36masync[39m () [33m=>[39m { expect([35m1[39m)[33m.[39mtoBe([35m1[39m) })
+    [31m[1m>[22m[39m[90m 16 |[39m   test([32m"has a delivery date"[39m[33m,[39m [36masync[39m () [33m=>[39m { expect([[32m"mon"[39m])[33m.[39mtoContain([32m"tue"[39m) })
+     [90m    |[39m                                                             [31m[1m^[22m[39m
+     [90m 17 |[39m })
+     [90m 18 |[39m test([32m"lists products"[39m[33m,[39m [36masync[39m () [33m=>[39m { expect([35m3[39m)[33m.[39mtoBeGreaterThan([35m5[39m) })
+     [90m 19 |[39m
+    [2m    at C:\work\shop\pw\shop.spec.ts:16:61[22m
+
+[2m    Error Context: ..\test-results\shop-checkout-has-a-delivery-date-chromium\error-context.md[22m
+
+[90m    Retry #1 [2m───────────────────────────────────────────────────────────────────────────────────────[22m[39m
+
+    Error: [2mexpect([22m[31mreceived[39m[2m).[22mtoContain[2m([22m[32mexpected[39m[2m) // indexOf[22m
+
+    Expected value: [32m"tue"[39m
+    Received array: [31m["mon"][39m
+
+     [90m 14 |[39m   test([32m"confirms by mail"[39m[33m,[39m [36masync[39m ({}[33m,[39m info) [33m=>[39m { expect(info[33m.[39mretry[33m,[39m [32m"mail was queued"[39m)[33m.[39mtoBe([35m1[39m) })
+     [90m 15 |[39m   test([32m"keeps the address"[39m[33m,[39m [36masync[39m () [33m=>[39m { expect([35m1[39m)[33m.[39mtoBe([35m1[39m) })
+    [31m[1m>[22m[39m[90m 16 |[39m   test([32m"has a delivery date"[39m[33m,[39m [36masync[39m () [33m=>[39m { expect([[32m"mon"[39m])[33m.[39mtoContain([32m"tue"[39m) })
+     [90m    |[39m                                                             [31m[1m^[22m[39m
+     [90m 17 |[39m })
+     [90m 18 |[39m test([32m"lists products"[39m[33m,[39m [36masync[39m () [33m=>[39m { expect([35m3[39m)[33m.[39mtoBeGreaterThan([35m5[39m) })
+     [90m 19 |[39m
+    [2m    at C:\work\shop\pw\shop.spec.ts:16:61[22m
+
+[2m    Error Context: ..\test-results\shop-checkout-has-a-delivery-date-chromium-retry1\error-context.md[22m
+
+[31m  3) [chromium] › shop.spec.ts:14:3 › checkout › confirms by mail [2m──────────────────────────────────[22m[39m
+
+    Error: mail was queued
+
+    [2mexpect([22m[31mreceived[39m[2m).[22mtoBe[2m([22m[32mexpected[39m[2m) // Object.is equality[22m
+
+    Expected: [32m1[39m
+    Received: [31m0[39m
+
+     [90m 12 |[39m     test([32m`charges VAT for ${country}`[39m[33m,[39m [36masync[39m () [33m=>[39m { expect([35m18[39m)[33m.[39mtoBe(vat) })
+     [90m 13 |[39m   }
+    [31m[1m>[22m[39m[90m 14 |[39m   test([32m"confirms by mail"[39m[33m,[39m [36masync[39m ({}[33m,[39m info) [33m=>[39m { expect(info[33m.[39mretry[33m,[39m [32m"mail was queued"[39m)[33m.[39mtoBe([35m1[39m) })
+     [90m    |[39m                                                                                        [31m[1m^[22m[39m
+     [90m 15 |[39m   test([32m"keeps the address"[39m[33m,[39m [36masync[39m () [33m=>[39m { expect([35m1[39m)[33m.[39mtoBe([35m1[39m) })
+     [90m 16 |[39m   test([32m"has a delivery date"[39m[33m,[39m [36masync[39m () [33m=>[39m { expect([[32m"mon"[39m])[33m.[39mtoContain([32m"tue"[39m) })
+     [90m 17 |[39m })
+    [2m    at C:\work\shop\pw\shop.spec.ts:14:88[22m
+
+[2m    Error Context: ..\test-results\shop-checkout-confirms-by-mail-chromium\error-context.md[22m
+
+[31m  2 failed[39m
+[31m    [chromium] › shop.spec.ts:12:5 › checkout › charges VAT for DE [2m─────────────────────────────────[22m[39m
+[31m    [chromium] › shop.spec.ts:16:3 › checkout › has a delivery date [2m────────────────────────────────[22m[39m
+[33m  1 flaky[39m
+[33m    [chromium] › shop.spec.ts:14:3 › checkout › confirms by mail [2m───────────────────────────────────[22m[39m
+[32m  1 passed[39m[2m (1.5s)[22m

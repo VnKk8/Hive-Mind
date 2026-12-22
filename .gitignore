@@ -1,0 +1,7 @@
+node_modules/
+target/
+*.log
+/data/
+/server/data/
+hive.toml
+.env

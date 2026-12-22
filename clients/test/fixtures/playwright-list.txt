@@ -1,0 +1,95 @@
+
+[2mRunning [22m3[2m tests using [22m1[2m worker[22m
+
+  [31mx[39m  [2m1 [22m[31m[chromium] › shop.spec.ts:3:3 › checkout › pays with an expired card[39m[2m (4ms)[22m
+  [31mx[39m  [2m2 [22m[31m[chromium] › shop.spec.ts:3:3 › checkout › pays with an expired card[39m[33m (retry #1)[39m[2m (4ms)[22m
+  [31mx[39m  [2m3 [22m[31m[chromium] › shop.spec.ts:8:3 › checkout › reserves stock[39m[2m (310ms)[22m
+  [31mx[39m  [2m4 [22m[31m[chromium] › shop.spec.ts:8:3 › checkout › reserves stock[39m[33m (retry #1)[39m[2m (314ms)[22m
+  [31mx[39m  [2m5 [22m[31m[chromium] › shop.spec.ts:18:1 › lists products[39m[2m (5ms)[22m
+  [31mx[39m  [2m6 [22m[31m[chromium] › shop.spec.ts:18:1 › lists products[39m[33m (retry #1)[39m[2m (4ms)[22m
+
+
+[31m  1) [chromium] › shop.spec.ts:3:3 › checkout › pays with an expired card [2m──────────────────────────[22m[39m
+
+    Error: [2mexpect([22m[31mreceived[39m[2m).[22mtoBe[2m([22m[32mexpected[39m[2m) // Object.is equality[22m
+
+    Expected: [32m200[39m
+    Received: [31m402[39m
+
+     [90m 1 |[39m [36mimport[39m { test[33m,[39m expect } [36mfrom[39m [32m"@playwright/test"[39m
+     [90m 2 |[39m test[33m.[39mdescribe([32m"checkout"[39m[33m,[39m () [33m=>[39m {
+    [31m[1m>[22m[39m[90m 3 |[39m   test([32m"pays with an expired card"[39m[33m,[39m [36masync[39m () [33m=>[39m { expect([35m402[39m)[33m.[39mtoBe([35m200[39m) })
+     [90m   |[39m                                                               [31m[1m^[22m[39m
+     [90m 4 |[39m   test([32m"shows the cart total"[39m[33m,[39m [36masync[39m () [33m=>[39m { expect([32m"total: 41.90 EUR"[39m)[33m.[39mtoBe([32m"total: 39.90 EUR"[39m) })
+     [90m 5 |[39m   test[33m.[39mdescribe([32m"coupons"[39m[33m,[39m () [33m=>[39m {
+     [90m 6 |[39m     test([32m"applies SAVE10"[39m[33m,[39m [36masync[39m () [33m=>[39m { expect({ total[33m:[39m [35m90[39m[33m,[39m currency[33m:[39m [32m"EUR"[39m })[33m.[39mtoEqual({ total[33m:[39m [35m80[39m[33m,[39m currency[33m:[39m [32m"EUR"[39m }) })
+    [2m    at C:\work\shop\pw\shop.spec.ts:3:63[22m
+
+[2m    Error Context: ..\test-results\shop-checkout-pays-with-an-expired-card-chromium\error-context.md[22m
+
+[90m    Retry #1 [2m───────────────────────────────────────────────────────────────────────────────────────[22m[39m
+
+    Error: [2mexpect([22m[31mreceived[39m[2m).[22mtoBe[2m([22m[32mexpected[39m[2m) // Object.is equality[22m
+
+    Expected: [32m200[39m
+    Received: [31m402[39m
+
+     [90m 1 |[39m [36mimport[39m { test[33m,[39m expect } [36mfrom[39m [32m"@playwright/test"[39m
+     [90m 2 |[39m test[33m.[39mdescribe([32m"checkout"[39m[33m,[39m () [33m=>[39m {
+    [31m[1m>[22m[39m[90m 3 |[39m   test([32m"pays with an expired card"[39m[33m,[39m [36masync[39m () [33m=>[39m { expect([35m402[39m)[33m.[39mtoBe([35m200[39m) })
+     [90m   |[39m                                                               [31m[1m^[22m[39m
+     [90m 4 |[39m   test([32m"shows the cart total"[39m[33m,[39m [36masync[39m () [33m=>[39m { expect([32m"total: 41.90 EUR"[39m)[33m.[39mtoBe([32m"total: 39.90 EUR"[39m) })
+     [90m 5 |[39m   test[33m.[39mdescribe([32m"coupons"[39m[33m,[39m () [33m=>[39m {
+     [90m 6 |[39m     test([32m"applies SAVE10"[39m[33m,[39m [36masync[39m () [33m=>[39m { expect({ total[33m:[39m [35m90[39m[33m,[39m currency[33m:[39m [32m"EUR"[39m })[33m.[39mtoEqual({ total[33m:[39m [35m80[39m[33m,[39m currency[33m:[39m [32m"EUR"[39m }) })
+    [2m    at C:\work\shop\pw\shop.spec.ts:3:63[22m
+
+[2m    Error Context: ..\test-results\shop-checkout-pays-with-an-expired-card-chromium-retry1\error-context.md[22m
+
+[31m  2) [chromium] › shop.spec.ts:8:3 › checkout › reserves stock [2m─────────────────────────────────────[22m[39m
+
+    [31mTest timeout of 300ms exceeded.[39m
+
+[2m    Error Context: ..\test-results\shop-checkout-reserves-stock-chromium\error-context.md[22m
+
+[90m    Retry #1 [2m───────────────────────────────────────────────────────────────────────────────────────[22m[39m
+
+    [31mTest timeout of 300ms exceeded.[39m
+
+[2m    Error Context: ..\test-results\shop-checkout-reserves-stock-chromium-retry1\error-context.md[22m
+
+[31m  3) [chromium] › shop.spec.ts:18:1 › lists products [2m───────────────────────────────────────────────[22m[39m
+
+    Error: [2mexpect([22m[31mreceived[39m[2m).[22mtoBeGreaterThan[2m([22m[32mexpected[39m[2m)[22m
+
+    Expected: > [32m5[39m
+    Received:   [31m3[39m
+
+     [90m 16 |[39m   test([32m"has a delivery date"[39m[33m,[39m [36masync[39m () [33m=>[39m { expect([[32m"mon"[39m])[33m.[39mtoContain([32m"tue"[39m) })
+     [90m 17 |[39m })
+    [31m[1m>[22m[39m[90m 18 |[39m test([32m"lists products"[39m[33m,[39m [36masync[39m () [33m=>[39m { expect([35m3[39m)[33m.[39mtoBeGreaterThan([35m5[39m) })
+     [90m    |[39m                                                [31m[1m^[22m[39m
+     [90m 19 |[39m
+    [2m    at C:\work\shop\pw\shop.spec.ts:18:48[22m
+
+[2m    Error Context: ..\test-results\shop-lists-products-chromium\error-context.md[22m
+
+[90m    Retry #1 [2m───────────────────────────────────────────────────────────────────────────────────────[22m[39m
+
+    Error: [2mexpect([22m[31mreceived[39m[2m).[22mtoBeGreaterThan[2m([22m[32mexpected[39m[2m)[22m
+
+    Expected: > [32m5[39m
+    Received:   [31m3[39m
+
+     [90m 16 |[39m   test([32m"has a delivery date"[39m[33m,[39m [36masync[39m () [33m=>[39m { expect([[32m"mon"[39m])[33m.[39mtoContain([32m"tue"[39m) })
+     [90m 17 |[39m })
+    [31m[1m>[22m[39m[90m 18 |[39m test([32m"lists products"[39m[33m,[39m [36masync[39m () [33m=>[39m { expect([35m3[39m)[33m.[39mtoBeGreaterThan([35m5[39m) })
+     [90m    |[39m                                                [31m[1m^[22m[39m
+     [90m 19 |[39m
+    [2m    at C:\work\shop\pw\shop.spec.ts:18:48[22m
+
+[2m    Error Context: ..\test-results\shop-lists-products-chromium-retry1\error-context.md[22m
+
+[31m  3 failed[39m
+[31m    [chromium] › shop.spec.ts:3:3 › checkout › pays with an expired card [2m───────────────────────────[22m[39m
+[31m    [chromium] › shop.spec.ts:8:3 › checkout › reserves stock [2m──────────────────────────────────────[22m[39m
+[31m    [chromium] › shop.spec.ts:18:1 › lists products [2m────────────────────────────────────────────────[22m[39m

@@ -1,0 +1,15 @@
+import { test, expect } from "@playwright/test"
+
+// FAIL: this comment mentions a failed payment and an Error
+export const STATUS = { ok: "PASS", bad: "FAIL" }
+
+export function report(name: string, ok: boolean, observed: string) {
+  console.log(`[qa-result] ${JSON.stringify({ check: name, status: ok ? "PASS" : "FAIL", observed })}`)
+}
+
+test("fails politely", async () => {
+  // --- FAIL: not a Go test
+  expect(STATUS.bad, "Error: card declined").toBe("FAIL")
+  console.log("  1) checkout")
+  console.log("  ● Console")
+})

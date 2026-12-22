@@ -1,0 +1,105 @@
+
+[2mRunning [22m4[2m tests using [22m1[2m worker[22m
+
+[1A[2K[1/4] [chromium] › shop.spec.ts:4:3 › checkout › shows the cart total
+[1A[2K[31m  1) [chromium] › shop.spec.ts:4:3 › checkout › shows the cart total [2m───────────────────────────────[22m[39m
+
+    Error: [2mexpect([22m[31mreceived[39m[2m).[22mtoBe[2m([22m[32mexpected[39m[2m) // Object.is equality[22m
+
+    Expected: [32m"total: [7m39[27m.90 EUR"[39m
+    Received: [31m"total: [7m41[27m.90 EUR"[39m
+
+     [90m 2 |[39m test[33m.[39mdescribe([32m"checkout"[39m[33m,[39m () [33m=>[39m {
+     [90m 3 |[39m   test([32m"pays with an expired card"[39m[33m,[39m [36masync[39m () [33m=>[39m { expect([35m402[39m)[33m.[39mtoBe([35m200[39m) })
+    [31m[1m>[22m[39m[90m 4 |[39m   test([32m"shows the cart total"[39m[33m,[39m [36masync[39m () [33m=>[39m { expect([32m"total: 41.90 EUR"[39m)[33m.[39mtoBe([32m"total: 39.90 EUR"[39m) })
+     [90m   |[39m                                                                         [31m[1m^[22m[39m
+     [90m 5 |[39m   test[33m.[39mdescribe([32m"coupons"[39m[33m,[39m () [33m=>[39m {
+     [90m 6 |[39m     test([32m"applies SAVE10"[39m[33m,[39m [36masync[39m () [33m=>[39m { expect({ total[33m:[39m [35m90[39m[33m,[39m currency[33m:[39m [32m"EUR"[39m })[33m.[39mtoEqual({ total[33m:[39m [35m80[39m[33m,[39m currency[33m:[39m [32m"EUR"[39m }) })
+     [90m 7 |[39m   })
+    [2m    at C:\work\shop\pw\shop.spec.ts:4:73[22m
+
+[2m    Error Context: ..\test-results\shop-checkout-shows-the-cart-total-chromium\error-context.md[22m
+
+
+[1A[2K[2/4] [chromium] › shop.spec.ts:6:5 › checkout › coupons › applies SAVE10
+[1A[2K[31m  2) [chromium] › shop.spec.ts:6:5 › checkout › coupons › applies SAVE10 [2m───────────────────────────[22m[39m
+
+    Error: [2mexpect([22m[31mreceived[39m[2m).[22mtoEqual[2m([22m[32mexpected[39m[2m) // deep equality[22m
+
+    [32m- Expected  - 1[39m
+    [31m+ Received  + 1[39m
+
+    [2m  Object {[22m
+    [2m    "currency": "EUR",[22m
+    [32m-   "total": 80,[39m
+    [31m+   "total": 90,[39m
+    [2m  }[22m
+
+     [90m 4 |[39m   test([32m"shows the cart total"[39m[33m,[39m [36masync[39m () [33m=>[39m { expect([32m"total: 41.90 EUR"[39m)[33m.[39mtoBe([32m"total: 39.90 EUR"[39m) })
+     [90m 5 |[39m   test[33m.[39mdescribe([32m"coupons"[39m[33m,[39m () [33m=>[39m {
+    [31m[1m>[22m[39m[90m 6 |[39m     test([32m"applies SAVE10"[39m[33m,[39m [36masync[39m () [33m=>[39m { expect({ total[33m:[39m [35m90[39m[33m,[39m currency[33m:[39m [32m"EUR"[39m })[33m.[39mtoEqual({ total[33m:[39m [35m80[39m[33m,[39m currency[33m:[39m [32m"EUR"[39m }) })
+     [90m   |[39m                                                                                 [31m[1m^[22m[39m
+     [90m 7 |[39m   })
+     [90m 8 |[39m   test([32m"reserves stock"[39m[33m,[39m [36masync[39m () [33m=>[39m { test[33m.[39msetTimeout([35m300[39m)[33m;[39m [36mawait[39m [36mnew[39m [33mPromise[39m((r) [33m=>[39m setTimeout(r[33m,[39m [35m3000[39m)) })
+     [90m 9 |[39m   test([32m"creates the order"[39m[33m,[39m [36masync[39m () [33m=>[39m { [36mthrow[39m [36mnew[39m [33mError[39m([32m"inventory service answered 503"[39m) })
+    [2m    at C:\work\shop\pw\shop.spec.ts:6:81[22m
+
+[2m    Error Context: ..\test-results\shop-checkout-coupons-applies-SAVE10-chromium\error-context.md[22m
+
+
+[1A[2K[3/4] [chromium] › shop.spec.ts:9:3 › checkout › creates the order
+[1A[2K[31m  3) [chromium] › shop.spec.ts:9:3 › checkout › creates the order [2m──────────────────────────────────[22m[39m
+
+    Error: inventory service answered 503
+
+     [90m  7 |[39m   })
+     [90m  8 |[39m   test([32m"reserves stock"[39m[33m,[39m [36masync[39m () [33m=>[39m { test[33m.[39msetTimeout([35m300[39m)[33m;[39m [36mawait[39m [36mnew[39m [33mPromise[39m((r) [33m=>[39m setTimeout(r[33m,[39m [35m3000[39m)) })
+    [31m[1m>[22m[39m[90m  9 |[39m   test([32m"creates the order"[39m[33m,[39m [36masync[39m () [33m=>[39m { [36mthrow[39m [36mnew[39m [33mError[39m([32m"inventory service answered 503"[39m) })
+     [90m    |[39m                                                 [31m[1m^[22m[39m
+     [90m 10 |[39m   test([32m"sums the invoice"[39m[33m,[39m [36masync[39m () [33m=>[39m { expect[33m.[39msoft([35m12[39m)[33m.[39mtoBe([35m10[39m)[33m;[39m expect[33m.[39msoft([32m"draft"[39m)[33m.[39mtoBe([32m"sent"[39m) })
+     [90m 11 |[39m   [36mfor[39m ([36mconst[39m [country[33m,[39m vat] [36mof[39m [[[32m"DE"[39m[33m,[39m [35m19[39m][33m,[39m [[32m"FR"[39m[33m,[39m [35m20[39m]] [36mas[39m [36mconst[39m) {
+     [90m 12 |[39m     test([32m`charges VAT for ${country}`[39m[33m,[39m [36masync[39m () [33m=>[39m { expect([35m18[39m)[33m.[39mtoBe(vat) })
+    [2m    at C:\work\shop\pw\shop.spec.ts:9:49[22m
+
+[2m    Error Context: ..\test-results\shop-checkout-creates-the-order-chromium\error-context.md[22m
+
+
+[1A[2K[4/4] [chromium] › shop.spec.ts:10:3 › checkout › sums the invoice
+[1A[2K[31m  4) [chromium] › shop.spec.ts:10:3 › checkout › sums the invoice [2m──────────────────────────────────[22m[39m
+
+    Error: [2mexpect([22m[31mreceived[39m[2m).[22mtoBe[2m([22m[32mexpected[39m[2m) // Object.is equality[22m
+
+    Expected: [32m10[39m
+    Received: [31m12[39m
+
+     [90m  8 |[39m   test([32m"reserves stock"[39m[33m,[39m [36masync[39m () [33m=>[39m { test[33m.[39msetTimeout([35m300[39m)[33m;[39m [36mawait[39m [36mnew[39m [33mPromise[39m((r) [33m=>[39m setTimeout(r[33m,[39m [35m3000[39m)) })
+     [90m  9 |[39m   test([32m"creates the order"[39m[33m,[39m [36masync[39m () [33m=>[39m { [36mthrow[39m [36mnew[39m [33mError[39m([32m"inventory service answered 503"[39m) })
+    [31m[1m>[22m[39m[90m 10 |[39m   test([32m"sums the invoice"[39m[33m,[39m [36masync[39m () [33m=>[39m { expect[33m.[39msoft([35m12[39m)[33m.[39mtoBe([35m10[39m)[33m;[39m expect[33m.[39msoft([32m"draft"[39m)[33m.[39mtoBe([32m"sent"[39m) })
+     [90m    |[39m                                                          [31m[1m^[22m[39m
+     [90m 11 |[39m   [36mfor[39m ([36mconst[39m [country[33m,[39m vat] [36mof[39m [[[32m"DE"[39m[33m,[39m [35m19[39m][33m,[39m [[32m"FR"[39m[33m,[39m [35m20[39m]] [36mas[39m [36mconst[39m) {
+     [90m 12 |[39m     test([32m`charges VAT for ${country}`[39m[33m,[39m [36masync[39m () [33m=>[39m { expect([35m18[39m)[33m.[39mtoBe(vat) })
+     [90m 13 |[39m   }
+    [2m    at C:\work\shop\pw\shop.spec.ts:10:58[22m
+
+    Error: [2mexpect([22m[31mreceived[39m[2m).[22mtoBe[2m([22m[32mexpected[39m[2m) // Object.is equality[22m
+
+    Expected: [32m"[7msen[27mt"[39m
+    Received: [31m"[7mdraf[27mt"[39m
+
+     [90m  8 |[39m   test([32m"reserves stock"[39m[33m,[39m [36masync[39m () [33m=>[39m { test[33m.[39msetTimeout([35m300[39m)[33m;[39m [36mawait[39m [36mnew[39m [33mPromise[39m((r) [33m=>[39m setTimeout(r[33m,[39m [35m3000[39m)) })
+     [90m  9 |[39m   test([32m"creates the order"[39m[33m,[39m [36masync[39m () [33m=>[39m { [36mthrow[39m [36mnew[39m [33mError[39m([32m"inventory service answered 503"[39m) })
+    [31m[1m>[22m[39m[90m 10 |[39m   test([32m"sums the invoice"[39m[33m,[39m [36masync[39m () [33m=>[39m { expect[33m.[39msoft([35m12[39m)[33m.[39mtoBe([35m10[39m)[33m;[39m expect[33m.[39msoft([32m"draft"[39m)[33m.[39mtoBe([32m"sent"[39m) })
+     [90m    |[39m                                                                                         [31m[1m^[22m[39m
+     [90m 11 |[39m   [36mfor[39m ([36mconst[39m [country[33m,[39m vat] [36mof[39m [[[32m"DE"[39m[33m,[39m [35m19[39m][33m,[39m [[32m"FR"[39m[33m,[39m [35m20[39m]] [36mas[39m [36mconst[39m) {
+     [90m 12 |[39m     test([32m`charges VAT for ${country}`[39m[33m,[39m [36masync[39m () [33m=>[39m { expect([35m18[39m)[33m.[39mtoBe(vat) })
+     [90m 13 |[39m   }
+    [2m    at C:\work\shop\pw\shop.spec.ts:10:89[22m
+
+[2m    Error Context: ..\test-results\shop-checkout-sums-the-invoice-chromium\error-context.md[22m
+
+
+[1A[2K[31m  4 failed[39m
+[31m    [chromium] › shop.spec.ts:4:3 › checkout › shows the cart total [2m────────────────────────────────[22m[39m
+[31m    [chromium] › shop.spec.ts:6:5 › checkout › coupons › applies SAVE10 [2m────────────────────────────[22m[39m
+[31m    [chromium] › shop.spec.ts:9:3 › checkout › creates the order [2m───────────────────────────────────[22m[39m
+[31m    [chromium] › shop.spec.ts:10:3 › checkout › sums the invoice [2m───────────────────────────────────[22m[39m

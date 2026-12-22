@@ -1,0 +1,176 @@
+//! The connection to the model that finds people. Any service with a chat completions address works.
+use crate::config::Llm;
+use serde_json::{Map, Value, json};
+use std::{collections::VecDeque, sync::{Arc, Mutex, RwLock}, time::{Duration, Instant, SystemTime}};
+use tokio::sync::Semaphore;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Look { Quick, Thorough }
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Problem {
+    /// Nobody has set a model yet.
+    Missing,
+    /// Trying again will not help: wrong key, address or model name.
+    Refused(String),
+    /// May work the next time.
+    Failed(String),
+}
+
+impl std::fmt::Display for Problem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self { Self::Missing => write!(f, "No model is set for the search."), Self::Refused(t) | Self::Failed(t) => write!(f, "{t}") }
+    }
+}
+
+struct Connection {
+    llm: Llm,
+    all: Semaphore,
+    /// Searches for a waiting agent never queue behind background work: that may only use part of the places.
+    background: Semaphore,
+}
+
+#[derive(Default)]
+pub struct Usage {
+    pub calls: u64,
+    pub failed: u64,
+    pub tokens: u64,
+    pub last_problem: Option<(SystemTime, String)>,
+    pub last_success: Option<SystemTime>,
+    took: VecDeque<u64>,
+}
+
+impl Usage {
+    pub fn usual_ms(&self) -> Option<u64> {
+        let mut t: Vec<_> = self.took.iter().copied().collect();
+        t.sort_unstable();
+        t.get(t.len() / 2).copied()
+    }
+}
+
+pub struct Client {
+    http: reqwest::Client,
+    connection: RwLock<Option<Arc<Connection>>>,
+    pub usage: Mutex<Usage>,
+}
+
+impl Client {
+    pub fn new(llm: Option<Llm>) -> Self {
+        // A redirect could carry the key to another address.
+        let http = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).connect_timeout(Duration::from_secs(10)).build().expect("http client");
+        let client = Self { http, connection: RwLock::new(None), usage: Mutex::default() };
+        client.set(llm);
+        client
+    }
+
+    pub fn set(&self, llm: Option<Llm>) {
+        *self.connection.write().unwrap() = llm.map(|llm| Arc::new(Connection { all: Semaphore::new(llm.parallel), background: Semaphore::new((llm.parallel * 3 / 4).max(1)), llm }));
+        self.usage.lock().unwrap().last_problem = None;
+    }
+
+    pub fn settings(&self) -> Option<Llm> { self.connection.read().unwrap().as_ref().map(|c| c.llm.clone()) }
+
+    /// Sends one question and returns the JSON object in the answer. Tries a second time if that can help.
+    pub async fn ask(&self, system: &str, prompt: &str, look: Look, urgent: bool, usable: impl Fn(&Value) -> bool) -> Result<Value, Problem> {
+        let connection = self.connection.read().unwrap().clone().ok_or(Problem::Missing)?;
+        let _background = if urgent { None } else { Some(connection.background.acquire().await.expect("never closed")) };
+        let _place = connection.all.acquire().await.expect("never closed");
+        let mut result = Err(Problem::Missing);
+        for _ in 0..2 {
+            result = self.once(&connection.llm, system, prompt, look, &usable).await;
+            if !matches!(result, Err(Problem::Failed(_))) { break }
+        }
+        if let Err(problem) = &result {
+            tracing::warn!(%problem, "the search model did not answer");
+            let mut usage = self.usage.lock().unwrap();
+            usage.failed += 1;
+            usage.last_problem = Some((SystemTime::now(), problem.to_string()));
+        }
+        result
+    }
+
+    async fn once(&self, llm: &Llm, system: &str, prompt: &str, look: Look, usable: &impl Fn(&Value) -> bool) -> Result<Value, Problem> {
+        let mut body = json!({ "model": llm.model, "messages": [{ "role": "system", "content": system }, { "role": "user", "content": prompt }] });
+        merge(body.as_object_mut().expect("object"), &llm.body);
+        if look == Look::Thorough { merge(body.as_object_mut().expect("object"), &llm.thorough_body) }
+        let limit = Duration::from_secs(llm.timeout_seconds) * if look == Look::Thorough { 2 } else { 1 };
+        let mut request = self.http.post(llm.endpoint()).timeout(limit).json(&body);
+        if !llm.api_key.is_empty() { request = request.bearer_auth(&llm.api_key) }
+        for (k, v) in &llm.headers { request = request.header(k, v) }
+        let started = Instant::now();
+        // The error of the library can contain the address, never the key.
+        let response = request.send().await.map_err(|e| Problem::Failed(if e.is_timeout() { format!("The model took longer than {} seconds.", limit.as_secs()) } else if e.is_builder() { "The address or a header of the model connection is not valid.".into() } else { "The model service cannot be reached.".into() }))?;
+        let status = response.status();
+        if !status.is_success() {
+            let hint = match status.as_u16() { 401 | 403 => "It refused the key", 404 => "It does not know this address or model", 429 => "It has too many requests", 300..=399 => "It sends requests to another address", 500.. => "It has a problem of its own", _ => "It did not accept the request" };
+            let text = format!("{hint} (status {status}).", status = status.as_u16());
+            return Err(if matches!(status.as_u16(), 408 | 429 | 500..) { Problem::Failed(text) } else { Problem::Refused(text) });
+        }
+        let answer: Value = response.json().await.map_err(|e| Problem::Failed(if e.is_timeout() { format!("The model took longer than {} seconds.", limit.as_secs()) } else { "The answer of the model service was not in the chat completions format.".into() }))?;
+        let used = &answer["usage"];
+        let tokens = used["total_tokens"].as_u64().unwrap_or_else(|| used["prompt_tokens"].as_u64().unwrap_or(0) + used["completion_tokens"].as_u64().unwrap_or(0));
+        {
+            let mut usage = self.usage.lock().unwrap();
+            usage.calls += 1;
+            usage.tokens += tokens;
+            usage.took.push_back(started.elapsed().as_millis() as u64);
+            if usage.took.len() > 200 { usage.took.pop_front(); }
+        }
+        let content = &answer["choices"][0]["message"]["content"];
+        let text = match content { Value::String(s) => s.clone(), Value::Array(parts) => parts.iter().filter_map(|p| p["text"].as_str()).collect(), _ => return Err(Problem::Failed("The model sent an empty answer.".into())) };
+        let found = find_json(&text).filter(|v| usable(v)).ok_or_else(|| Problem::Failed("The model did not answer in the requested form.".into()))?;
+        let mut usage = self.usage.lock().unwrap();
+        usage.last_success = Some(SystemTime::now());
+        usage.last_problem = None;
+        Ok(found)
+    }
+}
+
+fn merge(into: &mut Map<String, Value>, from: &Map<String, Value>) {
+    for (k, v) in from {
+        match (into.get_mut(k), v) {
+            (Some(Value::Object(a)), Value::Object(b)) => merge(a, b),
+            _ => { into.insert(k.clone(), v.clone()); }
+        }
+    }
+}
+
+/// Models put thoughts, a code fence or a sentence around the object. If the object as a whole is broken, its "fits" part may still be fine.
+pub fn find_json(text: &str) -> Option<Value> {
+    let text = text.rsplit("</think>").next().unwrap_or(text);
+    let object = |from: usize| {
+        let mut values = serde_json::Deserializer::from_str(&text[from..]).into_iter::<Value>();
+        values.next().and_then(Result::ok).filter(Value::is_object)
+    };
+    let whole = text.match_indices('{').take(20).filter_map(|(i, _)| object(i)).find(|v| v.get("fits").is_some());
+    whole.or_else(|| {
+        let after = text.rfind("\"fits\"")? + 6;
+        let from = after + text[after..].find('{')?;
+        Some(json!({ "fits": object(from)? }))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_the_object_in_what_models_write() {
+        let good = json!({ "a/p1": { "exact": ["s1.1"], "maybe": [] } });
+        for text in [
+            r#"{"lines": {"s1.1": "x"}, "fits": {"a/p1": {"exact": ["s1.1"], "maybe": []}}}"#,
+            "<think>maybe {\"fits\": {}} no</think>\n```json\n{\"lines\": {}, \"fits\": {\"a/p1\": {\"exact\": [\"s1.1\"], \"maybe\": []}}}\n```",
+            r#"Here it is: {"lines": {"s1.1": "he said "no" twice"}, "fits": {"a/p1": {"exact": ["s1.1"], "maybe": []}}} Done."#,
+        ] {
+            assert_eq!(find_json(text).unwrap()["fits"], good, "{text}");
+        }
+        for text in ["", "I do not know.", "{\"fits\": [1", "{}"] { assert!(find_json(text).is_none(), "{text}") }
+    }
+
+    #[test]
+    fn extra_settings_go_deep() {
+        let mut a = json!({ "x": { "a": 1 }, "t": 1 }).as_object().unwrap().clone();
+        merge(&mut a, json!({ "x": { "b": 2 }, "t": 0 }).as_object().unwrap());
+        assert_eq!(Value::Object(a), json!({ "x": { "a": 1, "b": 2 }, "t": 0 }));
+    }
+}

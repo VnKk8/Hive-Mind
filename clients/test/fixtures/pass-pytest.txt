@@ -1,0 +1,10 @@
+[1m============================= test session starts =============================[0m
+platform win32 -- Python 3.12.13, pytest-9.2.0, pluggy-1.7.0 -- C:\work\shop\.venv\Scripts\python.exe
+rootdir: C:\work\shop\ptpass
+plugins: rerunfailures-16.7
+[1mcollecting ... [0mcollected 2 items
+
+test_ok.py::test_shows_error_for_failed_payment [32mPASSED[0m[32m                   [ 50%][0m
+test_ok.py::test_retries_after_failure [32mPASSED[0m[32m                            [100%][0m
+
+[32m============================== [32m[1m2 passed[0m[32m in 0.01s[0m[32m ==============================[0m

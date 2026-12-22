@@ -1,0 +1,181 @@
+//! Searching, talking and waiting around the rules in `swarm`.
+use crate::{llm::Look, people::People, search::{Hits, Search, Trouble}, swarm::{Message, Push, Swarm}};
+use serde_json::Value;
+use std::{collections::HashMap, sync::{Arc, Mutex, RwLock}, time::{Duration, Instant}};
+use tokio::sync::{Notify, mpsc};
+
+pub const LAST_LOOK: Duration = Duration::from_secs(45);
+pub const TOOLS: [&str; 4] = ["hive_profile", "hive_ask", "hive_say", "hive_solved"];
+const QUICK: usize = 4;
+const THOROUGH: usize = 7;
+
+type Streams = HashMap<(String, String), (u64, mpsc::Sender<Push>)>;
+
+pub struct Hive {
+    swarm: Mutex<Swarm>,
+    pub people: Arc<RwLock<People>>,
+    search: Arc<dyn Search>,
+    streams: Mutex<Streams>,
+    streams_opened: std::sync::atomic::AtomicU64,
+    changed: Notify,
+    last_look: Duration,
+}
+
+/// Counts a running search, also if it ends early.
+pub struct Running(Arc<Hive>, String);
+impl Drop for Running { fn drop(&mut self) { self.0.with(|s| s.search_ended(&self.1)) } }
+
+impl Hive {
+    pub fn new(people: People, search: Arc<dyn Search>, keep_profiles: Duration, last_look: Duration) -> Arc<Self> {
+        let people = Arc::new(RwLock::new(people));
+        Arc::new(Self { swarm: Mutex::new(Swarm::new(people.clone(), keep_profiles)), people, search, streams: Mutex::default(), streams_opened: 0.into(), changed: Notify::new(), last_look })
+    }
+
+    /// One short look at the state. Whatever it says to somebody goes out right after.
+    pub fn with<R>(&self, f: impl FnOnce(&mut Swarm) -> R) -> R {
+        let (result, out) = { let mut s = self.swarm.lock().unwrap(); let r = f(&mut s); (r, s.outgoing()) };
+        if !out.is_empty() {
+            let mut streams = self.streams.lock().unwrap();
+            for (person, client, push) in out {
+                let to = (person, client);
+                // A client that does not keep up loses the connection. It comes back and gets everything it has not read.
+                if streams.get(&to).is_some_and(|(_, tx)| tx.try_send(push).is_err()) { streams.remove(&to); }
+            }
+        }
+        self.changed.notify_waiters();
+        result
+    }
+
+    // ---- the connection of a client
+
+    pub fn connect(self: &Arc<Self>, person: &str, client: &str) -> (Connected, mpsc::Receiver<Push>) {
+        let (tx, rx) = mpsc::channel(512);
+        let number = self.streams_opened.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let key = (person.to_string(), client.to_string());
+        self.streams.lock().unwrap().insert(key.clone(), (number, tx));
+        self.with(|s| s.connected(person, client, true, Instant::now()));
+        (Connected { hive: self.clone(), key, number }, rx)
+    }
+
+    // ---- searching
+
+    /// A failing check or a question: against everybody. First a quick look, a few profiles per question. Then a thorough one, only for what is still unexplained.
+    pub async fn look(self: Arc<Self>, me: String, keys: Vec<String>, run: Running) {
+        let _run = run;
+        let mut hints: HashMap<String, Vec<crate::search::Hit>> = HashMap::new();
+        for (size, look) in [(QUICK, Look::Quick), (THOROUGH, Look::Thorough)] {
+            let left: Vec<String> = self.with(|s| keys.iter().filter(|k| !s.has_room(&me, k)).cloned().collect());
+            let (asker, cards) = self.with(|s| (s.asker(&me, &left), s.cards(&me)));
+            let Some(asker) = asker else { return };
+            if cards.is_empty() { break }
+            // Dealt out like playing cards, so that one question does not get all the long profiles.
+            let parts = cards.len().div_ceil(size);
+            let groups: Vec<Vec<_>> = (0..parts).map(|i| cards.iter().skip(i).step_by(parts).cloned().collect()).collect();
+            let asked = std::slice::from_ref(&asker);
+            let answers = futures::future::join_all(groups.iter().map(|g| self.search.fits(asked, g, look, look == Look::Quick))).await;
+            if answers.iter().all(Result::is_err) { return self.with(|s| s.no_search(&me)) }
+            let mut found = Hits::new();
+            for (key, hits) in answers.into_iter().flatten().flatten() { found.entry(key).or_default().extend(hits) }
+            let found = self.search.judge(&asker, &cards, found).await;
+            self.with(|s| for ((_, key), hits) in found {
+                let (sure, maybe): (Vec<_>, Vec<_>) = hits.into_iter().partition(|h| h.sure);
+                if !sure.is_empty() { s.gather(&me, &key, &sure, Instant::now()) }
+                hints.entry(key).or_default().extend(maybe);
+            });
+        }
+        self.with(|s| {
+            for (key, maybe) in &hints { if !maybe.is_empty() { s.hint(&me, key, maybe, Instant::now()) } }
+            s.nobody(&me, &keys);
+        });
+    }
+
+    fn start(self: &Arc<Self>, me: &str, keys: Vec<String>) {
+        if keys.is_empty() { return }
+        self.with(|s| s.search_started(me));
+        tokio::spawn(self.clone().look(me.into(), keys, Running(self.clone(), me.into())));
+    }
+
+    /// Something new was learned: somebody may have been waiting for exactly this. One waiting agent per question, because short questions are quick and miss less.
+    async fn announce(self: Arc<Self>, me: String, added: Vec<String>) {
+        let (card, waiting) = self.with(|s| {
+            let waiting = s.waiting_for(&me, Instant::now());
+            for w in &waiting { s.search_started(&w.id) }
+            (s.card(&me, Some(&added)), waiting)
+        });
+        let runs: Vec<_> = waiting.iter().map(|w| Running(self.clone(), w.id.clone())).collect();
+        let Some(card) = card else { return };
+        futures::future::join_all(waiting.into_iter().zip(runs).map(|(w, _run)| {
+            let (hive, cards) = (self.clone(), std::slice::from_ref(&card));
+            async move {
+                let _run = _run;
+                let Ok(found) = hive.search.fits(std::slice::from_ref(&w), cards, Look::Quick, false).await else { return };
+                let found = hive.search.judge(&w, cards, found).await;
+                hive.with(|s| for ((_, key), hits) in found {
+                    let (sure, maybe): (Vec<_>, Vec<_>) = hits.into_iter().partition(|h| h.sure);
+                    if !sure.is_empty() { s.gather(&w.id, &key, &sure, Instant::now()) } else if !maybe.is_empty() { s.hint(&w.id, &key, &maybe, Instant::now()) }
+                });
+            }
+        })).await;
+    }
+
+    pub fn failed(self: &Arc<Self>, me: &str, checks: &[Trouble]) {
+        let checks: Vec<_> = checks.iter().map(|t| (t.key.clone(), t.text.clone())).collect();
+        let fresh = self.with(|s| s.failed(me, &checks, Instant::now()));
+        self.start(me, fresh);
+    }
+
+    // ---- the tools of an agent
+
+    pub fn tool(self: &Arc<Self>, me: &str, tool: &str, input: &Value) -> String {
+        let text = |k: &str| input[k].as_str().unwrap_or_default().to_string();
+        let now = Instant::now();
+        let done = match tool {
+            "hive_profile" => {
+                let learned: Vec<String> = match &input["learned"] { Value::Array(a) => a.iter().filter_map(|x| x.as_str().map(Into::into)).collect(), v => v.as_str().map(|s| s.lines().map(Into::into).collect()).unwrap_or_default() };
+                self.with(|s| s.profile(me, &text("working_on"), &learned)).map(|added| {
+                    if !added.is_empty() { tokio::spawn(self.clone().announce(me.into(), added)); }
+                    "SAVED."
+                })
+            }
+            "hive_ask" => self.with(|s| s.ask(me, &text("text"), now)).map(|key| { self.start(me, vec![key]); "SENT. Whoever may know is brought into a room with you. Keep working, answers arrive on their own." }),
+            "hive_say" => self.with(|s| s.say(me, &text("room"), &text("text"), now)).map(|()| "SENT."),
+            "hive_solved" => self.with(|s| s.solved(me, &text("room"), &text("answer"), now)).map(|()| "SENT. Hive keeps the answer for the next one."),
+            _ => Err(format!("There is no such tool. Tools: {}.", TOOLS.join(", "))),
+        };
+        done.map_or_else(|e| e, Into::into)
+    }
+
+    /// Before an agent finishes: is help still on the way? Returns as soon as there is something to read or nothing left to wait for.
+    pub async fn last_look(&self, me: &str, at_most: Duration) -> (Vec<Message>, Duration) {
+        let started = Instant::now();
+        let until = started + at_most.min(self.last_look);
+        loop {
+            let changed = self.changed.notified();
+            tokio::pin!(changed);
+            changed.as_mut().enable();
+            let done = { let s = self.swarm.lock().unwrap(); s.has_news(me) || !s.worth_waiting(me) };
+            if done || Instant::now() >= until { return (self.with(|s| s.unread(me)), started.elapsed()) }
+            let _ = tokio::time::timeout_at(until.into(), changed).await;
+        }
+    }
+
+    /// The token was replaced: open connections with the old one end.
+    pub fn disconnect(&self, person: &str) { self.streams.lock().unwrap().retain(|(p, _), _| p != person) }
+
+    pub fn rights_changed(&self) { self.with(|s| s.rights_changed(Instant::now())) }
+}
+
+
+/// Ends when the client goes away.
+pub struct Connected { hive: Arc<Hive>, key: (String, String), number: u64 }
+impl Drop for Connected {
+    fn drop(&mut self) {
+        let mut streams = self.hive.streams.lock().unwrap();
+        // Only if no newer connection of the same client has taken over.
+        if streams.get(&self.key).is_none_or(|(n, _)| *n == self.number) {
+            streams.remove(&self.key);
+            drop(streams);
+            self.hive.with(|s| s.connected(&self.key.0, &self.key.1, false, Instant::now()));
+        }
+    }
+}

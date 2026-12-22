@@ -1,0 +1,5 @@
+[32m.[39m
+
+1 scenario ([32m1 passed[39m)
+1 step ([32m1 passed[39m)
+0m 0.006s (0m 0.000s executing your code)

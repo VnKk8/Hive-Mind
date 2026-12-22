@@ -1,0 +1,197 @@
+//! The whole server over real HTTP, with a small web server in the place of the model.
+use axum::{Json, Router, extract::State, http::HeaderMap, routing::post};
+use futures::StreamExt;
+use hive_server::{api::{App, router}, config::Llm, engine::Hive, llm, people::People};
+use reqwest::{Client, Method, StatusCode};
+use rmcp::{ServiceExt, model::CallToolRequestParams, transport::{StreamableHttpClientTransport, streamable_http_client::StreamableHttpClientTransportConfig}};
+use serde_json::{Value, json};
+use std::{collections::HashMap, net::SocketAddr, path::Path, sync::{Arc, Mutex}, time::Duration};
+
+async fn listen(app: Router) -> SocketAddr {
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let at = l.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+    at
+}
+
+type Seen = Arc<Mutex<Vec<(HeaderMap, Value)>>>;
+
+/// Says that every line with the word "rule" explains every problem, and wraps the answer like real models do.
+async fn model() -> (SocketAddr, Seen) {
+    let seen = Seen::default();
+    let app = Router::new().route("/v1/chat/completions", post(|State(seen): State<Seen>, h: HeaderMap, Json(b): Json<Value>| async move {
+        let prompt = b["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap().to_string();
+        seen.lock().unwrap().push((h, b));
+        Json(json!({ "choices": [{ "message": { "content": format!("<think>hm</think>```json\n{}\n```", answer(&prompt)) } }], "usage": { "total_tokens": 10 } }))
+    })).with_state(seen.clone());
+    (listen(app).await, seen)
+}
+
+/// The keys of all lines with "rule" and of all problems, taken from the question itself.
+fn answer(prompt: &str) -> Value {
+    let rules: Vec<_> = prompt.lines().filter(|l| l.contains("knows:") && l.contains("rule")).filter_map(|l| l.strip_prefix('(')?.split_once(')')).map(|l| l.0).collect();
+    let fits: serde_json::Map<_, _> = prompt.lines().filter_map(|l| l.strip_prefix("- s")?.split_once(':')).filter(|l| l.0.contains("/p")).map(|l| (format!("s{}", l.0), json!({ "exact": rules, "maybe": [] }))).collect();
+    json!({ "lines": {}, "fits": fits })
+}
+
+struct Lab { at: String, tokens: HashMap<&'static str, String>, http: Client, seen: Seen, hive: Arc<Hive>, dir: tempfile::TempDir }
+
+async fn lab(with_model: bool) -> Lab {
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    let (model, seen) = model().await;
+    let dir = tempfile::tempdir().unwrap();
+    let mut people = People::open(dir.path()).unwrap();
+    let mut tokens = HashMap::new();
+    for (n, t, admin) in [("ann", "A", true), ("ben", "B", false), ("cat", "C", false)] { people.add_team(t).unwrap(); tokens.insert(n, people.add_person(n, t, admin).unwrap()); }
+    let client = Arc::new(llm::Client::new(with_model.then(|| Llm::new(&format!("http://{model}/v1"), "small", "key-1"))));
+    let hive = Hive::new(people, client.clone(), Duration::from_secs(60), Duration::from_millis(500));
+    let at = listen(router(App::new(hive.clone(), client, false, dir.path().into(), false))).await;
+    Lab { at: format!("http://{at}"), tokens, http: Client::new(), seen, hive, dir }
+}
+
+impl Lab {
+    async fn call(&self, who: &str, method: Method, path: &str, body: Value) -> (StatusCode, Value) {
+        let r = self.http.request(method, format!("{}{path}", self.at)).bearer_auth(self.tokens.get(who).map_or("wrong", |t| t)).json(&body).send().await.unwrap();
+        (r.status(), r.json().await.unwrap_or(Value::Null))
+    }
+    async fn post(&self, who: &str, path: &str, body: Value) -> (StatusCode, Value) { self.call(who, Method::POST, path, body).await }
+    async fn open(&self, who: &str) -> String { self.post(who, "/v1/sessions", json!({ "client": format!("pc-{who}"), "project": "shop" })).await.1["session"].as_str().unwrap().into() }
+    /// Everything that arrives on the stream until the text is there.
+    async fn hear(&self, who: &str, text: &str) -> Vec<Value> {
+        let r = self.http.get(format!("{}/v1/stream?client=pc-{who}", self.at)).bearer_auth(&self.tokens[who]).send().await.unwrap();
+        let (mut body, mut all) = (r.bytes_stream(), String::new());
+        tokio::time::timeout(Duration::from_secs(5), async { while !all.contains(text) { all += std::str::from_utf8(&body.next().await.unwrap().unwrap()).unwrap() } }).await.unwrap_or_else(|_| panic!("never heard {text}: {all}"));
+        all.lines().filter_map(|l| l.strip_prefix("data:")).filter_map(|l| serde_json::from_str(l).ok()).collect()
+    }
+}
+
+#[tokio::test]
+async fn nobody_without_a_token() {
+    let l = lab(true).await;
+    for (m, p) in [(Method::GET, "/v1/me"), (Method::GET, "/v1/overview"), (Method::POST, "/v1/sessions"), (Method::GET, "/v1/stream?client=x"), (Method::POST, "/mcp"), (Method::GET, "/v1/admin/people")] {
+        assert_eq!(l.call("nobody", m, p, json!({})).await.0, StatusCode::UNAUTHORIZED, "{p}");
+    }
+    for p in ["/v1/admin/people", "/v1/admin/llm"] { assert_eq!(l.call("ben", Method::GET, p, json!({})).await.0, StatusCode::FORBIDDEN, "{p}") }
+    assert_eq!(l.post("ben", "/v1/admin/people/ben/token", json!({})).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(l.http.get(format!("{}/healthz", l.at)).send().await.unwrap().status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn nobody_touches_the_session_of_somebody_else() {
+    let l = lab(true).await;
+    let id = l.open("ann").await;
+    for (m, p) in [(Method::DELETE, String::new()), (Method::POST, "/tools/hive_ask".into()), (Method::POST, "/problems".into()), (Method::POST, "/progress".into()), (Method::POST, "/last-look".into())] {
+        let (status, body) = l.call("ben", m, &format!("/v1/sessions/{id}{p}"), json!({ "problems": [], "steps": 1 })).await;
+        assert_eq!((status, body["error"].as_str()), (StatusCode::NOT_FOUND, Some("unknown_session")), "{p}");
+    }
+    assert_eq!(l.post("ann", &format!("/v1/sessions/{id}/progress"), json!({ "steps": 1 })).await.0, StatusCode::NO_CONTENT);
+}
+
+#[tokio::test]
+async fn a_question_travels_to_a_colleague_and_back() {
+    let l = lab(true).await;
+    let (a, b) = (l.open("ann").await, l.open("ben").await);
+    l.post("ben", &format!("/v1/sessions/{b}/tools/hive_profile"), json!({ "working_on": "fees", "learned": ["the fee rule is 20"] })).await;
+    assert_eq!(l.post("ann", &format!("/v1/sessions/{a}/problems"), json!({ "problems": [{ "name": "fee", "text": "expected 50, received 20" }] })).await.0, StatusCode::NO_CONTENT);
+    let heard = l.hear("ann", "the fee rule is 20").await;
+    let found = heard.iter().find(|m| m["text"].as_str().unwrap_or_default().contains("the fee rule is 20")).unwrap();
+    assert_eq!((found["type"].as_str(), found["session"].as_str(), found["room"].as_str()), (Some("message"), Some(a.as_str()), Some("r1")));
+    // Not marked as read: it comes again with the next connection, with the same number.
+    let again = l.hear("ann", "the fee rule is 20").await;
+    assert!(again.iter().any(|m| m["id"] == found["id"]));
+    let seen: Vec<_> = again.iter().map(|m| m["id"].clone()).collect();
+    l.post("ann", &format!("/v1/sessions/{a}/progress"), json!({ "steps": 2, "seen": seen })).await;
+    let text = l.post("ben", &format!("/v1/sessions/{b}/tools/hive_say"), json!({ "room": "r1", "text": "covers every shop" })).await.1["text"].clone();
+    assert_eq!(text, "SENT.");
+    let (_, news) = l.post("ann", &format!("/v1/sessions/{a}/last-look"), json!({})).await;
+    assert_eq!(news["messages"].as_array().unwrap().len(), 1, "{news}");
+    assert!(news["messages"][0]["text"].as_str().unwrap().contains("covers every shop"));
+    let calls = l.seen.lock().unwrap();
+    assert_eq!(calls[0].0["authorization"], "Bearer key-1");
+    assert_eq!(calls[0].1["model"], "small");
+}
+
+#[tokio::test]
+async fn a_new_token_ends_the_old_one() {
+    let l = lab(true).await;
+    let id = l.open("ben").await;
+    let r = l.http.get(format!("{}/v1/stream?client=pc-ben", l.at)).bearer_auth(&l.tokens["ben"]).send().await.unwrap();
+    let fresh = l.post("ann", "/v1/admin/people/ben/token", json!({})).await.1["token"].as_str().unwrap().to_string();
+    assert!(tokio::time::timeout(Duration::from_secs(5), r.bytes()).await.is_ok(), "the open stream ends");
+    assert_eq!(l.call("ben", Method::GET, "/v1/me", json!({})).await.0, StatusCode::UNAUTHORIZED);
+    let me: Value = l.http.get(format!("{}/v1/me", l.at)).bearer_auth(&fresh).send().await.unwrap().json().await.unwrap();
+    assert_eq!(me["team"], "B");
+    assert!(l.hive.with(|s| s.session(&id).is_some()), "the work goes on with the new token");
+}
+
+#[tokio::test]
+async fn the_dashboard_cookie_cannot_be_used_by_another_website() {
+    let l = lab(true).await;
+    let login = l.http.post(format!("{}/v1/login", l.at)).json(&json!({ "token": l.tokens["ann"] })).send().await.unwrap();
+    let set = login.headers()["set-cookie"].to_str().unwrap().to_string();
+    assert!(set.contains("HttpOnly") && set.contains("SameSite=Strict") && !set.contains(&l.tokens["ann"]), "{set}");
+    let cookie = set.split(';').next().unwrap().to_string();
+    let send = |path: &str, own: bool, post: bool| {
+        let url = format!("{}{path}", l.at);
+        let r = if post { l.http.post(url).json(&json!({ "name": "New" })) } else { l.http.get(url) }.header("cookie", &cookie);
+        async move { if own { r.header("x-hive", "dashboard") } else { r }.send().await.unwrap().status() }
+    };
+    assert_eq!(send("/v1/me", false, false).await, StatusCode::OK);
+    assert_eq!(send("/v1/admin/teams", false, true).await, StatusCode::UNAUTHORIZED);
+    assert_eq!(send("/v1/admin/teams", true, true).await, StatusCode::OK);
+    assert_eq!(send("/v1/logout", true, true).await, StatusCode::NO_CONTENT);
+    assert_eq!(send("/v1/me", false, false).await, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn the_key_of_the_model_never_comes_back_and_never_moves() {
+    let l = lab(false).await;
+    let model = l.at.clone();
+    let set = |url: &str, key: &str, keep: bool| { let b = json!({ "url": url, "model": "m", "api_key": key, "keep_key": keep }); async { l.call("ann", Method::PUT, "/v1/admin/llm", b).await } };
+    assert_eq!(set(&format!("{model}/v1"), "secret-key", false).await.0, StatusCode::OK);
+    let shown = l.call("ann", Method::GET, "/v1/admin/llm", json!({})).await.1;
+    assert!(shown["has_key"] == true && !shown.to_string().contains("secret-key"));
+    assert!(std::fs::read_to_string(l.dir.path().join("llm.json")).unwrap().contains("secret-key"));
+    // Somebody who takes over an admin's browser cannot send the key to an address of their own.
+    let (status, body) = set("http://other.example/v1", "", true).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let (status, _) = l.post("ann", "/v1/admin/llm/test", json!({ "url": "http://other.example/v1", "model": "m", "keep_key": true })).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(set("ftp://x", "", false).await.0, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn pages_are_there_and_locked_down() {
+    let l = lab(true).await;
+    for p in ["/", "/dashboard.js", "/dashboard.css", "/clients/opencode.js"] {
+        let r = l.http.get(format!("{}{p}", l.at)).send().await.unwrap();
+        assert_eq!(r.status(), StatusCode::OK, "{p}");
+        assert!(r.headers()["content-security-policy"].to_str().unwrap().contains("default-src 'none'"));
+        assert_eq!(r.headers()["x-content-type-options"], "nosniff");
+    }
+    assert!(Path::new(env!("CARGO_MANIFEST_DIR")).join("../clients/dist/opencode.js").exists());
+}
+
+#[tokio::test]
+async fn mcp_programs_use_the_same_rooms() {
+    let l = lab(true).await;
+    let connect = |who: &'static str| {
+        let config = StreamableHttpClientTransportConfig::with_uri(format!("{}/mcp", l.at)).auth_header(l.tokens[who].clone());
+        async move { ().serve(StreamableHttpClientTransport::from_config(config)).await.unwrap() }
+    };
+    let (a, b) = (connect("ann").await, connect("ben").await);
+    let names: Vec<_> = a.list_all_tools().await.unwrap().iter().map(|t| t.name.to_string()).collect();
+    assert_eq!(names.len(), 5, "{names:?}");
+    assert!(a.peer_info().unwrap().instructions.as_ref().unwrap().contains("hive_messages with wait_seconds 45"));
+    let call = |to: &rmcp::service::RunningService<rmcp::RoleClient, ()>, tool: &'static str, input: Value| {
+        let peer = to.peer().clone();
+        async move { serde_json::to_value(peer.call_tool(CallToolRequestParams::new(tool).with_arguments(input.as_object().unwrap().clone())).await.unwrap()).unwrap()["content"][0]["text"].as_str().unwrap().to_string() }
+    };
+    assert_eq!(call(&b, "hive_profile", json!({ "working_on": "fees", "learned": ["the fee rule is 20"] })).await, "SAVED.");
+    assert!(call(&a, "hive_ask", json!({ "text": "why is the fee 20?" })).await.starts_with("SENT."));
+    let heard = call(&a, "hive_messages", json!({ "wait_seconds": 5 })).await;
+    assert!(heard.contains("room r1") && heard.contains("the fee rule is 20"), "{heard}");
+    assert!(call(&b, "hive_say", json!({ "room": "r1", "text": "since Monday" })).await.contains("why is the fee 20?"), "waiting messages come along");
+    assert!(call(&a, "hive_messages", json!({})).await.contains("since Monday"));
+    assert_eq!(call(&a, "hive_messages", json!({})).await, "Nothing new.");
+}

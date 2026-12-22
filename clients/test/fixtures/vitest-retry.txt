@@ -1,0 +1,120 @@
+
+[1m[30m[46m RUN [49m[39m[22m [36mv5.1.2 [39m[90mC:/work/shop/vt[39m
+
+ [31m❯[39m shop.test.ts [2m([22m[2m11 tests[22m[2m | [22m[31m3 failed[39m[2m | [22m[33m8 skipped[39m[2m)[22m[32m 7[2mms[22m[39m
+   [31m❯[39m checkout [2m(10)[22m
+[31m     [31m×[31m sums the invoice[39m[32m 5[2mms[22m[39m
+[31m     [31m×[31m confirms by mail[39m[32m 1[2mms[22m[39m[33m (retry x2)[39m
+[31m   [31m×[31m lists products[39m[32m 0[2mms[22m[39m
+
+[31m⎯⎯⎯⎯⎯⎯⎯[39m[1m[41m Failed Tests 3 [49m[22m[31m⎯⎯⎯⎯⎯⎯⎯[39m
+
+[41m[1m FAIL [22m[49m shop.test.ts[2m > [22mcheckout[2m > [22msums the invoice
+[31m[1mAssertionError[22m: expected 12 to be 10 // Object.is equality[39m
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- 10[39m
+[31m+ 12[39m
+
+[36m [2m❯[22m shop.test.ts:[2m10:50[22m[39m
+    [90m  8|[39m   it("reserves stock", async () => { await new Promise((r) => setTimeo…
+    [90m  9|[39m   it("creates the order", () => { throw new Error("inventory service a…
+    [90m 10|[39m   it("sums the invoice", () => { expect.soft(12).toBe(10); expect.soft…
+    [90m   |[39m                                                  [31m^[39m
+    [90m 11|[39m   test.each([["DE", 19], ["FR", 20]])("charges VAT for %s", (_c, vat) …
+    [90m 12|[39m   [35mlet[39m n [33m=[39m [34m0[39m
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/6]⎯[22m[39m
+
+[41m[1m FAIL [22m[49m shop.test.ts[2m > [22mcheckout[2m > [22msums the invoice
+[31m[1mAssertionError[22m: expected 'draft' to be 'sent' // Object.is equality[39m
+
+Expected: [32m"[7msen[27mt"[39m
+Received: [31m"[7mdraf[27mt"[39m
+
+[36m [2m❯[22m shop.test.ts:[2m10:81[22m[39m
+    [90m  8|[39m   it("reserves stock", async () => { await new Promise((r) => setTimeo…
+    [90m  9|[39m   it("creates the order", () => { throw new Error("inventory service a…
+    [90m 10|[39m   it("sums the invoice", () => { expect.soft(12).toBe(10); expect.soft…
+    [90m   |[39m                                                                                 [31m^[39m
+    [90m 11|[39m   test.each([["DE", 19], ["FR", 20]])("charges VAT for %s", (_c, vat) …
+    [90m 12|[39m   [35mlet[39m n [33m=[39m [34m0[39m
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/6]⎯[22m[39m
+
+[41m[1m FAIL [22m[49m shop.test.ts[2m > [22mcheckout[2m > [22mconfirms by mail[2m (initial run)[22m
+[31m[1mAssertionError[22m: mail was queued: expected 1 to be 9 // Object.is equality[39m
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- 9[39m
+[31m+ 1[39m
+
+[36m [2m❯[22m shop.test.ts:[2m13:79[22m[39m
+    [90m 11|[39m   test.each([["DE", 19], ["FR", 20]])("charges VAT for %s", (_c, vat) …
+    [90m 12|[39m   [35mlet[39m n [33m=[39m [34m0[39m
+    [90m 13|[39m   it("confirms by mail", { retry: 2 }, () => { expect(++n, "mail was q…
+    [90m   |[39m                                                                               [31m^[39m
+    [90m 14|[39m   [34mit[39m([32m"keeps the address"[39m[33m,[39m () [33m=>[39m { [34mexpect[39m([34m1[39m)[33m.[39m[34mtoBe[39m([34m1[39m) })
+    [90m 15|[39m })
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/6]⎯[22m[39m
+
+[41m[1m FAIL [22m[49m shop.test.ts[2m > [22mcheckout[2m > [22mconfirms by mail[2m (1st retry)[22m
+[31m[1mAssertionError[22m: mail was queued: expected 2 to be 9 // Object.is equality[39m
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- 9[39m
+[31m+ 2[39m
+
+[36m [2m❯[22m shop.test.ts:[2m13:79[22m[39m
+    [90m 11|[39m   test.each([["DE", 19], ["FR", 20]])("charges VAT for %s", (_c, vat) …
+    [90m 12|[39m   [35mlet[39m n [33m=[39m [34m0[39m
+    [90m 13|[39m   it("confirms by mail", { retry: 2 }, () => { expect(++n, "mail was q…
+    [90m   |[39m                                                                               [31m^[39m
+    [90m 14|[39m   [34mit[39m([32m"keeps the address"[39m[33m,[39m () [33m=>[39m { [34mexpect[39m([34m1[39m)[33m.[39m[34mtoBe[39m([34m1[39m) })
+    [90m 15|[39m })
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/6]⎯[22m[39m
+
+[41m[1m FAIL [22m[49m shop.test.ts[2m > [22mcheckout[2m > [22mconfirms by mail[2m (2nd retry)[22m
+[31m[1mAssertionError[22m: mail was queued: expected 3 to be 9 // Object.is equality[39m
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- 9[39m
+[31m+ 3[39m
+
+[36m [2m❯[22m shop.test.ts:[2m13:79[22m[39m
+    [90m 11|[39m   test.each([["DE", 19], ["FR", 20]])("charges VAT for %s", (_c, vat) …
+    [90m 12|[39m   [35mlet[39m n [33m=[39m [34m0[39m
+    [90m 13|[39m   it("confirms by mail", { retry: 2 }, () => { expect(++n, "mail was q…
+    [90m   |[39m                                                                               [31m^[39m
+    [90m 14|[39m   [34mit[39m([32m"keeps the address"[39m[33m,[39m () [33m=>[39m { [34mexpect[39m([34m1[39m)[33m.[39m[34mtoBe[39m([34m1[39m) })
+    [90m 15|[39m })
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[5/6]⎯[22m[39m
+
+[41m[1m FAIL [22m[49m shop.test.ts[2m > [22mlists products
+[31m[1mAssertionError[22m: expected 3 to be greater than 5[39m
+[36m [2m❯[22m shop.test.ts:[2m16:42[22m[39m
+    [90m 14|[39m   [34mit[39m([32m"keeps the address"[39m[33m,[39m () [33m=>[39m { [34mexpect[39m([34m1[39m)[33m.[39m[34mtoBe[39m([34m1[39m) })
+    [90m 15|[39m })
+    [90m 16|[39m [34mtest[39m([32m"lists products"[39m[33m,[39m () [33m=>[39m { [34mexpect[39m([34m3[39m)[33m.[39m[34mtoBeGreaterThan[39m([34m5[39m) })
+    [90m   |[39m                                          [31m^[39m
+    [90m 17|[39m
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[6/6]⎯[22m[39m
+
+
+[2m Test Files [22m [1m[31m1 failed[39m[22m[90m (1)[39m
+[2m      Tests [22m [1m[31m3 failed[39m[22m[2m | [22m[33m8 skipped[39m[90m (11)[39m
+[2m   Start at [22m 04:10:51
+[2m   Duration [22m 141ms[2m (import 43%, tests 28%, worker 16%, transform 14%, environment 1%)[22m
+

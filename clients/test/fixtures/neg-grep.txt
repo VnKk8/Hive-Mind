@@ -1,0 +1,9 @@
+src/pay.ts:12:  throw new Error("payment failed")
+src/pay.ts:40:  return { status: "FAIL" }
+logs/ci.log:7:FAILED tests/test_shop.py::test_total - assert 1 == 2
+logs/ci.log:9:  ● checkout › pays with an expired card
+logs/ci.log:11:--- FAIL: TestCheckout (0.00s)
+logs/ci.log:12: FAIL  shop.test.ts > checkout > pays with an expired card
+logs/ci.log:15:Pays With An Expired Card                              | FAIL |
+logs/ci.log:19:  1) [chromium] › shop.spec.ts:3:3 › checkout › pays with an expired card
+logs/ci.log:23:FAIL: test_total (test_shop.CartTest.test_total)

@@ -1,0 +1,7 @@
+test_error_shown (test_ok.T.test_error_shown) ... ok
+
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+OK
+FAIL: card declined

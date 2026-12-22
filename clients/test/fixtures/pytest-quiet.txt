@@ -1,0 +1,62 @@
+[31mF[0m[31mF[0m[31mF[0m[33mR[0m[33mR[0m[31mF[0m[31mE[0m[31m                                                                  [100%][0m
+=================================== ERRORS ====================================
+[31m[1m_____________________ ERROR at setup of test_loads_orders _____________________[0m
+
+    [0m[37m@pytest[39;49;00m.fixture[90m[39;49;00m
+    [94mdef[39;49;00m[90m [39;49;00m[92mdb[39;49;00m():[90m[39;49;00m
+>       [94mraise[39;49;00m [96mConnectionError[39;49;00m([33m"[39;49;00m[33mdatabase refused connection on port 5432[39;49;00m[33m"[39;49;00m)[90m[39;49;00m
+[1m[31mE       ConnectionError: database refused connection on port 5432[0m
+
+[1m[31mtests\test_shop.py[0m:33: ConnectionError
+================================== FAILURES ===================================
+[31m[1m_____________________ TestCheckout.test_creates_the_order _____________________[0m
+
+self = <test_shop.TestCheckout object at 0x000001EF7ADF8E00>
+
+    [0m[94mdef[39;49;00m[90m [39;49;00m[92mtest_creates_the_order[39;49;00m([96mself[39;49;00m):[90m[39;49;00m
+>       [94mraise[39;49;00m [96mRuntimeError[39;49;00m([33m"[39;49;00m[33minventory service answered 503[39;49;00m[33m"[39;49;00m)[90m[39;49;00m
+[1m[31mE       RuntimeError: inventory service answered 503[0m
+
+[1m[31mtests\test_shop.py[0m:18: RuntimeError
+[31m[1m____________________ TestCheckout.test_charges_vat[DE-19] _____________________[0m
+
+self = <test_shop.TestCheckout object at 0x000001EF7ADFA510>, country = 'DE'
+vat = 19
+
+    [0m[37m@pytest[39;49;00m.mark.parametrize([33m"[39;49;00m[33mcountry,vat[39;49;00m[33m"[39;49;00m, [([33m"[39;49;00m[33mDE[39;49;00m[33m"[39;49;00m, [94m19[39;49;00m), ([33m"[39;49;00m[33mFR[39;49;00m[33m"[39;49;00m, [94m20[39;49;00m)])[90m[39;49;00m
+    [94mdef[39;49;00m[90m [39;49;00m[92mtest_charges_vat[39;49;00m([96mself[39;49;00m, country, vat):[90m[39;49;00m
+>       [94massert[39;49;00m [94m18[39;49;00m == vat, [33mf[39;49;00m[33m"[39;49;00m[33mVAT for [39;49;00m[33m{[39;49;00mcountry[33m}[39;49;00m[33m"[39;49;00m[90m[39;49;00m
+[1m[31mE       AssertionError: VAT for DE[0m
+[1m[31mE       assert 18 == 19[0m
+
+[1m[31mtests\test_shop.py[0m:22: AssertionError
+[31m[1m____________________ TestCheckout.test_charges_vat[FR-20] _____________________[0m
+
+self = <test_shop.TestCheckout object at 0x000001EF7ADF94F0>, country = 'FR'
+vat = 20
+
+    [0m[37m@pytest[39;49;00m.mark.parametrize([33m"[39;49;00m[33mcountry,vat[39;49;00m[33m"[39;49;00m, [([33m"[39;49;00m[33mDE[39;49;00m[33m"[39;49;00m, [94m19[39;49;00m), ([33m"[39;49;00m[33mFR[39;49;00m[33m"[39;49;00m, [94m20[39;49;00m)])[90m[39;49;00m
+    [94mdef[39;49;00m[90m [39;49;00m[92mtest_charges_vat[39;49;00m([96mself[39;49;00m, country, vat):[90m[39;49;00m
+>       [94massert[39;49;00m [94m18[39;49;00m == vat, [33mf[39;49;00m[33m"[39;49;00m[33mVAT for [39;49;00m[33m{[39;49;00mcountry[33m}[39;49;00m[33m"[39;49;00m[90m[39;49;00m
+[1m[31mE       AssertionError: VAT for FR[0m
+[1m[31mE       assert 18 == 20[0m
+
+[1m[31mtests\test_shop.py[0m:22: AssertionError
+[31m[1m_____________________ TestCheckout.test_confirms_by_mail ______________________[0m
+
+self = <test_shop.TestCheckout object at 0x000001EF7ADC7950>
+
+    [0m[37m@pytest[39;49;00m.mark.flaky(reruns=[94m2[39;49;00m)[90m[39;49;00m
+    [94mdef[39;49;00m[90m [39;49;00m[92mtest_confirms_by_mail[39;49;00m([96mself[39;49;00m):[90m[39;49;00m
+>       [94massert[39;49;00m [94m0[39;49;00m == [94m1[39;49;00m, [33m"[39;49;00m[33mmail was queued[39;49;00m[33m"[39;49;00m[90m[39;49;00m
+[1m[31mE       AssertionError: mail was queued[0m
+[1m[31mE       assert 0 == 1[0m
+
+[1m[31mtests\test_shop.py[0m:26: AssertionError
+[36m[1m=========================== short test summary info ===========================[0m
+[31mFAILED[0m tests/test_shop.py::[1mTestCheckout::test_creates_the_order[0m - RuntimeError: inventory service answered 503
+[31mFAILED[0m tests/test_shop.py::[1mTestCheckout::test_charges_vat[DE-19][0m - AssertionError: VAT for DE
+[31mFAILED[0m tests/test_shop.py::[1mTestCheckout::test_charges_vat[FR-20][0m - AssertionError: VAT for FR
+[31mFAILED[0m tests/test_shop.py::[1mTestCheckout::test_confirms_by_mail[0m - AssertionError: mail was queued
+[31mERROR[0m tests/test_shop.py::[1mtest_loads_orders[0m - ConnectionError: database refused connection on port 5432
+[31m[31m[1m4 failed[0m, [33m5 deselected[0m, [31m[1m1 error[0m, [33m2 rerun[0m[31m in 0.11s[0m[0m

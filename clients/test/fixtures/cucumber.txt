@@ -1,0 +1,60 @@
+[32m.[39m[32m.[39m[31mF[39m[32m.[39m[31mF[39m[32m.[39m[31mF[39m[32m.[39m[31mF[39m[32m.[39m[31mF[39m[32m.[39m
+
+[31mFailed scenarios:[39m
+  1) pays with an expired card [90m# features\checkout.feature:3[39m
+       [31m[1mThen [22mthe status is [1m200[22m[39m [90m# features\steps\s.js:5[39m
+           [31mAssertionError [ERR_ASSERTION]: Expected values to be strictly equal:[39m
+           [31m[39m
+           [31m402 !== 200[39m
+           [31m[39m
+           [31m    + expected - actual[39m
+           [31m[39m
+           [31m    -402[39m
+           [31m    +200[39m
+           [31m[39m
+           [31m    at World.<anonymous> (C:\work\shop\cu\features\steps\s.js:5:51)[39m
+  2) shows the cart total [90m# features\checkout.feature:8[39m
+       [31m[1mThen [22mthe total is [1m"41.90 EUR"[22m[39m [90m# features\steps\s.js:6[39m
+           [31mAssertionError [ERR_ASSERTION]: Expected values to be strictly equal:[39m
+           [31m[32mactual[31m [31mexpected[39m[39m
+           [31m[39m
+           [31m[31m'[31m[32m3[31m[32m9[31m[31m4[31m[31m1[31m[31m.[31m[31m9[31m[31m0[31m[31m [31m[31mE[31m[31mU[31m[31mR[31m[31m'[39m[39m
+           [31m[39m
+           [31m    + expected - actual[39m
+           [31m[39m
+           [31m    -39.90 EUR[39m
+           [31m    +41.90 EUR[39m
+           [31m[39m
+           [31m    at World.<anonymous> (C:\work\shop\cu\features\steps\s.js:6:53)[39m
+  3) creates the order [90m# features\checkout.feature:12[39m
+       [31m[1mThen [22mthe order is created[39m [90m# features\steps\s.js:7[39m
+           [31mError: inventory service answered 503[39m
+           [31m    at World.<anonymous> (C:\work\shop\cu\features\steps\s.js:7:50)[39m
+  4) charges VAT [90m# features\checkout.feature:21[39m
+       [31m[1mThen [22mthe VAT is [1m19[22m[39m [90m# features\steps\s.js:8[39m
+           [31mAssertionError [ERR_ASSERTION]: VAT rate[39m
+           [31m[39m
+           [31m18 !== 19[39m
+           [31m[39m
+           [31m    + expected - actual[39m
+           [31m[39m
+           [31m    -18[39m
+           [31m    +19[39m
+           [31m[39m
+           [31m    at World.<anonymous> (C:\work\shop\cu\features\steps\s.js:8:48)[39m
+  5) charges VAT [90m# features\checkout.feature:22[39m
+       [31m[1mThen [22mthe VAT is [1m20[22m[39m [90m# features\steps\s.js:8[39m
+           [31mAssertionError [ERR_ASSERTION]: VAT rate[39m
+           [31m[39m
+           [31m18 !== 20[39m
+           [31m[39m
+           [31m    + expected - actual[39m
+           [31m[39m
+           [31m    -18[39m
+           [31m    +20[39m
+           [31m[39m
+           [31m    at World.<anonymous> (C:\work\shop\cu\features\steps\s.js:8:48)[39m
+
+6 scenarios ([32m1 passed[39m, [31m5 failed[39m)
+12 steps ([32m7 passed[39m, [31m5 failed[39m)
+0m 0.013s (0m 0.001s executing your code)

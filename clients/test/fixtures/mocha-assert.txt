@@ -1,0 +1,119 @@
+
+[0m[0m
+[31m  1) lists products[0m
+[0m  checkout[0m
+  [31m  2) pays with an expired card[0m
+  [31m  3) shows the cart total[0m
+  [31m  4) reserves stock[0m
+[0m    coupons[0m
+    [31m  5) applies SAVE10[0m
+
+
+[92m [0m[32m 0 passing[0m[90m (111ms)[0m
+[31m  5 failing[0m
+
+[0m  1) lists products:
+
+      [31mAssertionError [ERR_ASSERTION]: expected more than 5 products, got 3[0m
+      [32m+ expected[0m [31m- actual[0m
+
+      [31m-false[0m
+      [32m+true[0m
+      [0m[90m
+      at Context.<anonymous> (mo\shop.test.js:15:35)
+      at callFn (file:///C:/work/shop/node_modules/mocha/lib/runnable.js:360:23)
+      at Test.run (file:///C:/work/shop/node_modules/mocha/lib/runnable.js:348:7)
+      at Runner.runTest (file:///C:/work/shop/node_modules/mocha/lib/runner.js:809:10)
+      at file:///C:/work/shop/node_modules/mocha/lib/runner.js:949:12
+      at next (file:///C:/work/shop/node_modules/mocha/lib/runner.js:724:14)
+      at file:///C:/work/shop/node_modules/mocha/lib/runner.js:734:7
+      at next (file:///C:/work/shop/node_modules/mocha/lib/runner.js:595:14)
+      at Immediate._onImmediate (file:///C:/work/shop/node_modules/mocha/lib/runner.js:702:5)
+      at process.processImmediate (node:internal/timers:504:21)
+[0m
+[0m  2) checkout
+       pays with an expired card:
+
+      [31mAssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+402 !== 200
+[0m
+      [32m+ expected[0m [31m- actual[0m
+
+      [31m-402[0m
+      [32m+200[0m
+      [0m[90m
+      at Context.<anonymous> (mo\shop.test.js:3:48)
+      at callFn (file:///C:/work/shop/node_modules/mocha/lib/runnable.js:360:23)
+      at Test.run (file:///C:/work/shop/node_modules/mocha/lib/runnable.js:348:7)
+      at Runner.runTest (file:///C:/work/shop/node_modules/mocha/lib/runner.js:809:10)
+      at file:///C:/work/shop/node_modules/mocha/lib/runner.js:949:12
+      at next (file:///C:/work/shop/node_modules/mocha/lib/runner.js:724:14)
+      at file:///C:/work/shop/node_modules/mocha/lib/runner.js:734:7
+      at next (file:///C:/work/shop/node_modules/mocha/lib/runner.js:595:14)
+      at Immediate._onImmediate (file:///C:/work/shop/node_modules/mocha/lib/runner.js:702:5)
+      at process.processImmediate (node:internal/timers:504:21)
+[0m
+[0m  3) checkout
+       shows the cart total:
+
+      [31mAssertionError [ERR_ASSERTION]: 'total: 41.90 EUR' == 'total: 39.90 EUR'[0m
+      [32m+ expected[0m [31m- actual[0m
+
+      [31m-total: 41.90 EUR[0m
+      [32m+total: 39.90 EUR[0m
+      [0m[90m
+      at Context.<anonymous> (mo\shop.test.js:4:43)
+      at callFn (file:///C:/work/shop/node_modules/mocha/lib/runnable.js:360:23)
+      at Test.run (file:///C:/work/shop/node_modules/mocha/lib/runnable.js:348:7)
+      at Runner.runTest (file:///C:/work/shop/node_modules/mocha/lib/runner.js:809:10)
+      at file:///C:/work/shop/node_modules/mocha/lib/runner.js:949:12
+      at next (file:///C:/work/shop/node_modules/mocha/lib/runner.js:724:14)
+      at file:///C:/work/shop/node_modules/mocha/lib/runner.js:734:7
+      at next (file:///C:/work/shop/node_modules/mocha/lib/runner.js:595:14)
+      at Immediate._onImmediate (file:///C:/work/shop/node_modules/mocha/lib/runner.js:702:5)
+      at process.processImmediate (node:internal/timers:504:21)
+[0m
+[0m  4) checkout
+       reserves stock:
+[0m[31m     Error: Timeout of 100ms exceeded. For async tests and hooks, ensure "done()" is called; if returning a Promise, ensure it resolves. (C:\work\shop\mo\shop.test.js)[0m[90m
+      at createTimeoutError (file:///C:/work/shop/node_modules/mocha/lib/errors.js:329:15)
+      at Test._timeoutError (file:///C:/work/shop/node_modules/mocha/lib/runnable.js:429:12)
+      at Timeout.<anonymous> (file:///C:/work/shop/node_modules/mocha/lib/runnable.js:240:26)
+      at listOnTimeout (node:internal/timers:605:17)
+      at process.processTimers (node:internal/timers:541:7)
+[0m
+[0m  5) checkout
+       coupons
+         applies SAVE10:
+
+      [31mAssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+[32m+ actual[39m [31m- expected[39m
+
+[39m  {
+[39m    currency: 'EUR',
+[32m+[39m   total: 90
+[31m-[39m   total: 80
+[39m  }
+[0m
+      [32m+ expected[0m [31m- actual[0m
+
+       {
+         "currency": "EUR"
+      [31m-  "total": 90[0m
+      [32m+  "total": 80[0m
+       }
+      [0m[90m
+      at Context.<anonymous> (mo\shop.test.js:6:39)
+      at callFn (file:///C:/work/shop/node_modules/mocha/lib/runnable.js:360:23)
+      at Test.run (file:///C:/work/shop/node_modules/mocha/lib/runnable.js:348:7)
+      at Runner.runTest (file:///C:/work/shop/node_modules/mocha/lib/runner.js:809:10)
+      at file:///C:/work/shop/node_modules/mocha/lib/runner.js:949:12
+      at next (file:///C:/work/shop/node_modules/mocha/lib/runner.js:724:14)
+      at file:///C:/work/shop/node_modules/mocha/lib/runner.js:734:7
+      at next (file:///C:/work/shop/node_modules/mocha/lib/runner.js:595:14)
+      at Immediate._onImmediate (file:///C:/work/shop/node_modules/mocha/lib/runner.js:702:5)
+      at process.processImmediate (node:internal/timers:504:21)
+[0m
+
+

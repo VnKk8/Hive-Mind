@@ -1,0 +1,74 @@
+test_applies_coupon (test_shop.CheckoutTest.test_applies_coupon) ... FAIL
+test_charges_vat (test_shop.CheckoutTest.test_charges_vat) ... 
+  test_charges_vat (test_shop.CheckoutTest.test_charges_vat) (country='DE') ... FAIL
+  test_charges_vat (test_shop.CheckoutTest.test_charges_vat) (country='FR') ... FAIL
+test_creates_the_order (test_shop.CheckoutTest.test_creates_the_order) ... ERROR
+test_keeps_the_address (test_shop.CheckoutTest.test_keeps_the_address) ... ok
+test_pays_with_an_expired_card (test_shop.CheckoutTest.test_pays_with_an_expired_card) ... FAIL
+test_shows_the_cart_total (test_shop.CheckoutTest.test_shows_the_cart_total)
+The cart total includes shipping ... FAIL
+
+======================================================================
+ERROR: test_creates_the_order (test_shop.CheckoutTest.test_creates_the_order)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\work\shop\ut\test_shop.py", line 15, in test_creates_the_order
+    raise RuntimeError("inventory service answered 503")
+RuntimeError: inventory service answered 503
+
+======================================================================
+FAIL: test_applies_coupon (test_shop.CheckoutTest.test_applies_coupon)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\work\shop\ut\test_shop.py", line 12, in test_applies_coupon
+    self.assertEqual({"total": 90, "currency": "EUR"}, {"total": 80, "currency": "EUR"})
+AssertionError: {'total': 90, 'currency': 'EUR'} != {'total': 80, 'currency': 'EUR'}
+- {'currency': 'EUR', 'total': 90}
+?                              ^
+
++ {'currency': 'EUR', 'total': 80}
+?                              ^
+
+
+======================================================================
+FAIL: test_charges_vat (test_shop.CheckoutTest.test_charges_vat) (country='DE')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\work\shop\ut\test_shop.py", line 20, in test_charges_vat
+    self.assertEqual(18, vat)
+AssertionError: 18 != 19
+
+======================================================================
+FAIL: test_charges_vat (test_shop.CheckoutTest.test_charges_vat) (country='FR')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\work\shop\ut\test_shop.py", line 20, in test_charges_vat
+    self.assertEqual(18, vat)
+AssertionError: 18 != 20
+
+======================================================================
+FAIL: test_pays_with_an_expired_card (test_shop.CheckoutTest.test_pays_with_an_expired_card)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\work\shop\ut\test_shop.py", line 5, in test_pays_with_an_expired_card
+    self.assertEqual(402, 200)
+AssertionError: 402 != 200
+
+======================================================================
+FAIL: test_shows_the_cart_total (test_shop.CheckoutTest.test_shows_the_cart_total)
+The cart total includes shipping
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\work\shop\ut\test_shop.py", line 9, in test_shows_the_cart_total
+    self.assertEqual("total: 41.90 EUR", "total: 39.90 EUR")
+AssertionError: 'total: 41.90 EUR' != 'total: 39.90 EUR'
+- total: 41.90 EUR
+?        ^^
++ total: 39.90 EUR
+?        ^^
+
+
+----------------------------------------------------------------------
+Ran 6 tests in 0.001s
+
+FAILED (failures=5, errors=1)

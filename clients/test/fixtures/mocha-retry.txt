@@ -1,0 +1,97 @@
+
+[0m[0m
+[0m  checkout[0m
+  [31m  1) creates the order[0m
+  [31m  2) charges VAT for DE[0m
+  [31m  3) charges VAT for FR[0m
+  [31m  4) confirms by mail[0m
+
+
+[92m [0m[32m 0 passing[0m[90m (3ms)[0m
+[31m  4 failing[0m
+
+[0m  1) checkout
+       creates the order:
+[0m[31m     Error: inventory service answered 503[0m[90m
+      at Context.<anonymous> (mo\shop.test.js:9:41)
+      at callFn (file:///C:/work/shop/node_modules/mocha/lib/runnable.js:360:23)
+      at Test.run (file:///C:/work/shop/node_modules/mocha/lib/runnable.js:348:7)
+      at Runner.runTest (file:///C:/work/shop/node_modules/mocha/lib/runner.js:809:10)
+      at file:///C:/work/shop/node_modules/mocha/lib/runner.js:949:12
+      at next (file:///C:/work/shop/node_modules/mocha/lib/runner.js:724:14)
+      at file:///C:/work/shop/node_modules/mocha/lib/runner.js:734:7
+      at next (file:///C:/work/shop/node_modules/mocha/lib/runner.js:595:14)
+      at Immediate._onImmediate (file:///C:/work/shop/node_modules/mocha/lib/runner.js:702:5)
+      at process.processImmediate (node:internal/timers:504:21)
+[0m
+[0m  2) checkout
+       charges VAT for DE:
+
+      [31mAssertionError [ERR_ASSERTION]: VAT for DE
+
+18 !== 19
+[0m
+      [32m+ expected[0m [31m- actual[0m
+
+      [31m-18[0m
+      [32m+19[0m
+      [0m[90m
+      at Context.<anonymous> (mo\shop.test.js:10:92)
+      at callFn (file:///C:/work/shop/node_modules/mocha/lib/runnable.js:360:23)
+      at Test.run (file:///C:/work/shop/node_modules/mocha/lib/runnable.js:348:7)
+      at Runner.runTest (file:///C:/work/shop/node_modules/mocha/lib/runner.js:809:10)
+      at file:///C:/work/shop/node_modules/mocha/lib/runner.js:949:12
+      at next (file:///C:/work/shop/node_modules/mocha/lib/runner.js:724:14)
+      at file:///C:/work/shop/node_modules/mocha/lib/runner.js:734:7
+      at next (file:///C:/work/shop/node_modules/mocha/lib/runner.js:595:14)
+      at Immediate._onImmediate (file:///C:/work/shop/node_modules/mocha/lib/runner.js:702:5)
+      at process.processImmediate (node:internal/timers:504:21)
+[0m
+[0m  3) checkout
+       charges VAT for FR:
+
+      [31mAssertionError [ERR_ASSERTION]: VAT for FR
+
+18 !== 20
+[0m
+      [32m+ expected[0m [31m- actual[0m
+
+      [31m-18[0m
+      [32m+20[0m
+      [0m[90m
+      at Context.<anonymous> (mo\shop.test.js:10:92)
+      at callFn (file:///C:/work/shop/node_modules/mocha/lib/runnable.js:360:23)
+      at Test.run (file:///C:/work/shop/node_modules/mocha/lib/runnable.js:348:7)
+      at Runner.runTest (file:///C:/work/shop/node_modules/mocha/lib/runner.js:809:10)
+      at file:///C:/work/shop/node_modules/mocha/lib/runner.js:949:12
+      at next (file:///C:/work/shop/node_modules/mocha/lib/runner.js:724:14)
+      at file:///C:/work/shop/node_modules/mocha/lib/runner.js:734:7
+      at next (file:///C:/work/shop/node_modules/mocha/lib/runner.js:595:14)
+      at Immediate._onImmediate (file:///C:/work/shop/node_modules/mocha/lib/runner.js:702:5)
+      at process.processImmediate (node:internal/timers:504:21)
+[0m
+[0m  4) checkout
+       confirms by mail:
+
+      [31mAssertionError [ERR_ASSERTION]: mail was queued
+
+3 !== 9
+[0m
+      [32m+ expected[0m [31m- actual[0m
+
+      [31m-3[0m
+      [32m+9[0m
+      [0m[90m
+      at Context.<anonymous> (mo\shop.test.js:12:64)
+      at callFn (file:///C:/work/shop/node_modules/mocha/lib/runnable.js:360:23)
+      at Test.run (file:///C:/work/shop/node_modules/mocha/lib/runnable.js:348:7)
+      at Runner.runTest (file:///C:/work/shop/node_modules/mocha/lib/runner.js:809:10)
+      at file:///C:/work/shop/node_modules/mocha/lib/runner.js:949:12
+      at next (file:///C:/work/shop/node_modules/mocha/lib/runner.js:724:14)
+      at file:///C:/work/shop/node_modules/mocha/lib/runner.js:734:7
+      at next (file:///C:/work/shop/node_modules/mocha/lib/runner.js:595:14)
+      at Immediate._onImmediate (file:///C:/work/shop/node_modules/mocha/lib/runner.js:702:5)
+      at process.processImmediate (node:internal/timers:504:21)
+[0m
+
+

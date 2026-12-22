@@ -1,0 +1,197 @@
+// One agent and what it has with Hive: its profile, its open problems and the messages waiting for it.
+// Nothing in here knows which program the agent runs in. An adapter calls these methods at the right moments.
+import { type Connection, type Message, type Push, Unknown } from "./connection.ts"
+import { type Failure, findFailures, groupFailures } from "./detect.ts"
+import { redact, redactAll } from "./redact.ts"
+
+/** About 1,500 tokens. What does not fit comes with the next step. */
+const PER_STEP = 6000
+const REMIND_AFTER = 15
+const DOUBT = /\b(unknown|unclear|inconclusive|not (?:entirely |completely |quite )?(?:sure|certain|clear)|unsure|uncertain|(?:cannot|can't|can not|could not|couldn't|unable to) (?:tell|determine|say|confirm|verify|explain)|needs? (?:clarification|confirmation))\b/i
+
+export type AgentOptions = { project: string; kind: string; patterns?: RegExp[]; log?: (text: string) => void }
+
+export class Agent {
+  readonly #hive: Connection
+  readonly #client: string
+  readonly #options: AgentOptions
+  #session: string | undefined
+  #joining: Promise<string> | undefined
+  #profile: unknown
+  readonly #problems = new Map<string, Failure>()
+  #inbox: Message[] = []
+  /** Read by the agent, and the server does not know yet. */
+  #read: number[] = []
+  /** The highest number seen from this session, so that nothing is shown twice after a gap. */
+  #seen = new Set<number>()
+  #steps = 0
+  #tested = false
+  #asked = false
+  #reminded = false
+  #doubted = false
+  /** Something new to wait for since the last look. */
+  #waiting = false
+  #introduced = 0
+  #closed = false
+  #idle = false
+
+  constructor(hive: Connection, client: string, options: AgentOptions) {
+    this.#hive = hive
+    this.#client = client
+    this.#options = options
+  }
+
+  get session() {
+    return this.#session
+  }
+
+  // ---- the server
+
+  join(): Promise<string> {
+    return (this.#joining ??= (async () => {
+      const { session } = await this.#hive.call("POST", "/v1/sessions", { client: this.#client, project: redact(this.#options.project), kind: this.#options.kind })
+      this.#session = session
+      this.#seen.clear()
+      if (this.#introduced++ === 0) return session as string
+      // After a restart of the server: tell it again what it needs to find this agent and to help it.
+      if (this.#profile) await this.#hive.call("POST", `/v1/sessions/${session}/tools/hive_profile`, this.#profile)
+      if (this.#problems.size) await this.#hive.call("POST", `/v1/sessions/${session}/problems`, { problems: [...this.#problems.values()] })
+      return session as string
+    })().catch((error) => {
+      this.#joining = undefined
+      throw error
+    }))
+  }
+
+  async #call(path: string, body?: unknown, seconds?: number): Promise<Record<string, any>> {
+    for (let again = false; ; again = true) {
+      const session = await this.join()
+      try {
+        return await this.#hive.call("POST", `/v1/sessions/${session}${path}`, body, seconds)
+      } catch (error) {
+        if (!(error instanceof Unknown) || again) throw error
+        if (this.#session === session) this.#leave()
+      }
+    }
+  }
+
+  #leave() {
+    this.#session = this.#joining = undefined
+    this.#inbox = []
+    this.#read = []
+  }
+
+  /** Without waiting: the agent must not become slower because of Hive. */
+  #tell(path: string, body: unknown) {
+    void this.#call(path, body).catch((error) => this.#options.log?.(String(error?.message ?? error)))
+  }
+
+  receive(push: Push) {
+    if (push.type === "gone") {
+      if (push.forget) (this.#profile = undefined), this.#problems.clear()
+      return this.#leave()
+    }
+    if (push.type === "drop") return void (this.#inbox = this.#inbox.filter((m) => !push.ids.includes(m.id)))
+    if (this.#seen.has(push.id)) return
+    this.#seen.add(push.id)
+    this.#inbox.push({ id: push.id, room: push.room, text: push.text })
+  }
+
+  // ---- what the agent does
+
+  /** The answer of a Hive tool. Never throws: without Hive the agent goes on alone. */
+  async tool(name: string, input: unknown): Promise<string> {
+    const clean = redactAll(input)
+    try {
+      const { text } = await this.#call(`/tools/${name}`, clean)
+      if (text.startsWith("SAVED") && name === "hive_profile") this.#profile = clean
+      if (text.startsWith("SENT") && name !== "hive_solved") this.#waiting = true
+      if (name === "hive_ask") this.#asked = true
+      if (text.startsWith("SENT") && name === "hive_solved") this.#problems.clear()
+      return text
+    } catch (error) {
+      return `${error instanceof Error && error.message ? error.message : "Hive cannot be reached right now."} Go on with your work without it.`
+    }
+  }
+
+  /** Output of a command the agent has run. Returns the failing checks found in it. */
+  output(text: string): Failure[] {
+    const found = findFailures(text, this.#options.patterns)
+    if (found.length || /\b\d+ (?:passed|passing|tests?)\b/i.test(text)) this.#tested = true
+    const failures = groupFailures(found).map((f) => ({ name: redact(f.name), text: redact(f.text) }))
+    const fresh = failures.filter((f) => this.#problems.get(f.name)?.text !== f.text)
+    if (!fresh.length) return []
+    for (const f of fresh) this.#problems.set(f.name, f)
+    // A long run should not keep every failure it ever had.
+    for (const name of this.#problems.keys()) if (this.#problems.size > 20) this.#problems.delete(name)
+    this.#waiting = true
+    this.#tell("/problems", { problems: fresh })
+    return fresh
+  }
+
+  /** A new step begins. `read`: messages can be handed over now. */
+  step(read = true): string[] {
+    this.#steps++
+    this.#idle = false
+    const texts = read ? this.#take() : []
+    if (read && !this.#profile && !this.#reminded && this.#steps >= REMIND_AFTER) {
+      this.#reminded = true
+      texts.push("[Hive] You have no profile yet, so nobody can find you. If you have read your material, write it now with hive_profile.")
+    }
+    this.#tell("/progress", { steps: this.#steps, seen: this.#read.splice(0) })
+    return texts
+  }
+
+  #take(): string[] {
+    const texts: string[] = []
+    let size = 0
+    while (this.#inbox.length && (!texts.length || size + this.#inbox[0].text.length <= PER_STEP)) {
+      const message = this.#inbox.shift()!
+      size += message.text.length
+      this.#read.push(message.id)
+      texts.push(message.text)
+    }
+    return texts
+  }
+
+  /** The agent wants to finish or to report a bug: what is new, and is help still on the way? Waits at most 45 seconds, and only if it is worth it. */
+  async lastLook(): Promise<string[]> {
+    if (this.#waiting) {
+      try {
+        const read = this.#read.splice(0)
+        if (read.length) await this.#call("/progress", { steps: this.#steps, seen: read })
+        const { messages } = await this.#call("/last-look", {}, 60)
+        for (const m of messages as Message[]) this.receive({ type: "message", session: this.#session!, ...m })
+        // After one look without news there is nothing left to wait for until something new happens.
+        if (!messages.length) this.#waiting = false
+      } catch (error) {
+        this.#waiting = false
+        this.#options.log?.(String((error as Error)?.message ?? error))
+      }
+    }
+    return this.#take()
+  }
+
+  /** Once: the final answer leaves something open, and nobody was asked. The answer itself stays on this PC. */
+  doubt(answer: string): string | undefined {
+    if (this.#doubted || this.#asked || !this.#tested || !DOUBT.test(answer)) return
+    this.#doubted = true
+    return "[Hive] Your answer leaves something open. If a colleague could know it, ask everybody now with hive_ask and say what exactly is unclear. If not, say briefly that you are done."
+  }
+
+  idle() {
+    this.#idle = true
+    this.#tell("/progress", { steps: this.#steps, idle: true, seen: this.#read.splice(0) })
+  }
+
+  /** The connection is back after a gap. If the server has forgotten this agent, it introduces itself again. */
+  back() {
+    if (this.#session) this.#tell("/progress", { steps: this.#steps, idle: this.#idle })
+  }
+
+  close() {
+    if (this.#closed) return
+    this.#closed = true
+    if (this.#session) void this.#hive.call("DELETE", `/v1/sessions/${this.#session}`, undefined, 3).catch(() => {})
+  }
+}

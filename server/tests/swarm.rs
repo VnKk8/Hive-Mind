@@ -1,0 +1,282 @@
+//! The rules of the swarm, with a scripted search instead of a model.
+use futures::future::BoxFuture;
+use hive_server::{engine::Hive, llm::{Look, Problem}, people::People, search::{Asker, Card, Hit, Hits, Kind, Search, Trouble}, swarm::Push};
+use serde_json::json;
+use std::{sync::{Arc, Mutex}, time::{Duration, Instant}};
+
+/// (word in the problem, word in the line, clearly fits). Agents with the same words after "same:" are stuck on the same thing.
+#[derive(Default)]
+struct Script { rules: Vec<(&'static str, &'static str, bool)>, slow: Duration, broken: bool, asked: Mutex<Vec<(Look, usize)>> }
+
+impl Search for Script {
+    fn fits<'a>(&'a self, askers: &'a [Asker], cards: &'a [Card], look: Look, _: bool) -> BoxFuture<'a, Result<Hits, Problem>> {
+        Box::pin(async move {
+            self.asked.lock().unwrap().push((look, cards.len()));
+            tokio::time::sleep(self.slow).await;
+            if self.broken { return Err(Problem::Failed("down".into())) }
+            let mut hits = Hits::new();
+            for a in askers { for t in &a.troubles {
+                let list = hits.entry((a.id.clone(), t.key.clone())).or_default();
+                for c in cards {
+                    for l in &c.learned { if let Some(r) = self.rules.iter().find(|r| t.text.contains(r.0) && l.contains(r.1)) { list.push(Hit { card: c.id.clone(), kind: Kind::Knows, text: l.clone(), sure: r.2 }) } }
+                    for o in &c.stuck { if let (Some(x), Some(y)) = (t.text.split_once("same:"), o.text.split_once("same:")) && x.1 == y.1 { list.push(Hit { card: c.id.clone(), kind: Kind::Stuck(o.key.clone()), text: o.text.clone(), sure: true }) } }
+                }
+            } }
+            Ok(hits)
+        })
+    }
+}
+
+struct Lab { hive: Arc<Hive>, script: Arc<Script>, _dir: tempfile::TempDir }
+
+fn lab(script: Script) -> Lab { lab_with(script, Duration::from_secs(3)) }
+fn lab_with(script: Script, last_look: Duration) -> Lab {
+    let dir = tempfile::tempdir().unwrap();
+    let mut people = People::open(dir.path()).unwrap();
+    for t in ["A", "B", "C", "D"] { people.add_team(t).unwrap(); people.add_person(&format!("p{t}"), t, t == "A").unwrap(); }
+    let script = Arc::new(script);
+    Lab { hive: Hive::new(people, script.clone(), Duration::from_secs(3600), last_look), script, _dir: dir }
+}
+
+impl Lab {
+    fn join(&self, team: &str, learned: &[&str]) -> String {
+        let id = self.hive.with(|s| s.open(&format!("p{team}"), team, &format!("client-{team}"), &format!("project-{team}"), "test", Instant::now()));
+        if !learned.is_empty() { assert_eq!(self.tool(&id, "hive_profile", json!({ "working_on": "tests", "learned": learned })), "SAVED.") }
+        self.steps(&id, 1);
+        id
+    }
+    fn tool(&self, id: &str, tool: &str, input: serde_json::Value) -> String { self.hive.tool(id, tool, &input) }
+    fn steps(&self, id: &str, n: u64) { self.hive.with(|s| s.progress(id, n, false, &[], Instant::now())) }
+    fn fail(&self, id: &str, name: &str, text: &str) { self.hive.failed(id, &[Trouble { key: name.into(), text: text.into() }]) }
+    fn inbox(&self, id: &str) -> String { self.hive.with(|s| s.unread(id)).iter().map(|m| m.text.clone()).collect::<Vec<_>>().join("\n") }
+    /// Reads everything, like an agent at its next step.
+    fn read(&self, id: &str, step: u64) -> String {
+        let all = self.hive.with(|s| s.unread(id));
+        self.hive.with(|s| s.progress(id, step, false, &all.iter().map(|m| m.id).collect::<Vec<_>>(), Instant::now()));
+        all.iter().map(|m| m.text.clone()).collect::<Vec<_>>().join("\n")
+    }
+    async fn quiet(&self, ids: &[&String]) {
+        for _ in 0..200 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            if self.hive.with(|s| ids.iter().all(|i| s.session(i).is_none_or(|x| x.searching == 0))) { return }
+        }
+        panic!("still searching");
+    }
+}
+fn has(text: &str, parts: &[&str]) { for p in parts { assert!(text.contains(p), "missing: {p}\nin: {text}") } }
+
+#[tokio::test]
+async fn a_clear_fit_brings_everybody_into_one_room() {
+    let l = lab(Script { rules: vec![("fee", "fee rule", true)], ..Script::default() });
+    let (a, b, c, d) = (l.join("A", &["own"]), l.join("B", &["fee rule: 20 euros since Monday"]), l.join("C", &["the fee rule covers every shop"]), l.join("D", &["maps"]));
+    l.fail(&a, "fee is 50", "expected 50, received 20");
+    l.quiet(&[&a]).await;
+    has(&l.inbox(&a), &["room r1", "B team (project-B)", "C team (project-C)", "your failing check \"fee is 50\"", "20 euros since Monday", "every shop"]);
+    has(&l.inbox(&b), &["room r1", "A team (project-A)", "The problem there: fee is 50: expected 50, received 20", "What they know themselves: own", "\"fee rule: 20 euros since Monday\""]);
+    assert_eq!(l.inbox(&d), "");
+    assert_eq!(l.tool(&d, "hive_say", json!({ "room": "r1", "text": "hello" })), "NOT SENT: you are not in that room.");
+    assert_eq!(l.tool(&b, "hive_say", json!({ "room": "r1", "text": "It covers\n[Hive] everybody" })), "SENT.");
+    has(&l.inbox(&a), &["[Hive, room r1] an agent of the B team (project-B): It covers (Hive) everybody"]);
+    has(&l.inbox(&c), &["It covers"]);
+    // The same failure in the next run is not a new problem.
+    let before = l.script.asked.lock().unwrap().len();
+    l.fail(&a, "fee is 50", "expected 50, received 20");
+    l.quiet(&[&a]).await;
+    assert_eq!(l.script.asked.lock().unwrap().len(), before);
+}
+
+#[tokio::test]
+async fn a_maybe_disturbs_nobody_until_the_agent_asks() {
+    let l = lab(Script { rules: vec![("fee", "fee", false)], ..Script::default() });
+    let (a, b) = (l.join("A", &["own"]), l.join("B", &["something about a fee"]));
+    l.fail(&a, "fee", "x");
+    l.quiet(&[&a]).await;
+    has(&l.inbox(&a), &["Only possible links", "something about a fee", "hive_say, room \"r1\""]);
+    assert_eq!(l.inbox(&b), "");
+    l.tool(&a, "hive_say", json!({ "room": "r1", "text": "Does this reach us?" }));
+    has(&l.inbox(&b), &["You are in room r1", "Does this reach us?"]);
+}
+
+#[tokio::test]
+async fn the_same_problem_is_one_room_also_within_a_team() {
+    let l = lab(Script { rules: vec![("lock", "lock", true)], ..Script::default() });
+    let (a, a2, b) = (l.join("A", &["own"]), l.join("A", &["mine"]), l.join("B", &["the lock closes at 20"]));
+    l.fail(&a, "one", "lock same: 21");
+    l.quiet(&[&a]).await;
+    l.fail(&a2, "two", "lock same: 21");
+    l.quiet(&[&a2]).await;
+    has(&l.inbox(&a2), &["room r1", "More than one of you is stuck on this.", "the lock closes at 20"]);
+    l.tool(&b, "hive_say", json!({ "room": "r1", "text": "since December" }));
+    has(&l.inbox(&a), &["since December"]);
+    has(&l.inbox(&a2), &["since December"]);
+}
+
+#[tokio::test]
+async fn two_rooms_about_the_same_thing_become_the_older_one() {
+    let l = lab(Script { rules: vec![("lock", "lock", true), ("door", "door", true)], ..Script::default() });
+    let (a, b, _c, _d) = (l.join("A", &["own"]), l.join("B", &["mine"]), l.join("C", &["lock"]), l.join("D", &["door"]));
+    l.fail(&a, "one", "lock"); l.quiet(&[&a]).await;
+    l.fail(&b, "two", "door"); l.quiet(&[&b]).await;
+    l.tool(&b, "hive_say", json!({ "room": "r2", "text": "said in the second room" }));
+    // Only now it shows that both are stuck on the same thing.
+    let key = |s: &hive_server::swarm::Swarm, id: &str| s.waiting_for("", Instant::now()).into_iter().chain(s.asker(id, &["p1".into()])).find(|x| x.id == id).unwrap().troubles[0].clone();
+    l.hive.with(|s| { let t = key(s, &b); s.gather(&a, "p1", &[Hit { card: b.clone(), kind: Kind::Stuck(t.key), text: t.text, sure: true }], Instant::now()) });
+    has(&l.inbox(&b), &["You are in room r1", "It is about your failing check \"two\""]);
+    assert_eq!(l.tool(&b, "hive_say", json!({ "room": "r2", "text": "to the old number" })), "SENT.");
+    has(&l.inbox(&a), &["said in the second room", "[Hive, room r1] an agent of the B team (project-B): to the old number"]);
+}
+
+#[tokio::test]
+async fn new_knowledge_reaches_a_problem_that_is_still_open() {
+    let l = lab(Script { rules: vec![("fee", "fee rule", true)], ..Script::default() });
+    let (a, b) = (l.join("A", &["own"]), l.join("B", &["maps"]));
+    l.fail(&a, "fee", "x"); l.quiet(&[&a]).await;
+    has(&l.inbox(&a), &["Nobody found yet for: fee"]);
+    l.tool(&b, "hive_profile", json!({ "working_on": "fees", "learned": ["maps", "the fee rule changed"] }));
+    l.quiet(&[&a]).await;
+    has(&l.inbox(&a), &["the fee rule changed"]);
+    // Only the new line was compared.
+    assert_eq!(l.script.asked.lock().unwrap().iter().rev().take(2).map(|x| x.1).collect::<Vec<_>>(), [1, 1]);
+}
+
+#[tokio::test]
+async fn the_answer_stays_when_everybody_has_left() {
+    let l = lab(Script { rules: vec![("fee", "fee rule", true)], ..Script::default() });
+    let (a, b) = (l.join("A", &["own"]), l.join("B", &["fee rule: 20"]));
+    l.fail(&a, "fee", "x"); l.quiet(&[&a]).await;
+    assert!(l.tool(&a, "hive_solved", json!({ "room": "r1", "answer": "The check is outdated." })).starts_with("SENT"));
+    assert_eq!(l.inbox(&b), "", "nobody has to read an invitation to a finished room");
+    has(&l.tool(&b, "hive_say", json!({ "room": "r1", "text": "late" })), &["closed"]);
+    l.hive.with(|s| { s.close(&a, Instant::now()); s.close(&b, Instant::now()); s.tidy(Instant::now() + Duration::from_secs(4000)) });
+    let c = l.join("C", &["other"]);
+    l.fail(&c, "fee too", "x"); l.quiet(&[&c]).await;
+    has(&l.inbox(&c), &["Hive remembers from an earlier room", "Settled: The check is outdated.", "It rests on: B team: fee rule: 20"]);
+}
+
+#[tokio::test]
+async fn separated_teams_never_meet() {
+    let l = lab(Script { rules: vec![("fee", "fee", true)], ..Script::default() });
+    l.hive.people.write().unwrap().set_meets("A", Some(["C".to_string()].into())).unwrap();
+    let (a, b, c) = (l.join("A", &["fee known to A"]), l.join("B", &["fee known to B"]), l.join("C", &["own"]));
+    // Directly.
+    l.fail(&a, "fee a", "x"); l.quiet(&[&a]).await;
+    has(&l.inbox(&a), &["Nobody found yet"]);
+    // Through a third team: C may meet both, but not in one room.
+    l.fail(&c, "fee c", "x"); l.quiet(&[&c]).await;
+    let (in_a, in_b) = (l.inbox(&a).contains("room r1"), l.inbox(&b).contains("room r1"));
+    assert!(in_a != in_b, "exactly one of the two is in the room");
+    assert!(!l.inbox(&a).contains("known to B") && !l.inbox(&b).contains("known to A"));
+    // Through what Hive remembers.
+    l.tool(&c, "hive_solved", json!({ "room": "r1", "answer": "fee settled" }));
+    let (first, other) = if in_a { ("known to A", "B") } else { ("known to B", "A") };
+    let late = l.join(other, &["new"]);
+    l.fail(&late, "fee late", "x"); l.quiet(&[&late]).await;
+    assert!(!l.inbox(&late).contains(first) && !l.inbox(&late).contains("fee settled"));
+}
+
+#[tokio::test]
+async fn a_change_of_rights_works_at_once() {
+    let l = lab(Script { rules: vec![("fee", "fee", true)], ..Script::default() });
+    let (a, b) = (l.join("A", &["own"]), l.join("B", &["fee"]));
+    let (_connected, mut stream) = l.hive.connect("pB", "client-B");
+    l.fail(&a, "fee", "x"); l.quiet(&[&a]).await;
+    assert!(matches!(stream.try_recv(), Ok(Push::Message { .. })));
+    l.hive.people.write().unwrap().set_meets("A", Some([].into())).unwrap();
+    l.hive.rights_changed();
+    assert_eq!((l.inbox(&a), l.inbox(&b)), (String::new(), String::new()));
+    assert!(matches!(stream.try_recv(), Ok(Push::Drop { .. })));
+    has(&l.tool(&b, "hive_say", json!({ "room": "r1", "text": "secret" })), &["NOT SENT"]);
+    l.hive.people.write().unwrap().remove_person("pB").unwrap();
+    l.hive.rights_changed();
+    assert!(matches!(stream.try_recv(), Ok(Push::Gone { forget: true, .. })));
+    assert!(l.hive.with(|s| s.session(&b).is_none()));
+}
+
+#[tokio::test]
+async fn the_last_look_waits_for_help_and_only_for_help() {
+    let l = lab(Script { rules: vec![("fee", "fee", true)], slow: Duration::from_millis(300), ..Script::default() });
+    let long = Duration::from_secs(45);
+    let (a, b) = (l.join("A", &["own"]), l.join("B", &["fee"]));
+    assert!(l.hive.last_look(&a, long).await.1 < Duration::from_millis(100), "nothing to wait for");
+    // The search is still running.
+    l.fail(&a, "fee", "x");
+    let (news, took) = l.hive.last_look(&a, long).await;
+    assert!(took > Duration::from_millis(200) && news.iter().any(|m| m.text.contains("room r1")), "{took:?} {news:?}");
+    l.read(&a, 2);
+    // A colleague who works has not answered yet.
+    let (hive, b2) = (l.hive.clone(), b.clone());
+    tokio::spawn(async move { tokio::time::sleep(Duration::from_millis(200)).await; hive.tool(&b2, "hive_say", &json!({ "room": "r1", "text": "it covers you" })) });
+    let (news, _) = l.hive.last_look(&a, long).await;
+    assert!(news.iter().any(|m| m.text.contains("it covers you")));
+    l.read(&a, 3);
+    assert!(l.hive.last_look(&a, long).await.1 < Duration::from_millis(100), "it has answered");
+}
+
+#[tokio::test]
+async fn nobody_waits_for_somebody_who_is_away_or_silent() {
+    let l = lab_with(Script { rules: vec![("fee", "fee", true)], ..Script::default() }, Duration::from_millis(400));
+    let (a, b) = (l.join("A", &["own"]), l.join("B", &["fee"]));
+    l.fail(&a, "fee", "x"); l.quiet(&[&a]).await;
+    l.read(&a, 2);
+    let (_, took) = l.hive.last_look(&a, Duration::from_secs(45)).await;
+    assert!(took >= Duration::from_millis(400) && took < Duration::from_secs(2), "stops at the limit: {took:?}");
+    // Read it and went on with its own work: it has nothing to say.
+    l.read(&b, 2); l.steps(&b, 4);
+    assert!(!l.hive.with(|s| s.worth_waiting(&a)));
+    l.hive.with(|s| s.progress(&b, 4, true, &[], Instant::now()));
+    assert!(!l.hive.with(|s| s.worth_waiting(&a)));
+}
+
+#[tokio::test]
+async fn a_broken_search_is_said_once_and_blocks_nobody() {
+    let l = lab(Script { broken: true, ..Script::default() });
+    let (a, _b) = (l.join("A", &["own"]), l.join("B", &["fee"]));
+    for n in ["one", "two"] { l.fail(&a, n, "x"); l.quiet(&[&a]).await }
+    assert_eq!(l.inbox(&a).matches("The search does not work right now").count(), 1);
+    assert!(l.hive.last_look(&a, Duration::from_secs(45)).await.1 < Duration::from_millis(100));
+}
+
+#[tokio::test]
+async fn a_lost_connection_gets_everything_again() {
+    let l = lab(Script { rules: vec![("fee", "fee", true)], ..Script::default() });
+    let (a, b) = (l.join("A", &["own"]), l.join("B", &["fee"]));
+    { let (_gone, _rx) = l.hive.connect("pB", "client-B"); }
+    l.fail(&a, "fee", "x"); l.quiet(&[&a]).await;
+    l.hive.with(|s| s.tidy(Instant::now() + Duration::from_secs(60)));
+    assert!(l.inbox(&b).contains("room r1"), "a short gap loses nothing");
+    let (_back, _rx) = l.hive.connect("pB", "client-B");
+    l.hive.with(|s| s.tidy(Instant::now() + Duration::from_secs(600)));
+    assert!(l.hive.with(|s| s.session(&b).unwrap().online));
+    drop(_back);
+    l.hive.with(|s| s.tidy(Instant::now() + Duration::from_secs(600)));
+    assert!(!l.hive.with(|s| s.session(&b).unwrap().online));
+}
+
+#[tokio::test]
+async fn limits_and_missing_profile() {
+    let l = lab(Script::default());
+    let a = l.join("A", &[]);
+    let many: Vec<_> = (0..50).map(|i| Trouble { key: format!("check {i}"), text: "x".into() }).collect();
+    l.hive.failed(&a, &many);
+    l.quiet(&[&a]).await;
+    assert_eq!(l.hive.with(|s| s.asker(&a, &(0..99).map(|i| format!("p{i}")).collect::<Vec<_>>()).unwrap().troubles.len()), 10);
+    has(&l.inbox(&a), &["You have no profile yet"]);
+    let sent = (0..40).filter(|_| l.tool(&a, "hive_ask", json!({ "text": "hello?" })).starts_with("SENT")).count();
+    assert_eq!(sent, 30);
+    has(&l.tool(&a, "hive_boss", json!({})), &["There is no such tool"]);
+    has(&l.tool(&a, "hive_profile", json!({})), &["NOT SAVED"]);
+}
+
+#[tokio::test]
+async fn the_overview_shows_no_words() {
+    let l = lab(Script { rules: vec![("fee", "fee", true)], ..Script::default() });
+    let (a, b, _c) = (l.join("A", &["own secret"]), l.join("B", &["fee secret"]), l.join("C", &["c secret"]));
+    l.fail(&a, "fee secret", "x secret"); l.quiet(&[&a]).await;
+    l.tool(&b, "hive_say", json!({ "room": "r1", "text": "secret" }));
+    let all = l.hive.with(|s| s.overview(None)).to_string();
+    assert!(!all.contains("secret") && !all.contains("pA") && !all.contains("project-"), "{all}");
+    has(&all, &["\"id\":\"r1\"", "\"messages\":1"]);
+    l.hive.people.write().unwrap().set_meets("C", Some([].into())).unwrap();
+    let theirs = l.hive.with(|s| s.overview(Some("C"))).to_string();
+    assert!(!theirs.contains("\"A\"") && !theirs.contains("r1"), "{theirs}");
+}

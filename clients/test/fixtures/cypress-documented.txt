@@ -1,0 +1,32 @@
+====================================================================================================
+
+  (Run Starting)
+
+  Running:  checkout.cy.js                                                                  (1 of 1)
+
+
+  checkout
+    1) pays with an expired card
+    ✓ keeps the address (120ms)
+    coupons
+      2) applies SAVE10
+
+
+  1 passing (5s)
+  2 failing
+
+  1) checkout
+       pays with an expired card:
+     AssertionError: expected 402 to equal 200
+      at Context.eval (webpack://shop/./cypress/e2e/checkout.cy.js:5:23)
+
+  2) checkout
+       coupons
+         applies SAVE10:
+     AssertionError: Timed out retrying after 4000ms: expected '<span.total>' to have text '80.00', but the text was '90.00'
+      at Context.eval (webpack://shop/./cypress/e2e/checkout.cy.js:11:34)
+
+
+
+
+  (Results)

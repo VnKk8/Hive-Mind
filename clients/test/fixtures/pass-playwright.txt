@@ -1,0 +1,7 @@
+
+[2mRunning [22m2[2m tests using [22m1[2m worker[22m
+
+  [32mok[39m [2m1 [22ma.spec.ts:2:1 › shows an error message for a failed payment[2m (6ms)[22m
+  [32mok[39m [2m2 [22ma.spec.ts:3:1 › retries after failure[2m (1ms)[22m
+
+[32m  2 passed[39m[2m (589ms)[22m

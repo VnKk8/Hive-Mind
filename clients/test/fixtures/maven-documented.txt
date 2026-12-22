@@ -1,0 +1,32 @@
+[INFO] -------------------------------------------------------
+[INFO]  T E S T S
+[INFO] -------------------------------------------------------
+[INFO] Running com.shop.CheckoutTest
+[ERROR] Tests run: 4, Failures: 2, Errors: 1, Skipped: 0, Time elapsed: 0.084 s <<< FAILURE! -- in com.shop.CheckoutTest
+[ERROR] com.shop.CheckoutTest.paysWithAnExpiredCard -- Time elapsed: 0.021 s <<< FAILURE!
+org.opentest4j.AssertionFailedError: expected: <200> but was: <402>
+	at org.junit.jupiter.api.AssertionFailureBuilder.build(AssertionFailureBuilder.java:151)
+	at org.junit.jupiter.api.AssertEquals.failNotEqual(AssertEquals.java:197)
+	at com.shop.CheckoutTest.paysWithAnExpiredCard(CheckoutTest.java:12)
+
+[ERROR] com.shop.CheckoutTest.createsTheOrder -- Time elapsed: 0.003 s <<< ERROR!
+java.lang.IllegalStateException: inventory service answered 503
+	at com.shop.CheckoutTest.createsTheOrder(CheckoutTest.java:24)
+
+[ERROR] showsTheCartTotal(com.shop.LegacyCartTest)  Time elapsed: 0.004 s  <<< FAILURE!
+org.junit.ComparisonFailure: expected:<[39].90 EUR> but was:<[41].90 EUR>
+	at org.junit.Assert.assertEquals(Assert.java:117)
+
+[INFO]
+[INFO] Results:
+[INFO]
+[ERROR] Failures:
+[ERROR]   CheckoutTest.paysWithAnExpiredCard:12 expected: <200> but was: <402>
+[ERROR] Errors:
+[ERROR]   CheckoutTest.createsTheOrder:24 IllegalState inventory service answered 503
+[INFO]
+[ERROR] Tests run: 4, Failures: 2, Errors: 1, Skipped: 0
+[INFO]
+[INFO] ------------------------------------------------------------------------
+[INFO] BUILD FAILURE
+[INFO] ------------------------------------------------------------------------

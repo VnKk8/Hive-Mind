@@ -1,0 +1,30 @@
+{
+  "about": "What must never leave a PC. The clients and the server use the same rules and the same cases.",
+  "rules": [
+    { "pattern": "-----BEGIN [A-Z ]*PRIVATE KEY-----[\\s\\S]*?(-----END [A-Z ]*PRIVATE KEY-----|$)", "flags": "", "replace": "(key removed)" },
+    { "pattern": "\\beyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}(\\.[A-Za-z0-9_-]*)?", "flags": "", "replace": "(token removed)" },
+    { "pattern": "\\b(gh[pousr]_|github_pat_|glpat-|sk-|sk_live_|sk_test_|rk_live_|xox[abprs]-|AKIA|ASIA|AIza|hive_|npm_)[A-Za-z0-9_-]{12,}", "flags": "", "replace": "(token removed)" },
+    { "pattern": "\\b(bearer|basic)\\s+[A-Za-z0-9._~+/=-]{8,}", "flags": "i", "replace": "$1 (removed)" },
+    { "pattern": "(://)[^\\s/:@]{1,100}:[^\\s/@]{1,200}@", "flags": "", "replace": "$1(login removed)@" },
+    { "pattern": "\\b([a-z0-9_.-]{0,30}(?:password|passwd|pwd|passphrase|secret|token|api[_-]?key|access[_-]?key|cookie|session[_-]?id)[\"']?\\s{0,3}=\\s{0,3})[\"']?[^\\s\"',;&]{3,}", "flags": "i", "replace": "$1(removed)" },
+    { "pattern": "\\b([a-z0-9_.-]{0,30}(?:password|passwd|pwd|passphrase|secret|token|api[_-]?key|access[_-]?key|cookie|session[_-]?id)[\"']?\\s{0,3}:\\s{0,3})[\"']?[^\\s\"',;&]*[0-9!#$%^*+?@_~][^\\s\"',;&]{3,}", "flags": "i", "replace": "$1(removed)" },
+    { "pattern": "\\b[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(\\.[A-Za-z0-9-]{1,63}){1,6}\\b", "flags": "", "replace": "(email removed)" }
+  ],
+  "cards": { "pattern": "\\b[0-9](?:[ -]?[0-9]){12,18}\\b", "replace": "(card number removed)", "check": "luhn" },
+  "cases": [
+    ["expected 200, got 401 for Bearer abcDEF1234567890", "expected 200, got 401 for Bearer (removed)"],
+    ["login with password=Winter2026! failed", "login with password=(removed) failed"],
+    ["{\"password\": \"Winter2026!\", \"user\": \"kim\"}", "{\"password\": (removed)\", \"user\": \"kim\"}"],
+    ["password: must have 12 characters", "password: must have 12 characters"],
+    ["the token expires after 15 minutes, not 30", "the token expires after 15 minutes, not 30"],
+    ["X-Api-Key=4f9a8b7c6d5e", "X-Api-Key=(removed)"],
+    ["eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NSJ9.abcDEF_123 is not valid", "(token removed) is not valid"],
+    ["key sk-live0123456789abcdef was refused", "key (token removed) was refused"],
+    ["mail to kim.lee@example.co.uk was not sent", "mail to (email removed) was not sent"],
+    ["https://admin:pa55word@shop.example/api timed out", "https://(login removed)@shop.example/api timed out"],
+    ["card 4111 1111 1111 1111 was declined", "card (card number removed) was declined"],
+    ["order 1234567890123456 has total 129.90", "order 1234567890123456 has total 129.90"],
+    ["limit is 50 euros since 2026-12-01 10:30:00", "limit is 50 euros since 2026-12-01 10:30:00"],
+    ["-----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY----- found", "(key removed) found"]
+  ]
+}

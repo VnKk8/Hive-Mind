@@ -1,0 +1,46 @@
+[package]
+name = "hive-server"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.90"
+license = "MIT"
+description = "Hive: AI agents of different QA engineers find each other and share what they know while they work."
+repository = "https://github.com/VnKk8/QA-Hive-Mind"
+publish = false
+
+[lib]
+name = "hive_server"
+
+[[bin]]
+name = "hive"
+path = "src/main.rs"
+
+[dependencies]
+axum = "0.8"
+axum-server = { version = "0.9", default-features = false, features = ["tls-rustls-no-provider"] }
+base64 = "0.23"
+clap = { version = "4.6", features = ["derive", "env"] }
+futures = "0.3"
+rand = "0.10"
+regex = "1"
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls-no-provider"] }
+rmcp = { version = "3.16", default-features = false, features = ["base64", "macros", "server", "transport-streamable-http-server"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
+schemars = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.11"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal", "sync", "time"] }
+tokio-stream = { version = "0.1", features = ["sync"] }
+toml = "0.9"
+tower = "0.5"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[dev-dependencies]
+tempfile = "3"
+rmcp = { version = "3.16", default-features = false, features = ["client", "transport-streamable-http-client-reqwest"] }
+
+[profile.release]
+lto = "thin"
+strip = true

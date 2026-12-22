@@ -1,0 +1,10 @@
+  [2mconsole.log[22m
+    Error: card declined, retrying
+[2m[22m
+[2m      [2mat Object.log ([22m[2m[0m[36mok.test.js[39m[0m[2m:2:67)[22m[2m[22m
+
+[1mTest Suites: [22m[1m[32m1 passed[39m[22m, 1 total
+[1mTests:       [22m[1m[32m2 passed[39m[22m, 2 total
+[1mSnapshots:   [22m0 total
+[1mTime:[22m        0.364 s, estimated 1 s
+[2mRan all test suites[22m[2m.[22m

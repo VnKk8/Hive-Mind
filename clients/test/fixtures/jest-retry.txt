@@ -1,0 +1,104 @@
+[0m[7m[1m[31m FAIL [39m[22m[27m[0m [2m./[22m[1mshop.test.js[22m
+[1m[31m  [1m● [22m[1mcheckout › creates the order[39m[22m
+
+    inventory service answered 503
+
+[2m    [0m [90m  7 |[39m   })[22m
+[2m     [90m  8 |[39m   it([32m"reserves stock"[39m[33m,[39m [36masync[39m () [33m=>[39m { [36mawait[39m [36mnew[39m [33mPromise[39m((r) [33m=>[39m setTimeout(r[33m,[39m [35m3000[39m)) }[33m,[39m [35m100[39m)[22m
+[2m    [31m[1m>[22m[2m[39m[90m  9 |[39m   it([32m"creates the order"[39m[33m,[39m () [33m=>[39m { [36mthrow[39m [36mnew[39m [33mError[39m([32m"inventory service answered 503"[39m) })[22m
+[2m     [90m    |[39m                                         [31m[1m^[22m[2m[39m[22m
+[2m     [90m 10 |[39m   it([32m"sums the invoice"[39m[33m,[39m () [33m=>[39m { expect([35m12[39m)[33m.[39mtoBe([35m10[39m)[33m;[39m expect([32m"draft"[39m)[33m.[39mtoBe([32m"sent"[39m) })[22m
+[2m     [90m 11 |[39m   test[33m.[39meach([[[32m"DE"[39m[33m,[39m [35m19[39m][33m,[39m [[32m"FR"[39m[33m,[39m [35m20[39m]])([32m"charges VAT for %s"[39m[33m,[39m (_c[33m,[39m vat) [33m=>[39m { expect([35m18[39m)[33m.[39mtoBe(vat) })[22m
+[2m     [90m 12 |[39m   [36mlet[39m n [33m=[39m [35m0[39m[0m[22m
+
+[2m      [2mat Object.<anonymous> ([22m[2m[0m[36mshop.test.js[39m[0m[2m:9:41)[22m[2m[22m
+
+[1m[31m  [1m● [22m[1mcheckout › sums the invoice[39m[22m
+
+    [2mexpect([22m[31mreceived[39m[2m).[22mtoBe[2m([22m[32mexpected[39m[2m) // Object.is equality[22m
+
+    Expected: [32m10[39m
+    Received: [31m12[39m
+
+[2m    [0m [90m  8 |[39m   it([32m"reserves stock"[39m[33m,[39m [36masync[39m () [33m=>[39m { [36mawait[39m [36mnew[39m [33mPromise[39m((r) [33m=>[39m setTimeout(r[33m,[39m [35m3000[39m)) }[33m,[39m [35m100[39m)[22m
+[2m     [90m  9 |[39m   it([32m"creates the order"[39m[33m,[39m () [33m=>[39m { [36mthrow[39m [36mnew[39m [33mError[39m([32m"inventory service answered 503"[39m) })[22m
+[2m    [31m[1m>[22m[2m[39m[90m 10 |[39m   it([32m"sums the invoice"[39m[33m,[39m () [33m=>[39m { expect([35m12[39m)[33m.[39mtoBe([35m10[39m)[33m;[39m expect([32m"draft"[39m)[33m.[39mtoBe([32m"sent"[39m) })[22m
+[2m     [90m    |[39m                                             [31m[1m^[22m[2m[39m[22m
+[2m     [90m 11 |[39m   test[33m.[39meach([[[32m"DE"[39m[33m,[39m [35m19[39m][33m,[39m [[32m"FR"[39m[33m,[39m [35m20[39m]])([32m"charges VAT for %s"[39m[33m,[39m (_c[33m,[39m vat) [33m=>[39m { expect([35m18[39m)[33m.[39mtoBe(vat) })[22m
+[2m     [90m 12 |[39m   [36mlet[39m n [33m=[39m [35m0[39m[22m
+[2m     [90m 13 |[39m   it([32m"keeps the address"[39m[33m,[39m () [33m=>[39m { expect([35m1[39m)[33m.[39mtoBe([35m1[39m) })[0m[22m
+
+[2m      [2mat Object.toBe ([22m[2m[0m[36mshop.test.js[39m[0m[2m:10:45)[22m[2m[22m
+
+[1m[31m  [1m● [22m[1mcheckout › charges VAT for DE[39m[22m
+
+    [2mexpect([22m[31mreceived[39m[2m).[22mtoBe[2m([22m[32mexpected[39m[2m) // Object.is equality[22m
+
+    Expected: [32m19[39m
+    Received: [31m18[39m
+
+[2m    [0m [90m  9 |[39m   it([32m"creates the order"[39m[33m,[39m () [33m=>[39m { [36mthrow[39m [36mnew[39m [33mError[39m([32m"inventory service answered 503"[39m) })[22m
+[2m     [90m 10 |[39m   it([32m"sums the invoice"[39m[33m,[39m () [33m=>[39m { expect([35m12[39m)[33m.[39mtoBe([35m10[39m)[33m;[39m expect([32m"draft"[39m)[33m.[39mtoBe([32m"sent"[39m) })[22m
+[2m    [31m[1m>[22m[2m[39m[90m 11 |[39m   test[33m.[39meach([[[32m"DE"[39m[33m,[39m [35m19[39m][33m,[39m [[32m"FR"[39m[33m,[39m [35m20[39m]])([32m"charges VAT for %s"[39m[33m,[39m (_c[33m,[39m vat) [33m=>[39m { expect([35m18[39m)[33m.[39mtoBe(vat) })[22m
+[2m     [90m    |[39m                                                                                       [31m[1m^[22m[2m[39m[22m
+[2m     [90m 12 |[39m   [36mlet[39m n [33m=[39m [35m0[39m[22m
+[2m     [90m 13 |[39m   it([32m"keeps the address"[39m[33m,[39m () [33m=>[39m { expect([35m1[39m)[33m.[39mtoBe([35m1[39m) })[22m
+[2m     [90m 14 |[39m })[0m[22m
+
+[2m      [2mat toBe ([22m[2m[0m[36mshop.test.js[39m[0m[2m:11:87)[22m[2m[22m
+
+[1m[31m  [1m● [22m[1mcheckout › charges VAT for FR[39m[22m
+
+    [2mexpect([22m[31mreceived[39m[2m).[22mtoBe[2m([22m[32mexpected[39m[2m) // Object.is equality[22m
+
+    Expected: [32m20[39m
+    Received: [31m18[39m
+
+[2m    [0m [90m  9 |[39m   it([32m"creates the order"[39m[33m,[39m () [33m=>[39m { [36mthrow[39m [36mnew[39m [33mError[39m([32m"inventory service answered 503"[39m) })[22m
+[2m     [90m 10 |[39m   it([32m"sums the invoice"[39m[33m,[39m () [33m=>[39m { expect([35m12[39m)[33m.[39mtoBe([35m10[39m)[33m;[39m expect([32m"draft"[39m)[33m.[39mtoBe([32m"sent"[39m) })[22m
+[2m    [31m[1m>[22m[2m[39m[90m 11 |[39m   test[33m.[39meach([[[32m"DE"[39m[33m,[39m [35m19[39m][33m,[39m [[32m"FR"[39m[33m,[39m [35m20[39m]])([32m"charges VAT for %s"[39m[33m,[39m (_c[33m,[39m vat) [33m=>[39m { expect([35m18[39m)[33m.[39mtoBe(vat) })[22m
+[2m     [90m    |[39m                                                                                       [31m[1m^[22m[2m[39m[22m
+[2m     [90m 12 |[39m   [36mlet[39m n [33m=[39m [35m0[39m[22m
+[2m     [90m 13 |[39m   it([32m"keeps the address"[39m[33m,[39m () [33m=>[39m { expect([35m1[39m)[33m.[39mtoBe([35m1[39m) })[22m
+[2m     [90m 14 |[39m })[0m[22m
+
+[2m      [2mat toBe ([22m[2m[0m[36mshop.test.js[39m[0m[2m:11:87)[22m[2m[22m
+
+[1m[31m  [1m● [22m[1mlists products[39m[22m
+
+    [2mexpect([22m[31mreceived[39m[2m).[22mtoBeGreaterThan[2m([22m[32mexpected[39m[2m)[22m
+
+    Expected: > [32m5[39m
+    Received:   [31m3[39m
+
+[2m    [0m [90m 13 |[39m   it([32m"keeps the address"[39m[33m,[39m () [33m=>[39m { expect([35m1[39m)[33m.[39mtoBe([35m1[39m) })[22m
+[2m     [90m 14 |[39m })[22m
+[2m    [31m[1m>[22m[2m[39m[90m 15 |[39m test([32m"lists products"[39m[33m,[39m () [33m=>[39m { expect([35m3[39m)[33m.[39mtoBeGreaterThan([35m5[39m) })[22m
+[2m     [90m    |[39m                                          [31m[1m^[22m[2m[39m[22m
+[2m     [90m 16 |[39m describe([32m"mail"[39m[33m,[39m () [33m=>[39m {[22m
+[2m     [90m 17 |[39m   jest[33m.[39mretryTimes([35m2[39m)[22m
+[2m     [90m 18 |[39m   [36mlet[39m n [33m=[39m [35m0[39m[0m[22m
+
+[2m      [2mat Object.toBeGreaterThan ([22m[2m[0m[36mshop.test.js[39m[0m[2m:15:42)[22m[2m[22m
+
+[1m[31m  [1m● [22m[1mmail › confirms by mail[39m[22m
+
+    [2mexpect([22m[31mreceived[39m[2m).[22mtoBe[2m([22m[32mexpected[39m[2m) // Object.is equality[22m
+
+    Expected: [32m9[39m
+    Received: [31m3[39m
+
+[2m    [0m [90m 17 |[39m   jest[33m.[39mretryTimes([35m2[39m)[22m
+[2m     [90m 18 |[39m   [36mlet[39m n [33m=[39m [35m0[39m[22m
+[2m    [31m[1m>[22m[2m[39m[90m 19 |[39m   it([32m"confirms by mail"[39m[33m,[39m () [33m=>[39m { expect([33m++[39mn)[33m.[39mtoBe([35m9[39m) })[22m
+[2m     [90m    |[39m                                              [31m[1m^[22m[2m[39m[22m
+[2m     [90m 20 |[39m })[22m
+[2m     [90m 21 |[39m[0m[22m
+
+[2m      [2mat Object.toBe ([22m[2m[0m[36mshop.test.js[39m[0m[2m:19:46)[22m[2m[22m
+
+[1mTest Suites: [22m[1m[31m1 failed[39m[22m, 1 total
+[1mTests:       [22m[1m[31m6 failed[39m[22m, [1m[33m5 skipped[39m[22m, 11 total
+[1mSnapshots:   [22m0 total
+[1mTime:[22m        0.322 s, estimated 1 s
+[2mRan all test suites[22m[2m with tests matching [22m"creates|sums|VAT|lists|mail"[2m.[22m

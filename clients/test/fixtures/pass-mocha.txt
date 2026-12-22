@@ -1,0 +1,8 @@
+
+[0m[0m
+Error: 1) card declined
+[32m  [32m✔[39m[0m[90m shows an error message for a failed payment[0m
+[32m  [32m✔[39m[0m[90m retries after failure[0m
+
+[92m [0m[32m 2 passing[0m[90m (1ms)[0m
+

@@ -1,0 +1,10 @@
+> shop@1.0.0 build
+> tsc -p . && vite build
+
+vite v7.2.0 building for production...
+✓ 214 modules transformed.
+warning: chunk "vendor" failed the size check (612 kB)
+  1) use dynamic import() to split the application
+dist/assets/error-page-4f1a.js    12.4 kB
+● build finished, 0 errors
+✓ built in 3.21s

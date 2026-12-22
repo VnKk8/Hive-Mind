@@ -1,0 +1,9 @@
+
+[1m[30m[46m RUN [49m[39m[22m [36mv5.1.2 [39m[90mC:/work/shop/vtpass[39m
+
+
+[2m Test Files [22m [1m[32m1 passed[39m[22m[90m (1)[39m
+[2m      Tests [22m [1m[32m2 passed[39m[22m[90m (2)[39m
+[2m   Start at [22m 04:10:14
+[2m   Duration [22m 229ms[2m (import 53%, worker 19%, transform 16%, tests 11%, environment 1%)[22m
+

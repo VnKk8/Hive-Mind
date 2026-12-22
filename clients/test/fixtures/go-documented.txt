@@ -1,0 +1,19 @@
+--- FAIL: TestCheckout (0.00s)
+    --- FAIL: TestCheckout/pays_with_an_expired_card (0.00s)
+        checkout_test.go:14: status = 402, want 200
+    --- FAIL: TestCheckout/shows_the_cart_total (0.00s)
+        checkout_test.go:19: 
+            	Error Trace:	C:/work/shop/checkout_test.go:19
+            	Error:      	Not equal: 
+            	            	expected: "39.90 EUR"
+            	            	actual  : "41.90 EUR"
+            	Test:       	TestCheckout/shows_the_cart_total
+--- FAIL: TestCreatesTheOrder (0.00s)
+panic: inventory service answered 503 [recovered]
+	panic: inventory service answered 503
+
+goroutine 7 [running]:
+testing.tRunner.func1.2({0x1d0ae0, 0x21f8b0})
+	C:/Program Files/Go/src/testing/testing.go:1632 +0x3fc
+FAIL	example.com/shop	0.215s
+FAIL
