@@ -1,4 +1,4 @@
-// Hive 0.0.0 for OpenCode. MIT License. Built from clients/opencode; do not edit.
+// Hive 0.1.0 for OpenCode. MIT License. Built from clients/opencode; do not edit.
 
 // opencode/index.ts
 import path2 from "node:path";
