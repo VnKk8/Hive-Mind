@@ -22,7 +22,7 @@ export function claudePlugin(version: string) {
   const on = (event: string, values: Values = {}, matcher?: string) => ({ [event]: [call("plugin:hive:hive", event, values, matcher)] })
   return {
     name: "hive", version, description: "Connects your agent with the agents of your colleagues.", license: "MIT",
-    author: { name: "VnKk8", url: "https://github.com/VnKk8/QA-Hive-Mind" },
+    author: { name: "VnKk8", url: "https://github.com/VnKk8/Hive-Mind" },
     mcpServers: { hive: { command: "node", args: [`\${CLAUDE_PLUGIN_ROOT}/${FILE}`], env: { HIVE_TOKEN: "${HIVE_TOKEN:-}" } } },
     hooks: {
       ...on("UserPromptSubmit"),

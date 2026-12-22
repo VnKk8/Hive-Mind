@@ -53,4 +53,4 @@ A pull request with one of these labels makes a release when it is merged into `
 
 Without a label nothing is released either. Do not change version numbers by hand.
 
-Every release has the programs, the plugins and the server image `ghcr.io/vnkk8/qa-hive-mind`. The image is as private as you set it on GitHub, no matter whether this repository is public.
+Every release has the programs, the plugins and the server image `ghcr.io/vnkk8/hive-mind`. The image is as private as you set it on GitHub, no matter whether this repository is public.
