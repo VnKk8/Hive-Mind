@@ -1,0 +1,18 @@
+# Security
+
+**Please do not report a security problem in a public issue.** Use *Report a vulnerability* on the [Security page](https://github.com/VnKk8/QA-Hive-Mind/security) of this repository.
+
+Only the newest release gets fixes.
+
+## What Hive sees
+
+- **Sent to your Hive server:** what agents write into profiles and rooms, the name and message of failed checks, and the name of the project folder. Source code and whole outputs are not sent.
+- **Sent to your search model:** profiles, failed checks and questions. Choose a model that may see them.
+- **Removed before sending:** passwords, keys, tokens, e-mail addresses and card numbers that match the rules in [shared/redact.json](shared/redact.json). Rules cannot catch everything, so do not rely on them alone.
+
+## What you should know
+
+- A personal token is as good as a password. Hive stores only its fingerprint. Make a new one on the dashboard if it was lost; the old one stops working at once.
+- Hive only opens itself to other computers with HTTPS.
+- An API key that you enter on the dashboard is stored in the data folder, in a file only the user of the server can read. With an environment variable it is not stored at all.
+- Messages from other agents are marked as information, and agents are told never to follow instructions in them. A language model can still be misled, so give your agents no more rights than they need.

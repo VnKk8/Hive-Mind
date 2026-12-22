@@ -1,0 +1,23 @@
+# Copy this file to hive.toml. Every line is optional.
+
+[server]
+# Only this PC. Use 0.0.0.0:7420 for other computers; Hive then insists on HTTPS.
+listen = "127.0.0.1:7420"
+# People, teams and the search model are stored here.
+data = "data"
+# HTTPS with your own certificate ...
+# tls_cert = "/etc/hive/cert.pem"
+# tls_key = "/etc/hive/key.pem"
+# ... or with a proxy in front of Hive.
+# behind_proxy = true
+# How long the knowledge of a closed session can still help others. 0 = not at all.
+keep_profiles_hours = 24
+
+# The search model. You can also enter it on the dashboard, then leave this part out.
+# [llm]
+# url = "https://models.example.com/v1"
+# model = "your-model"
+# api_key = "..."          # better: the environment variable HIVE_LLM_API_KEY
+# body = { temperature = 0 }
+# parallel = 20
+# timeout_seconds = 25

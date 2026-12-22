@@ -1,13 +1,28 @@
 //! The same tools for every other program: Claude Code, Codex and whatever speaks MCP.
 //! MCP cannot push a message into a running agent, so waiting messages come with the next answer of a tool.
-use crate::{engine::Hive, people::Person, swarm::Message};
-use rmcp::{ErrorData, ServerHandler, handler::server::{router::tool::ToolRouter, wrapper::Parameters}, model::{Implementation, ServerCapabilities, ServerConfig}, schemars::{self, JsonSchema}, service::RequestContext, tool, tool_handler, tool_router, transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService, session::local::LocalSessionManager}, RoleServer};
+use crate::{engine::Hive, people::Person, search::Trouble, swarm::Message};
+use rmcp::{
+    ErrorData, RoleServer, ServerHandler,
+    handler::server::{router::tool::ToolRouter, wrapper::Parameters},
+    model::{Implementation, ServerCapabilities, ServerConfig},
+    schemars::{self, JsonSchema},
+    service::RequestContext,
+    tool, tool_handler, tool_router,
+    transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService, session::local::LocalSessionManager},
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{sync::Arc, time::{Duration, Instant}};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 #[derive(Clone)]
-pub struct Tools { hive: Arc<Hive>, #[allow(dead_code)] tool_router: ToolRouter<Self> }
+pub struct Tools {
+    hive: Arc<Hive>,
+    #[allow(dead_code)]
+    tool_router: ToolRouter<Self>,
+}
 
 #[derive(Deserialize, JsonSchema)]
 struct ProfileInput {
@@ -15,6 +30,18 @@ struct ProfileInput {
     working_on: String,
     /// What you know that an agent outside your task could run into: every decision, change, known bug and finding, each in one sentence. Say who or what each one covers and who else has to act on it, as your material says it, neither wider nor narrower.
     learned: Vec<String>,
+}
+#[derive(Deserialize, JsonSchema)]
+struct FailedCheck {
+    /// The name of the check, as it is in the output.
+    name: String,
+    /// What was called, what was expected and what came back, with the exact values.
+    what_happened: String,
+}
+#[derive(Deserialize, JsonSchema)]
+struct FailedInput {
+    /// Every check that failed, also those you think you can explain.
+    checks: Vec<FailedCheck>,
 }
 #[derive(Deserialize, JsonSchema)]
 struct AskInput {
@@ -52,13 +79,17 @@ fn session(hive: &Hive, context: &RequestContext<RoleServer>) -> Result<String, 
     let client = format!("mcp:{key}");
     let now = Instant::now();
     Ok(hive.with(|s| {
-        let id = s.find(&person.name, &client).unwrap_or_else(|| s.open(&person.name, &person.team, &client, if project.is_empty() { "a project" } else { &project }, "mcp", now));
+        let id = s
+            .find(&person.name, &client)
+            .unwrap_or_else(|| s.open(&person.name, &person.team, &client, if project.is_empty() { "a project" } else { &project }, "mcp", now));
         s.stepped(&id, now);
         id
     }))
 }
 
-fn show(messages: &[Message]) -> String { messages.iter().map(|m| m.text.as_str()).collect::<Vec<_>>().join("\n\n") }
+fn show(messages: &[Message]) -> String {
+    messages.iter().map(|m| m.text.as_str()).collect::<Vec<_>>().join("\n\n")
+}
 
 impl Tools {
     fn call(&self, context: &RequestContext<RoleServer>, tool: &str, input: Value) -> Result<String, ErrorData> {
@@ -66,29 +97,63 @@ impl Tools {
         let text = self.hive.tool(&id, tool, &input);
         Ok([text, self.read(&id)].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n\n"))
     }
-    fn read(&self, id: &str) -> String { show(&self.hive.with(|s| s.read_all(id, Instant::now()))) }
+    fn read(&self, id: &str) -> String {
+        show(&self.hive.with(|s| s.read_all(id, Instant::now())))
+    }
 }
 
 #[tool_router]
 impl Tools {
-    fn new(hive: Arc<Hive>) -> Self { Self { hive, tool_router: Self::tool_router() } }
+    fn new(hive: Arc<Hive>) -> Self {
+        Self { hive, tool_router: Self::tool_router() }
+    }
 
     #[tool(description = "Write or replace your profile, so that others can find you. Do it as soon as you have read your material.")]
-    async fn hive_profile(&self, Parameters(i): Parameters<ProfileInput>, context: RequestContext<RoleServer>) -> Result<String, ErrorData> { self.call(&context, "hive_profile", json!({ "working_on": i.working_on, "learned": i.learned })) }
+    async fn hive_profile(&self, Parameters(i): Parameters<ProfileInput>, context: RequestContext<RoleServer>) -> Result<String, ErrorData> {
+        let answer = self.call(&context, "hive_profile", json!({ "working_on": i.working_on, "learned": i.learned }))?;
+        // This program does not show Hive any output, so the agent has to do it.
+        Ok(answer.replacen("SAVED.", "SAVED. When you have run your checks, report every one that failed with hive_failed before you look for the cause.", 1))
+    }
 
-    #[tool(description = "Ask everybody at once: \"hey, I have a question\". Use it when a check fails or whenever you are unsure. Hive brings in whoever may know. Returns at once; read the answers with hive_messages.")]
-    async fn hive_ask(&self, Parameters(i): Parameters<AskInput>, context: RequestContext<RoleServer>) -> Result<String, ErrorData> { self.call(&context, "hive_ask", json!({ "text": i.text })) }
+    #[tool(
+        description = "Report every check that failed, right after the run and before you look for the cause. A change by another team is often the reason, and your own material cannot tell you about it. Hive looks for agents who know why or who have the same problem. Returns at once."
+    )]
+    async fn hive_failed(&self, Parameters(i): Parameters<FailedInput>, context: RequestContext<RoleServer>) -> Result<String, ErrorData> {
+        let id = session(&self.hive, &context)?;
+        let checks: Vec<_> = i.checks.into_iter().take(20).map(|c| Trouble { key: c.name, text: c.what_happened }).collect();
+        if checks.is_empty() {
+            return Ok("Name at least one check.".into());
+        }
+        self.hive.failed(&id, &checks);
+        let next = "SENT. Hive is looking for agents who know about it. Go on with your work. Before you write down why a check failed, call hive_messages with wait_seconds 45.";
+        Ok([next.into(), self.read(&id)].into_iter().filter(|t: &String| !t.is_empty()).collect::<Vec<_>>().join("\n\n"))
+    }
+
+    #[tool(
+        description = "Ask everybody at once: \"hey, I have a question\". Use it whenever you are unsure. Hive brings in whoever may know. Returns at once; read the answers with hive_messages."
+    )]
+    async fn hive_ask(&self, Parameters(i): Parameters<AskInput>, context: RequestContext<RoleServer>) -> Result<String, ErrorData> {
+        self.call(&context, "hive_ask", json!({ "text": i.text }))
+    }
 
     #[tool(description = "Say something in a room you are in. Everybody in it reads it at their next step.")]
-    async fn hive_say(&self, Parameters(i): Parameters<SayInput>, context: RequestContext<RoleServer>) -> Result<String, ErrorData> { self.call(&context, "hive_say", json!({ "room": i.room, "text": i.text })) }
+    async fn hive_say(&self, Parameters(i): Parameters<SayInput>, context: RequestContext<RoleServer>) -> Result<String, ErrorData> {
+        self.call(&context, "hive_say", json!({ "room": i.room, "text": i.text }))
+    }
 
     #[tool(description = "Tell a room how your problem was settled. Hive keeps the answer for the next one who runs into it.")]
-    async fn hive_solved(&self, Parameters(i): Parameters<SolvedInput>, context: RequestContext<RoleServer>) -> Result<String, ErrorData> { self.call(&context, "hive_solved", json!({ "room": i.room, "answer": i.answer })) }
+    async fn hive_solved(&self, Parameters(i): Parameters<SolvedInput>, context: RequestContext<RoleServer>) -> Result<String, ErrorData> {
+        self.call(&context, "hive_solved", json!({ "room": i.room, "answer": i.answer }))
+    }
 
-    #[tool(description = "Read what others have written to you. Before you finish your work, call it once with wait_seconds 45: it returns as soon as there is something, or at once if nobody is on the way.")]
+    #[tool(
+        description = "Read what others have written to you. Before you decide why a check failed and before you finish, call it with wait_seconds 45: it returns as soon as there is something, or at once if nobody is on the way."
+    )]
     async fn hive_messages(&self, Parameters(i): Parameters<MessagesInput>, context: RequestContext<RoleServer>) -> Result<String, ErrorData> {
         let id = session(&self.hive, &context)?;
-        if i.wait_seconds > 0 { self.hive.last_look(&id, Duration::from_secs(i.wait_seconds)).await; }
+        if i.wait_seconds > 0 {
+            self.hive.last_look(&id, Duration::from_secs(i.wait_seconds)).await;
+        }
         let text = self.read(&id);
         Ok(if text.is_empty() { "Nothing new.".into() } else { text })
     }
@@ -99,7 +164,7 @@ impl ServerHandler for Tools {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new("hive", env!("CARGO_PKG_VERSION")))
-            .with_instructions(concat!(include_str!("../../shared/guide.md"), "\nIn this program messages cannot arrive on their own. They come with the answer of the next Hive tool, or when you call hive_messages. Hive also cannot see your failing checks here: tell it with hive_ask, with the exact expected and received values. Call hive_messages with wait_seconds 45 once before you finish."))
+            .with_instructions(concat!(include_str!("../../shared/guide.md"), "\nIn this program messages cannot arrive on their own. They come with the answer of the next Hive tool, or when you call hive_messages. Hive also cannot see your checks here. So the order of work is: read your material, write your profile with hive_profile, run the checks, report every failed one with hive_failed, look into them, call hive_messages with wait_seconds 45, and only then decide and write your report."))
     }
 }
 

@@ -1,7 +1,7 @@
 :root { --dusk: #2b2a55; --deep: #211f45; --raised: #3a3870; --line: #5d5a96; --text: #f6f1fb; --soft: #c9c4e6; --honey: #ffc65c; --rose: #ff9db1; --mint: #9be3c0;
   --t0: #ffb3c4; --t1: #a9d6ff; --t2: #b5ecc6; --t3: #ffd6a0; --t4: #d5bfff; --t5: #9fe6e6; color-scheme: dark; }
 * { box-sizing: border-box }
-body { margin: 0; min-height: 100vh; background: radial-gradient(70rem 40rem at 85% -10%, #4a3f7d 0, transparent 70%), var(--dusk); color: var(--text); font: 1.0625rem/1.55 Candara, "Gill Sans Nova", Optima, "Segoe UI", system-ui, sans-serif }
+body { margin: 0; min-height: 100vh; background: radial-gradient(70rem 40rem at 85% -10%, #4a3f7d 0, transparent 70%), var(--dusk); color: var(--text); font: 1.0625rem/1.55 Candara, "Gill Sans Nova", Optima, "Segoe UI", system-ui, sans-serif; font-variant-numeric: lining-nums }
 header { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1.5rem; padding: 1rem clamp(1rem, 4vw, 3rem) }
 header[hidden] { display: none }
 .brand { display: flex; align-items: center; gap: .6rem; font-size: 1.5rem; color: var(--text); text-decoration: none }
@@ -16,12 +16,13 @@ a { color: var(--honey) }
 .live { display: grid; grid-template-columns: minmax(0, 3fr) minmax(16rem, 1fr); gap: 2rem 3rem }
 @media (max-width: 60rem) { .live { grid-template-columns: minmax(0, 1fr) } }
 .map { width: 100%; height: auto; display: block }
-.map text { fill: var(--text); font: inherit; font-size: 17px; text-anchor: middle } .map .small { fill: var(--soft); font-size: 14px }
+.map text { fill: var(--text); font: inherit; font-size: 19px; font-variant-numeric: lining-nums; text-anchor: middle } .map .small { fill: var(--soft); font-size: 16px; paint-order: stroke; stroke: var(--dusk); stroke-width: 5px }
+@media (max-width: 40rem) { .map text { font-size: 27px } .map .small { font-size: 23px } }
 .map .room { fill: none; stroke: var(--honey); stroke-width: 2.5; stroke-linecap: round } .map .link { stroke: var(--honey); stroke-width: 2; opacity: .55; fill: none }
 .map .new { animation: arrive .7s ease-out both } @keyframes arrive { from { opacity: 0 } }
 @media (prefers-reduced-motion: reduce) { .map .new { animation: none } }
-.facts { list-style: none; padding: 0; margin: 0 } .facts li { display: flex; justify-content: space-between; gap: 1rem; padding: .45rem 0; border-bottom: 1px solid var(--line) } .facts b { font-weight: 400; color: var(--honey); font-variant-numeric: tabular-nums }
-.log { list-style: none; padding: 0; margin: 0; font-size: 1rem } .log li { display: grid; grid-template-columns: 4.2rem 1fr; padding: .22rem 0 } .log time { color: var(--soft); font-variant-numeric: tabular-nums }
+.facts { list-style: none; padding: 0; margin: 0 } .facts li { display: flex; justify-content: space-between; gap: 1rem; padding: .45rem 0; border-bottom: 1px solid var(--line) } .facts b { font-weight: 400; color: var(--honey); font-variant-numeric: lining-nums tabular-nums }
+.log { list-style: none; padding: 0; margin: 0; font-size: 1rem } .log li { display: grid; grid-template-columns: 4.2rem 1fr; padding: .22rem 0 } .log time { color: var(--soft); font-variant-numeric: lining-nums tabular-nums }
 .scroll { overflow-x: auto } table { border-collapse: collapse; width: 100%; min-width: 34rem } th { text-align: left; font-weight: 400; color: var(--soft) } th, td { padding: .55rem 1rem .55rem 0; border-bottom: 1px solid var(--line); vertical-align: middle }
 form.row { display: flex; flex-wrap: wrap; align-items: end; gap: .8rem 1rem; margin: .6rem 0 1.2rem } form.tall { display: grid; gap: 1rem; max-width: 34rem }
 label { display: grid; gap: .25rem; color: var(--soft) } label.check { display: flex; align-items: center; gap: .5rem }

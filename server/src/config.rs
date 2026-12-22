@@ -1,7 +1,12 @@
 //! Settings: a TOML file, and environment variables on top of it for containers.
 use serde::Deserialize;
 use serde_json::{Map, Value};
-use std::{collections::BTreeMap, env, fs, net::SocketAddr, path::{Path, PathBuf}};
+use std::{
+    collections::BTreeMap,
+    env, fs,
+    net::SocketAddr,
+    path::{Path, PathBuf},
+};
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields, default)]
@@ -52,8 +57,12 @@ pub struct Llm {
     pub timeout_seconds: u64,
 }
 
-fn parallel() -> usize { 20 }
-fn timeout() -> u64 { 25 }
+fn parallel() -> usize {
+    20
+}
+fn timeout() -> u64 {
+    25
+}
 
 // The key must not end up in a log by accident.
 impl std::fmt::Debug for Llm {
@@ -64,7 +73,16 @@ impl std::fmt::Debug for Llm {
 
 impl Llm {
     pub fn new(url: &str, model: &str, api_key: &str) -> Self {
-        Self { url: url.trim().into(), model: model.trim().into(), api_key: api_key.trim().into(), headers: BTreeMap::new(), body: Map::new(), thorough_body: Map::new(), parallel: parallel(), timeout_seconds: timeout() }
+        Self {
+            url: url.trim().into(),
+            model: model.trim().into(),
+            api_key: api_key.trim().into(),
+            headers: BTreeMap::new(),
+            body: Map::new(),
+            thorough_body: Map::new(),
+            parallel: parallel(),
+            timeout_seconds: timeout(),
+        }
     }
 
     /// `https://host/v1` and the full address of the endpoint both work.
@@ -75,9 +93,15 @@ impl Llm {
 
     pub fn check(&self) -> Result<(), String> {
         let url = reqwest::Url::parse(&self.url).map_err(|_| "The address of the model is not a valid URL.".to_string())?;
-        if !matches!(url.scheme(), "http" | "https") { return Err("The address of the model must start with http:// or https://.".into()) }
-        if self.model.is_empty() { return Err("The name of the model is missing.".into()) }
-        if self.parallel == 0 || self.timeout_seconds == 0 { return Err("parallel and timeout_seconds must be at least 1.".into()) }
+        if !matches!(url.scheme(), "http" | "https") {
+            return Err("The address of the model must start with http:// or https://.".into());
+        }
+        if self.model.is_empty() {
+            return Err("The name of the model is missing.".into());
+        }
+        if self.parallel == 0 || self.timeout_seconds == 0 {
+            return Err("parallel and timeout_seconds must be at least 1.".into());
+        }
         Ok(())
     }
 }
@@ -96,14 +120,26 @@ impl Config {
     }
 
     fn apply(&mut self, var: impl Fn(&str) -> Option<String>) -> Result<(), String> {
-        if let Some(v) = var("HIVE_LISTEN") { self.server.listen = v.parse().map_err(|_| format!("HIVE_LISTEN is not an address with a port: {v}"))? }
-        if let Some(v) = var("HIVE_DATA") { self.server.data = v.into() }
-        if let Some(v) = var("HIVE_BEHIND_PROXY") { self.server.behind_proxy = matches!(v.as_str(), "1" | "true" | "yes") }
+        if let Some(v) = var("HIVE_LISTEN") {
+            self.server.listen = v.parse().map_err(|_| format!("HIVE_LISTEN is not an address with a port: {v}"))?
+        }
+        if let Some(v) = var("HIVE_DATA") {
+            self.server.data = v.into()
+        }
+        if let Some(v) = var("HIVE_BEHIND_PROXY") {
+            self.server.behind_proxy = matches!(v.as_str(), "1" | "true" | "yes")
+        }
         let (url, model, key) = (var("HIVE_LLM_URL"), var("HIVE_LLM_MODEL"), var("HIVE_LLM_API_KEY"));
         if let Some(llm) = &mut self.llm {
-            if let Some(v) = url { llm.url = v }
-            if let Some(v) = model { llm.model = v }
-            if let Some(v) = key { llm.api_key = v }
+            if let Some(v) = url {
+                llm.url = v
+            }
+            if let Some(v) = model {
+                llm.model = v
+            }
+            if let Some(v) = key {
+                llm.api_key = v
+            }
         } else if let Some(url) = url {
             self.llm = Some(Llm::new(&url, &model.ok_or("HIVE_LLM_URL is set, but HIVE_LLM_MODEL is missing.")?, &key.unwrap_or_default()));
         }
@@ -112,9 +148,14 @@ impl Config {
 
     fn check(&self) -> Result<(), String> {
         let s = &self.server;
-        if s.tls_cert.is_some() != s.tls_key.is_some() { return Err("tls_cert and tls_key belong together.".into()) }
+        if s.tls_cert.is_some() != s.tls_key.is_some() {
+            return Err("tls_cert and tls_key belong together.".into());
+        }
         if !s.listen.ip().is_loopback() && s.tls_cert.is_none() && !s.behind_proxy {
-            return Err(format!("{} can be reached from other computers, so Hive needs HTTPS there: set tls_cert and tls_key, or behind_proxy = true if a proxy in front of Hive takes care of it.", s.listen));
+            return Err(format!(
+                "{} can be reached from other computers, so Hive needs HTTPS there: set tls_cert and tls_key, or behind_proxy = true if a proxy in front of Hive takes care of it.",
+                s.listen
+            ));
         }
         self.llm.as_ref().map_or(Ok(()), Llm::check)
     }

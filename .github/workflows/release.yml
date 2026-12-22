@@ -1,0 +1,163 @@
+name: Release
+
+# Tests, builds the programs, commits and tags the version, and creates the GitHub release.
+#
+# Two ways to start it:
+#   1. Merging a pull request into main that has one of the labels release:patch, release:minor or release:major.
+#      Merged pull requests without one of these labels release nothing.
+#   2. Manually: Actions -> Release -> Run workflow, then pick patch, minor or major (or type an exact version).
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Version bump
+        type: choice
+        options: [patch, minor, major]
+        default: patch
+      version:
+        description: Or an exact version instead, e.g. 1.0.0 (leave empty to use the bump above)
+        type: string
+        required: false
+  push:
+    branches: [main]
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    name: Decide the version
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      release: ${{ steps.plan.outputs.release }}
+    steps:
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          BUMP: ${{ inputs.bump }}
+          EXACT: ${{ inputs.version }}
+          SHA: ${{ github.sha }}
+        run: |
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            RELEASE="${EXACT:-$BUMP}"
+          else
+            LABELS=$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/pulls" \
+              --jq '[.[] | select(.merged_at != null) | .labels[].name] | join(",")')
+            echo "Labels on the merged pull request: ${LABELS:-none}"
+            case ",$LABELS," in
+              *,release:major,*) RELEASE=major ;;
+              *,release:minor,*) RELEASE=minor ;;
+              *,release:patch,*) RELEASE=patch ;;
+              *) RELEASE="" ;;
+            esac
+          fi
+          if [ -z "$RELEASE" ]; then
+            echo "::notice::No release:patch, release:minor or release:major label on a merged pull request, so nothing is released."
+          else
+            echo "Release: $RELEASE"
+          fi
+          echo "release=$RELEASE" >> "$GITHUB_OUTPUT"
+
+  test:
+    name: Test
+    needs: plan
+    if: needs.plan.outputs.release != ''
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    name: Build for ${{ matrix.name }}
+    needs: plan
+    if: needs.plan.outputs.release != ''
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      matrix:
+        include:
+          # Without any system library, so it runs on every Linux.
+          - { name: linux-x64, os: ubuntu-24.04, target: x86_64-unknown-linux-musl, file: hive }
+          - { name: windows-x64, os: windows-2025, target: x86_64-pc-windows-msvc, file: hive.exe }
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false # never use caching in release builds
+      - name: Set the version
+        shell: bash
+        env:
+          RELEASE: ${{ needs.plan.outputs.release }}
+        run: node scripts/version.mjs "$RELEASE"
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - run: rustup update stable --no-self-update && rustup default stable && rustup target add ${{ matrix.target }}
+        shell: bash
+      - run: cargo build --release --locked --target ${{ matrix.target }}
+        working-directory: server
+        shell: bash
+        env:
+          AWS_LC_SYS_PREBUILT_NASM: '1'
+      - name: Pack it
+        shell: bash
+        run: |
+          mkdir pack && cp "server/target/${{ matrix.target }}/release/${{ matrix.file }}" LICENSE hive.example.toml pack/
+          "pack/${{ matrix.file }}" --version
+          cd pack
+          if [ "$RUNNER_OS" = Windows ]; then 7z a "../hive-${{ matrix.name }}.zip" ./*; else tar czf "../hive-${{ matrix.name }}.tar.gz" ./*; fi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: hive-${{ matrix.name }}
+          path: hive-${{ matrix.name }}.*
+          if-no-files-found: error
+
+  release:
+    name: Release
+    needs: [plan, test, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write # push the version commit and tag, create the GitHub release
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: actions/download-artifact@v8
+        with:
+          path: files
+          merge-multiple: true
+      - name: Commit and tag the version
+        id: version
+        env:
+          RELEASE: ${{ needs.plan.outputs.release }}
+        run: |
+          VERSION="$(node scripts/version.mjs "$RELEASE")"
+          if git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null; then
+            echo "::error::Tag v$VERSION already exists. Choose a higher version."
+            exit 1
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add server/Cargo.toml server/Cargo.lock clients/package.json clients/package-lock.json clients/dist
+          git commit -m "v$VERSION"
+          git tag -a "v$VERSION" -m "v$VERSION"
+          git push origin HEAD:main "v$VERSION"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          cp clients/dist/opencode.js files/hive-opencode.js
+          cd files && sha256sum * > SHA256SUMS.txt && ls -la
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --title "v$VERSION" --generate-notes ./*

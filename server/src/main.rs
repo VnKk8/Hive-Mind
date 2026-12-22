@@ -1,6 +1,19 @@
 use clap::{Parser, Subcommand};
-use hive_server::{api::{App, router}, config::{Config, Llm}, engine::{Hive, LAST_LOOK}, llm, people::People, search};
-use std::{fs::{self, File}, path::{Path, PathBuf}, process::ExitCode, sync::Arc, time::{Duration, Instant}};
+use hive_server::{
+    api::{App, router},
+    config::{Config, Llm},
+    engine::{Hive, LAST_LOOK},
+    llm,
+    people::People,
+    search,
+};
+use std::{
+    fs::{self, File},
+    path::{Path, PathBuf},
+    process::ExitCode,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 use tracing::{info, warn};
 
 /// Hive brings AI agents of different people together while they work.
@@ -19,7 +32,12 @@ enum Command {
     /// Start the server.
     Serve,
     /// Create the first team and yourself as admin. Shows your token once.
-    Init { #[arg(long)] name: String, #[arg(long)] team: String },
+    Init {
+        #[arg(long)]
+        name: String,
+        #[arg(long)]
+        team: String,
+    },
     /// Ask the search model a small example question.
     CheckLlm,
     /// Make a new token for somebody, for example if the only admin has lost theirs.
@@ -33,7 +51,10 @@ fn main() -> ExitCode {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     match tokio::runtime::Runtime::new().expect("runtime").block_on(run(Args::parse())) {
         Ok(()) => ExitCode::SUCCESS,
-        Err(e) => { eprintln!("{e}"); ExitCode::FAILURE }
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::FAILURE
+        }
     }
 }
 
@@ -46,8 +67,12 @@ async fn run(args: Args) -> Result<(), String> {
         Command::Init { name, team } => {
             let _alone = alone(&data)?;
             let mut people = open(&data)?;
-            if !people.is_empty() { return Err("There are people already. Add more on the dashboard under People.".into()) }
-            if !people.teams().iter().any(|t| t.name == team.trim()) { people.add_team(&team)? }
+            if !people.is_empty() {
+                return Err("There are people already. Add more on the dashboard under People.".into());
+            }
+            if !people.teams().iter().any(|t| t.name == team.trim()) {
+                people.add_team(&team)?
+            }
             let token = people.add_person(&name, &team, true)?;
             println!("Your personal token. It is shown only now, so keep it somewhere safe:\n\n{token}\n\nStart the server with: hive serve");
             Ok(())
@@ -69,21 +94,30 @@ async fn run(args: Args) -> Result<(), String> {
             use tokio::io::{AsyncReadExt, AsyncWriteExt};
             // A server with its own certificate would need its name here, so only the port counts then.
             let mut to = config.server.listen;
-            if to.ip().is_unspecified() { to.set_ip(std::net::Ipv4Addr::LOCALHOST.into()) }
+            if to.ip().is_unspecified() {
+                to.set_ip(std::net::Ipv4Addr::LOCALHOST.into())
+            }
             let ask = async {
                 let mut s = tokio::net::TcpStream::connect(to).await?;
-                if config.server.tls_cert.is_some() { return Ok(true) }
+                if config.server.tls_cert.is_some() {
+                    return Ok(true);
+                }
                 s.write_all(b"GET /healthz HTTP/1.1\r\nHost: hive\r\nConnection: close\r\n\r\n").await?;
                 let mut answer = String::new();
                 s.read_to_string(&mut answer).await?;
                 Ok::<_, std::io::Error>(answer.starts_with("HTTP/1.1 200"))
             };
-            match tokio::time::timeout(Duration::from_secs(3), ask).await { Ok(Ok(true)) => Ok(()), _ => Err(format!("Hive does not answer at {to}.")) }
+            match tokio::time::timeout(Duration::from_secs(3), ask).await {
+                Ok(Ok(true)) => Ok(()),
+                _ => Err(format!("Hive does not answer at {to}.")),
+            }
         }
     }
 }
 
-fn open(data: &Path) -> Result<People, String> { People::open(data).map_err(|e| format!("Cannot read {}: {e}", data.display())) }
+fn open(data: &Path) -> Result<People, String> {
+    People::open(data).map_err(|e| format!("Cannot read {}: {e}", data.display()))
+}
 
 /// Two programs that write the same files would undo each other's changes.
 fn alone(data: &Path) -> Result<File, String> {
@@ -96,7 +130,9 @@ fn alone(data: &Path) -> Result<File, String> {
 
 /// The configuration wins over what was entered on the dashboard.
 fn stored(config: &Config) -> Result<Option<Llm>, String> {
-    if config.llm.is_some() { return Ok(config.llm.clone()) }
+    if config.llm.is_some() {
+        return Ok(config.llm.clone());
+    }
     let file = config.server.data.join("llm.json");
     match fs::read(&file) {
         Ok(b) => serde_json::from_slice(&b).map(Some).map_err(|e| format!("{} is damaged: {e}", file.display())),
@@ -109,7 +145,9 @@ async fn serve(config: Config) -> Result<(), String> {
     tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::try_from_env("HIVE_LOG").unwrap_or_else(|_| "info".into())).init();
     let _alone = alone(&config.server.data)?;
     let people = open(&config.server.data)?;
-    if people.is_empty() { return Err("Nobody can sign in yet. Create yourself first: hive init --name \"Your name\" --team \"Your team\"".into()) }
+    if people.is_empty() {
+        return Err("Nobody can sign in yet. Create yourself first: hive init --name \"Your name\" --team \"Your team\"".into());
+    }
     let llm = stored(&config)?;
     match &llm {
         Some(l) => info!("search model {} at {}", l.model, l.endpoint()),
@@ -122,11 +160,18 @@ async fn serve(config: Config) -> Result<(), String> {
     let app = App::new(hive.clone(), client, config.llm.is_some(), s.data.clone(), https);
     tokio::spawn(async move {
         let mut every = tokio::time::interval(Duration::from_secs(15));
-        loop { every.tick().await; hive.with(|s| s.tidy(Instant::now())) }
+        loop {
+            every.tick().await;
+            hive.with(|s| s.tidy(Instant::now()))
+        }
     });
     let handle = axum_server::Handle::new();
     let stop = handle.clone();
-    tokio::spawn(async move { stop_signal().await; info!("stopping"); stop.graceful_shutdown(Some(Duration::from_secs(2))) });
+    tokio::spawn(async move {
+        stop_signal().await;
+        info!("stopping");
+        stop.graceful_shutdown(Some(Duration::from_secs(2)))
+    });
     let service = router(app).into_make_service();
     let failed = |e: std::io::Error| format!("Cannot listen on {}: {e}", s.listen);
     let page = format!("{}://{}", if s.tls_cert.is_some() { "https" } else { "http" }, s.listen);

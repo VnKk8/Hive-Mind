@@ -1,0 +1,26 @@
+# Hive with HTTPS. Set your address and the search model in a file named .env, see docs/INSTALLATION.md.
+services:
+  hive:
+    build: .
+    restart: unless-stopped
+    environment:
+      HIVE_BEHIND_PROXY: "true"
+      HIVE_LLM_URL: ${HIVE_LLM_URL:-}
+      HIVE_LLM_MODEL: ${HIVE_LLM_MODEL:-}
+      HIVE_LLM_API_KEY: ${HIVE_LLM_API_KEY:-}
+    volumes:
+      - hive:/data
+
+  # Takes care of the certificate.
+  https:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on: [hive]
+    command: caddy reverse-proxy --from ${HIVE_HOST:?Set HIVE_HOST in .env, for example hive.example.com} --to hive:7420
+    ports: ["80:80", "443:443"]
+    volumes:
+      - caddy:/data
+
+volumes:
+  hive:
+  caddy:

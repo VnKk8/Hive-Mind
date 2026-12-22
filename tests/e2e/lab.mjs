@@ -77,9 +77,9 @@ function program(command, args, options) {
   return { child, output: () => output, stop: async () => (child.kill(), Promise.race([exited, sleep(5000)])) }
 }
 
-export async function startHive(modelUrl, people) {
+export async function startHive(modelUrl, people, llm = "") {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "hive-server-"))), port = await freePort()
-  fs.writeFileSync(path.join(dir, "hive.toml"), `[server]\nlisten = "127.0.0.1:${port}"\ndata = "data"\n\n[llm]\nurl = "${modelUrl}"\nmodel = "scripted"\n`)
+  fs.writeFileSync(path.join(dir, "hive.toml"), `[server]\nlisten = "127.0.0.1:${port}"\ndata = "data"\n\n[llm]\nurl = "${modelUrl}"\nmodel = "scripted"\n${llm}`)
   const [command, ...first] = (process.env.HIVE_BIN ?? path.join(root, "server/target/debug", process.platform === "win32" ? "hive.exe" : "hive")).split(" ")
   const [admin, ...others] = people
   const token = execFileSync(command, [...first, "init", "--name", admin[0], "--team", admin[1]], { cwd: dir, encoding: "utf8" }).match(/hive_\S+/)[0]
@@ -98,7 +98,7 @@ export async function startHive(modelUrl, people) {
   return { url, api, tokens, output: run.output, stop: async () => (await run.stop(), await until(() => (fs.rmSync(dir, { recursive: true, force: true }), true), 10_000, "removing the server folder")) }
 }
 
-export async function startOpenCode({ hive, token, model, models = { scripted: { name: "Scripted", limit: { context: 200000, output: 8000 } } }, options = {}, plugins = {} }) {
+export async function startOpenCode({ hive, token, model, models = { scripted: { name: "Scripted", limit: { context: 200000, output: 8000 } } }, options = {}, plugins = {}, permissions = [{ action: "*", resource: "*", effect: "allow" }] }) {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "hive-opencode-"))), home = path.join(dir, "home"), config = path.join(dir, "config", "opencode")
   for (const d of [home, path.join(config, "hive")]) fs.mkdirSync(d, { recursive: true })
   // Installed the way the installation guide says it.
@@ -108,7 +108,7 @@ export async function startOpenCode({ hive, token, model, models = { scripted: {
     $schema: "https://opencode.ai/config.json", share: "disabled", model: `lab/${Object.keys(models)[0]}`,
     plugins: [{ package: "./hive", options: { url: hive, token: "{env:HIVE_TOKEN}", ...options } }, ...Object.keys(plugins).map((n) => `./${n}`)],
     providers: { lab: { name: "Lab", package: "@opencode/ai/providers/openai-compatible", settings: { baseURL: model, apiKey: "lab" }, models } },
-    permissions: [{ action: "*", resource: "*", effect: "allow" }],
+    permissions,
   }, null, 2))
   const port = await freePort(), password = randomBytes(18).toString("base64url")
   const bin = process.env.OPENCODE_BIN ?? path.join(execSync("npm root -g", { encoding: "utf8" }).trim(), "@opencode", "cli", "bin", process.platform === "win32" ? "opencode.exe" : "opencode")

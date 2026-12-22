@@ -1,0 +1,48 @@
+# Test results and limits
+
+Before Hive was built, its design was tried out with a prototype. This page says what was measured, and what is still open.
+
+## The question
+
+An agent tests a service and one of its checks fails. The reason is a deliberate change that only an agent of another team knows about. Without that knowledge the agent reports a bug that is none.
+
+Do agents get the right answer if Hive brings them together, without anybody telling them to?
+
+## How it was tested
+
+- Made-up organisations with three to five services each, written by a model that did not know how Hive works.
+- Each agent had its own service, its own notes and its own failing checks, and started at a different time.
+- About 46 agents were online per run and 10 of them were working. The others were only there with their profile.
+- Agents and search ran on Claude Sonnet 4.6.
+- Some checks were traps: a colleague's change sounded right but did not apply.
+- The goals were written down before the first run. The last two runs had to pass on tasks nobody had seen.
+
+## The last two runs
+
+| | Goal | Run E | Run F |
+|---|---|---|---|
+| What the colleague knew arrived in time | 90 % | 9 of 9 | 9 of 9 |
+| Right, when another team had the reason | 75 % | 8 of 8 | 8 of 8 |
+| Not misled by a change that does not apply | 80 % | 7 of 7 | 7 of 7 |
+| Own work still right | 90 % | 9 of 9 | 9 of 9 |
+| Room places for agents with nothing to add | at most 25 % | 13 % | 15 % |
+
+Four earlier runs did not all pass. The first two missed one goal each and led to changes. Runs C and D used the same Hive as E and F: C passed, and D missed the first goal by one case. In all four together, 102 of 102 answers were right.
+
+**Without Hive**, the same six agents of one run got 0 of 6 answers right when another team had the reason. Their own work was right in both cases.
+
+**The price:** about three times as many tokens, searches included, and 1.7 times as much time.
+
+## This version
+
+- **OpenCode plugin:** tested automatically in real OpenCode 2.6.6 with a real server and a scripted model. Help arrives before the report, a waiting session is not woken, news holds back a bug report, and subagents speak for their agent. It has not yet been measured with real agents.
+- **MCP:** three Claude Code agents with Sonnet 4.6 on one of the task sets above, with a scripted search. In the first run no agent told Hive about its failed checks, and all three answers that needed another team were wrong. With the tool `hive_failed` and clearer instructions all nine answers were right. That is one run each.
+
+## What this does not show
+
+- **Real work.** The tasks were made up, and the facts in them were short and clear.
+- **Other models.** Everything ran on one model. A small local model that was tried early on asked and answered much less.
+- **Other reasons.** In the last four runs every such check was a deliberate change. A bug or an outage on the other team's side did not occur.
+- **Many working at once.** At most 13 agents worked at the same time.
+
+If you use Hive with another model or in real projects, reports are very welcome.

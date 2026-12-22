@@ -1,0 +1,82 @@
+name: CI
+
+# Pull requests only: a merge to main runs the release workflow, which tests what it releases.
+on:
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+# A new push to the same pull request stops the run it replaces.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  server:
+    name: Server
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            server/target
+          key: server-${{ runner.os }}-${{ hashFiles('server/Cargo.lock') }}
+      - run: rustup update stable --no-self-update && rustup default stable
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo test --locked
+
+  opencode:
+    name: OpenCode plugin
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: clients/package-lock.json
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            server/target
+          key: hive-${{ runner.os }}-${{ hashFiles('server/Cargo.lock') }}
+      - run: npm ci
+        working-directory: clients
+      - run: npm run check && npm test && npm run build
+        working-directory: clients
+      - name: Check that the committed plugin matches its source
+        run: git diff --exit-code -- clients/dist
+      - run: rustup update stable --no-self-update && rustup default stable
+      - run: cargo build --locked
+        working-directory: server
+      # The version the plugin is tested with. Raise it on purpose.
+      - run: npm install -g @opencode/cli@2.6.6
+      - name: Real OpenCode against the real server
+        run: node --test tests/e2e/opencode.test.mjs
+
+  container:
+    name: Container
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+      - run: docker build -t hive .
+      - name: Start it as the installation guide says
+        run: |
+          docker volume create hive
+          docker run --rm -v hive:/data hive init --name Kim --team Web | grep -q '^hive_'
+          docker run -d --name hive -v hive:/data -e HIVE_BEHIND_PROXY=true -p 127.0.0.1:7420:7420 hive
+          for i in $(seq 1 20); do curl -fsS http://127.0.0.1:7420/healthz && exit 0; sleep 1; done
+          docker logs hive; exit 1

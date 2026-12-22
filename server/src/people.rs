@@ -2,7 +2,11 @@
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeSet, fs, io, path::{Path, PathBuf}};
+use std::{
+    collections::BTreeSet,
+    fs, io,
+    path::{Path, PathBuf},
+};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Person {
@@ -44,8 +48,12 @@ pub fn new_token() -> String {
 /// Names go into prompts and pages, so they stay short and simple.
 fn name(raw: &str, what: &str) -> Result<String, String> {
     let n = raw.split_whitespace().collect::<Vec<_>>().join(" ");
-    if n.is_empty() || n.chars().count() > 60 { return Err(format!("The name of the {what} must have 1 to 60 characters.")) }
-    if n.chars().any(|c| c.is_control() || "[]{}<>\"\\/".contains(c)) { return Err(format!("The name of the {what} contains a character that is not allowed.")) }
+    if n.is_empty() || n.chars().count() > 60 {
+        return Err(format!("The name of the {what} must have 1 to 60 characters."));
+    }
+    if n.chars().any(|c| c.is_control() || "[]{}<>\"\\/".contains(c)) {
+        return Err(format!("The name of the {what} contains a character that is not allowed."));
+    }
     Ok(n)
 }
 
@@ -60,10 +68,18 @@ impl People {
         Ok(Self { file, data })
     }
 
-    pub fn is_empty(&self) -> bool { self.data.people.is_empty() }
-    pub fn people(&self) -> &[Person] { &self.data.people }
-    pub fn teams(&self) -> &[Team] { &self.data.teams }
-    pub fn person(&self, name: &str) -> Option<&Person> { self.data.people.iter().find(|p| p.name == name) }
+    pub fn is_empty(&self) -> bool {
+        self.data.people.is_empty()
+    }
+    pub fn people(&self) -> &[Person] {
+        &self.data.people
+    }
+    pub fn teams(&self) -> &[Team] {
+        &self.data.teams
+    }
+    pub fn person(&self, name: &str) -> Option<&Person> {
+        self.data.people.iter().find(|p| p.name == name)
+    }
 
     // Tokens are 256 random bits and only their hashes are compared, so the time it takes says nothing useful about a token.
     pub fn by_token(&self, token: &str) -> Option<&Person> {
@@ -79,13 +95,20 @@ impl People {
 
     pub fn add_team(&mut self, raw: &str) -> Result<(), String> {
         let n = name(raw, "team")?;
-        if self.data.teams.iter().any(|t| t.name.eq_ignore_ascii_case(&n)) { return Err("There is already a team with this name.".into()) }
-        self.change(|d| { d.teams.push(Team { name: n, meets: None }); Ok(()) })
+        if self.data.teams.iter().any(|t| t.name.eq_ignore_ascii_case(&n)) {
+            return Err("There is already a team with this name.".into());
+        }
+        self.change(|d| {
+            d.teams.push(Team { name: n, meets: None });
+            Ok(())
+        })
     }
 
     pub fn set_meets(&mut self, team: &str, meets: Option<BTreeSet<String>>) -> Result<(), String> {
         self.change(|d| {
-            if let Some(unknown) = meets.iter().flatten().find(|m| !d.teams.iter().any(|t| t.name == **m)) { return Err(format!("There is no team called {unknown}.")) }
+            if let Some(unknown) = meets.iter().flatten().find(|m| !d.teams.iter().any(|t| t.name == **m)) {
+                return Err(format!("There is no team called {unknown}."));
+            }
             d.teams.iter_mut().find(|t| t.name == team).ok_or("There is no such team.")?.meets = meets;
             Ok(())
         })
@@ -93,10 +116,16 @@ impl People {
 
     pub fn remove_team(&mut self, team: &str) -> Result<(), String> {
         self.change(|d| {
-            if d.people.iter().any(|p| p.team == team) { return Err("Somebody still belongs to this team. Move or remove them first.".into()) }
+            if d.people.iter().any(|p| p.team == team) {
+                return Err("Somebody still belongs to this team. Move or remove them first.".into());
+            }
             let before = d.teams.len();
             d.teams.retain(|t| t.name != team);
-            for t in &mut d.teams { if let Some(m) = &mut t.meets { m.remove(team); } }
+            for t in &mut d.teams {
+                if let Some(m) = &mut t.meets {
+                    m.remove(team);
+                }
+            }
             if d.teams.len() == before { Err("There is no such team.".into()) } else { Ok(()) }
         })
     }
@@ -107,8 +136,12 @@ impl People {
         let token = new_token();
         let token_hash = hash(&token);
         self.change(|d| {
-            if d.people.iter().any(|p| p.name.eq_ignore_ascii_case(&n)) { return Err("There is already somebody with this name.".into()) }
-            if !d.teams.iter().any(|t| t.name == team) { return Err("There is no such team.".into()) }
+            if d.people.iter().any(|p| p.name.eq_ignore_ascii_case(&n)) {
+                return Err("There is already somebody with this name.".into());
+            }
+            if !d.teams.iter().any(|t| t.name == team) {
+                return Err("There is no such team.".into());
+            }
             d.people.push(Person { name: n, team: team.into(), admin, token_hash });
             Ok(())
         })?;
@@ -117,10 +150,16 @@ impl People {
 
     pub fn change_person(&mut self, who: &str, team: Option<&str>, admin: Option<bool>) -> Result<(), String> {
         self.change(|d| {
-            if team.is_some_and(|t| !d.teams.iter().any(|x| x.name == t)) { return Err("There is no such team.".into()) }
+            if team.is_some_and(|t| !d.teams.iter().any(|x| x.name == t)) {
+                return Err("There is no such team.".into());
+            }
             let p = d.people.iter_mut().find(|p| p.name == who).ok_or("There is nobody with this name.")?;
-            if let Some(t) = team { p.team = t.into() }
-            if let Some(a) = admin { p.admin = a }
+            if let Some(t) = team {
+                p.team = t.into()
+            }
+            if let Some(a) = admin {
+                p.admin = a
+            }
             keep_an_admin(d)
         })
     }
@@ -129,7 +168,9 @@ impl People {
         self.change(|d| {
             let before = d.people.len();
             d.people.retain(|p| p.name != who);
-            if d.people.len() == before { return Err("There is nobody with this name.".into()) }
+            if d.people.len() == before {
+                return Err("There is nobody with this name.".into());
+            }
             keep_an_admin(d)
         })
     }
@@ -138,7 +179,10 @@ impl People {
     pub fn reset_token(&mut self, who: &str) -> Result<String, String> {
         let token = new_token();
         let h = hash(&token);
-        self.change(|d| { d.people.iter_mut().find(|p| p.name == who).ok_or("There is nobody with this name.")?.token_hash = h; Ok(()) })?;
+        self.change(|d| {
+            d.people.iter_mut().find(|p| p.name == who).ok_or("There is nobody with this name.")?.token_hash = h;
+            Ok(())
+        })?;
         Ok(token)
     }
 
@@ -157,7 +201,9 @@ fn keep_an_admin(d: &Data) -> Result<(), String> {
 
 /// Written next to the old file and then swapped, so a crash never leaves half a file. Only the owner may read it.
 pub fn write_private(file: &Path, content: &[u8]) -> io::Result<()> {
-    if let Some(dir) = file.parent() { fs::create_dir_all(dir)? }
+    if let Some(dir) = file.parent() {
+        fs::create_dir_all(dir)?
+    }
     let next = file.with_extension("new");
     let _ = fs::remove_file(&next);
     let mut open = fs::OpenOptions::new();
@@ -177,7 +223,9 @@ mod tests {
     fn some() -> (tempfile::TempDir, People) {
         let dir = tempfile::tempdir().unwrap();
         let mut p = People::open(dir.path()).unwrap();
-        for t in ["Team A", "Team B", "Team C"] { p.add_team(t).unwrap() }
+        for t in ["Team A", "Team B", "Team C"] {
+            p.add_team(t).unwrap()
+        }
         (dir, p)
     }
 
