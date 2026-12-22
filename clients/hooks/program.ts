@@ -10,10 +10,10 @@ type Input = Record<string, any>
 /** The program writes stdout to the protocol, so everything else goes to stderr. */
 export const log = (text: string) => console.error(`[hive] ${text}`)
 
-function settings(): Options {
+export function settings(dir: string): Options {
   let file: Options = {}
   try {
-    file = JSON.parse(readFileSync(path.join(import.meta.dirname, "hive.json"), "utf8"))
+    file = JSON.parse(readFileSync(path.join(dir, "hive.json"), "utf8"))
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") log(`hive.json cannot be read: ${(error as Error).message}`)
   }
@@ -72,9 +72,9 @@ export function printed(tool: string, input: unknown, response: unknown): string
 type Told = { looks: number; voice: string; greeted: boolean }
 
 export class Program {
-  readonly #options = settings()
-  readonly #patterns = readPatterns(this.#options.patterns, log)
-  readonly #reports = reports(this.#options.reportTools)
+  readonly #options: Options
+  readonly #patterns: RegExp[]
+  readonly #reports: ReturnType<typeof reports>
   readonly #told = new Map<string, Told>()
   #hive: Hive | undefined
   #kind = "mcp"
@@ -83,7 +83,11 @@ export class Program {
   #current = process.env.CLAUDE_CODE_SESSION_ID || "main"
   #hooked = false
 
-  constructor() {
+  /** The folder in which Hive was set up. The program itself may lie somewhere else. */
+  constructor(dir: string) {
+    this.#options = settings(dir)
+    this.#patterns = readPatterns(this.#options.patterns, log)
+    this.#reports = reports(this.#options.reportTools)
     if (!included(process.cwd(), this.#options.projects)) return
     const { url, token, allowHttp } = this.#options
     try {

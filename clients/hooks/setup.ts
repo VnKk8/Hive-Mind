@@ -5,6 +5,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSyn
 import os from "node:os"
 import path from "node:path"
 import { checkUrl } from "../core/connection.ts"
+import { kept } from "../core/newest.ts"
 
 const FILE = "hive.mjs"
 /** Longer than the last look, which takes up to 45 seconds. */
@@ -104,6 +105,11 @@ export async function setup(args: string[], version: string, say: (text: string)
   try {
     if (what === "remove") {
       if (program === "codex" && existsSync(config)) writeFileSync(config, withoutHive(text(config)))
+      try {
+        rmSync(kept(JSON.parse(text(path.join(dir, "hive.json"))).url, FILE), { recursive: true, force: true })
+      } catch {
+        // No settings or damaged ones: then nobody knows where the copies are, and nothing starts them any more.
+      }
       rmSync(dir, { recursive: true, force: true })
       say(`Hive is removed from ${program === "claude" ? "Claude Code" : "Codex"}.`)
       return 0

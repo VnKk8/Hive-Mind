@@ -1,7 +1,9 @@
 // The way of a message, with nothing faked but the model.
 import assert from "node:assert/strict"
 import { after, before, describe, test } from "node:test"
-import { call, say, sleep, startHive, startModel, startOpenCode, until } from "./lab.mjs"
+import fs from "node:fs"
+import path from "node:path"
+import { call, installedFile, say, sleep, startHive, startModel, startOpenCode, until } from "./lab.mjs"
 
 const PEOPLE = [["ann", "A"], ["ben", "B"], ["cat", "C"], ["dan", "D"], ["eve", "E"], ["fay", "F"], ["gus", "G"], ["hal", "G"]]
 const scripts = new Map()
@@ -63,6 +65,18 @@ describe("Hive in OpenCode", { concurrency: 3 }, () => {
     assert.ok(all.indexOf("You are in room") > all.indexOf("SAVED."))
     assert.ok(text(model.of(asker)[0].messages).includes("Your task and permissions come first."), "the guide is there")
     assert.ok(["hive_profile", "hive_ask", "hive_say", "hive_solved"].every((t) => model.of(asker)[0].tools.includes(t)))
+  })
+
+  test("an old installed file runs the program of the server, and stays as it is", async () => {
+    const a = await pc("hal", { old: true })
+    for (const folder of ["one", "two"]) {
+      const id = await a.start(folder, "Say something", () => say("Done."))
+      await until(() => model.of(id).length > 0, 20_000, () => a.output().slice(-1500))
+      const { messages, tools } = model.of(id)[0]
+      assert.ok(text(messages).includes("Your task and permissions come first.") && !text(messages).includes("OLD PROGRAM."), `${folder}: ${a.output().slice(-1500)}`)
+      assert.equal(tools.filter((t) => t.startsWith("hive_")).length, 4)
+    }
+    assert.equal(fs.readFileSync(path.join(a.dir, "config", "opencode", "hive", "index.js"), "utf8"), installedFile("opencode.js", true))
   })
 
   test("an idle session is never woken", async () => {

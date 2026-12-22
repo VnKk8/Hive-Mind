@@ -1,11 +1,13 @@
 // Hive for Claude Code and Codex: a small MCP server on the engineer's own PC, with the tools of Hive.
 // The hooks of the program call it too, after every step and before every final answer. So nothing depends on the agent
 // remembering Hive, and the output of its commands is read here and never leaves the PC.
+import { realpathSync } from "node:fs"
 import { createInterface } from "node:readline"
 import guide from "../../shared/guide.md"
 import pkg from "../package.json" with { type: "json" }
+import { start } from "../core/newest.ts"
 import { tools } from "../core/tools.ts"
-import { log, Program } from "./program.ts"
+import { log, Program, settings } from "./program.ts"
 import { setup } from "./setup.ts"
 
 type Input = Record<string, any>
@@ -65,6 +67,14 @@ function serve(program: Program) {
     .on("close", end)
 }
 
-// A program starts it without arguments and talks to it; a person gives some, or sees what is possible.
-if (process.argv.length > 2 || process.stdin.isTTY) process.exitCode = await setup(process.argv.slice(2), pkg.version, (text) => console.log(text))
-else serve(new Program())
+/** An installed file of any age calls this one, see ../core/newest.ts. `dir` is the folder of that file. */
+export const run = (dir: string) => serve(new Program(dir))
+
+if (process.argv[1] && realpathSync(process.argv[1]) === import.meta.filename) {
+  // A program starts it without arguments and talks to it; a person gives some, or sees what is possible.
+  if (process.argv.length > 2 || process.stdin.isTTY) process.exitCode = await setup(process.argv.slice(2), pkg.version, (text) => console.log(text))
+  else {
+    const { url, update } = settings(import.meta.dirname)
+    await start({ url, update, name: "hive.mjs", log }, run, import.meta.dirname)
+  }
+}

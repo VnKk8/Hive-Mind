@@ -2,12 +2,14 @@
 import assert from "node:assert/strict"
 import { spawn, spawnSync } from "node:child_process"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { once } from "node:events"
 import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import os from "node:os"
 import path from "node:path"
 import { createInterface } from "node:readline"
 import { after, before, test } from "node:test"
+import { kept } from "../core/newest.ts"
 import { reports } from "../core/options.ts"
 import { printed } from "../hooks/program.ts"
 import { withHive, withoutHive } from "../hooks/setup.ts"
@@ -203,4 +205,37 @@ test("setup for Claude Code keeps the settings of the person, and remove leaves 
   assert.equal((await run("nonsense")).code, 2)
   await run("remove", "claude")
   assert.ok(!existsSync(at))
+})
+
+test("takes itself out even when its settings are damaged, and leaves no program behind", () => {
+  const home = path.join(dir, "damaged"), at = path.join(home, "skills", "hive"), env = { ...process.env, CLAUDE_CONFIG_DIR: home, XDG_CACHE_HOME: path.join(home, "cache"), HIVE_TOKEN: "" }
+  const hive = (...args: string[]) => spawnSync(process.execPath, [path.join(built, "hive.mjs"), ...args], { env, encoding: "utf8" })
+  const before = process.env.XDG_CACHE_HOME
+  process.env.XDG_CACHE_HOME = env.XDG_CACHE_HOME
+  const copies = kept("https://hive.example.com", "hive.mjs")
+  if (before === undefined) delete process.env.XDG_CACHE_HOME
+  else process.env.XDG_CACHE_HOME = before
+  hive("setup", "claude", "https://hive.example.com/")
+  mkdirSync(copies, { recursive: true })
+  writeFileSync(path.join(copies, "last"), "x.mjs")
+  assert.equal(hive("remove", "claude").status, 0)
+  assert.deepEqual([existsSync(at), existsSync(copies)], [false, false])
+  hive("setup", "claude", "https://hive.example.com")
+  writeFileSync(path.join(at, "hive.json"), "{ broken")
+  assert.equal(hive("remove", "claude").status, 0)
+  assert.equal(existsSync(at), false)
+})
+
+test("answers its program even when the one of the server does not start", async () => {
+  const http = createServer((_, response) => response.end(`// Hive 9.0.0 for a test, updates itself.\nexport const run = () => { throw new Error("needs a newer Node.js") }\n`))
+  await new Promise<void>((done) => http.listen(0, "127.0.0.1", done))
+  const hive = spawn(process.execPath, [path.join(built, "hive.mjs")], { env: { ...process.env, HIVE_URL: `http://127.0.0.1:${(http.address() as AddressInfo).port}`, HIVE_TOKEN: "", XDG_CACHE_HOME: path.join(dir, "fails-at-once") } })
+  try {
+    hive.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", clientInfo: { name: "test" } } })}\n`)
+    const [line] = await once(createInterface({ input: hive.stdout }), "line", { signal: AbortSignal.timeout(10_000) })
+    assert.equal(JSON.parse(line).result.serverInfo.name, "hive")
+  } finally {
+    hive.kill()
+    http.close()
+  }
 })

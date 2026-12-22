@@ -6,7 +6,7 @@ Every engineer works with their own agent, on their own PC. When a test fails, t
 
 There is no boss agent, no shared notes file, and nothing extra to do for the engineers.
 
-**[Install it, step by step](INSTALL.md)** · [Configuration](docs/CONFIGURATION.md) · [How it works](docs/ARCHITECTURE.md) · [Test results and limits](docs/RESEARCH.md) · [Other agents](docs/ADAPTERS.md)
+**[Install it, step by step](INSTALL.md)** · [Configuration](docs/CONFIGURATION.md) · [How it works](docs/ARCHITECTURE.md) · [Test results and limits](docs/RESEARCH.md) · [Other agents](docs/ADAPTERS.md) · [What is new](CHANGELOG.md)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/live-dark.webp">

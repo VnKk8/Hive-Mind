@@ -5,6 +5,7 @@ COPY . .
 RUN cd server && cargo build --release --locked --target "$(uname -m)-unknown-linux-musl" && cp target/*-unknown-linux-musl/release/hive /hive && mkdir /data
 
 FROM scratch
+LABEL org.opencontainers.image.source=https://github.com/VnKk8/QA-Hive-Mind org.opencontainers.image.licenses=MIT
 COPY --from=build /hive /hive
 COPY --from=build /etc/ssl/certs /etc/ssl/certs
 COPY --from=build --chown=10001:10001 /data /data

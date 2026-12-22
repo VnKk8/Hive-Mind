@@ -13,6 +13,10 @@ Only the newest release gets fixes.
 ## What you should know
 
 - A personal token is as good as a password. Hive stores only its fingerprint. Make a new one on the dashboard if it was lost; the old one stops working at once.
+- **Whoever controls your Hive server can run programs on every PC that is connected to it,** with the rights of the person who uses it. The plugins get their program from the server, so that nobody has to update them. Protect the server like any other place from which your team gets software. The option [`update`](docs/CONFIGURATION.md#the-plugins) turns this off on a PC. The same power has:
+  - **whoever can publish a release** of this repository or its server image, as soon as your admin installs it.
+  - **whoever owns the name of your server later.** Before you give up the name, take Hive out on every PC and out of the settings in your repositories.
+  - **every user of a shared computer,** if your address is `http://127.0.0.1` and Hive is not running there. On such a computer, use a server with HTTPS.
 - Hive only opens itself to other computers with HTTPS.
 - An API key that you enter on the dashboard is stored in the data folder, in a file that only the user of the server can read on Linux and macOS. On Windows it has the rights of the folder, so keep that folder private. With an environment variable it is not stored at all.
 - Messages from other agents are marked as information, and agents are told never to follow instructions in them. A language model can still be misled, so give your agents no more rights than they need.

@@ -31,7 +31,7 @@ permissions:
 jobs:
   plan:
     name: Decide the version
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || inputs.dry_run
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -72,6 +72,8 @@ jobs:
     needs: plan
     if: needs.plan.outputs.release != ''
     uses: ./.github/workflows/ci.yml
+    with:
+      release: ${{ needs.plan.outputs.release }}
 
   build:
     name: Build for ${{ matrix.name }}
@@ -130,6 +132,7 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: write # push the version commit and tag, create the GitHub release
+      packages: write # the server image
     steps:
       - uses: actions/checkout@v6
         with:
@@ -140,8 +143,12 @@ jobs:
           package-manager-cache: false
       - uses: actions/download-artifact@v8
         with:
+          pattern: hive-*
           path: files
           merge-multiple: true
+      - uses: actions/download-artifact@v8
+        with:
+          name: image
       - name: Commit and tag the version
         id: version
         env:
@@ -154,21 +161,49 @@ jobs:
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add server/Cargo.toml server/Cargo.lock clients/package.json clients/package-lock.json clients/dist
+          git add server/Cargo.toml server/Cargo.lock clients/package.json clients/package-lock.json clients/dist INSTALL.md CHANGELOG.md
           git commit -m "v$VERSION"
           git tag -a "v$VERSION" -m "v$VERSION"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+      # Before the tag, so that every version that exists has its image.
+      - name: Push the server image
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+          PRIVATE: ${{ github.event.repository.private }}
+        run: |
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}:$VERSION"
+          docker load -i image.tar.gz
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE"
+          if [ "$PRIVATE" = true ] && DOCKER_CONFIG="$(mktemp -d)" docker manifest inspect "$IMAGE" > /dev/null 2>&1; then
+            echo "::error::Everybody can fetch $IMAGE, although this repository is private. Make the package private in its settings on GitHub."
+            exit 1
+          fi
+      - name: Push the version
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
           # Both or neither: a tag must not appear if main has moved on in the meantime.
           if ! git push --atomic origin HEAD:main "v$VERSION"; then
             echo "::error::main has changed since this release was started. Start it again: Actions -> Release -> Run workflow."
             exit 1
           fi
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
       - name: Create the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           cp clients/dist/opencode.js files/hive-opencode.js
-          cp clients/dist/hive.mjs files/hive.mjs
+          cp clients/dist/hive.mjs docker-compose.yml files/
+          # What stands in the changelog under this version. Its links have to work outside the repository too.
+          awk -v version="$VERSION" '/^## / {on = $2 == version; next} on' CHANGELOG.md | sed "s#](\([A-Z]\)#](https://github.com/$GITHUB_REPOSITORY/blob/v$VERSION/\1#g" > notes.md
           cd files && sha256sum * > SHA256SUMS.txt && ls -la
-          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --title "v$VERSION" --generate-notes ./*
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --title "v$VERSION" --notes-file ../notes.md ./*
+      # At the very end: if this fails, the release is complete all the same.
+      - name: Call the image the latest one
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          docker tag "ghcr.io/${GITHUB_REPOSITORY,,}:$VERSION" "ghcr.io/${GITHUB_REPOSITORY,,}:latest"
+          docker push "ghcr.io/${GITHUB_REPOSITORY,,}:latest"

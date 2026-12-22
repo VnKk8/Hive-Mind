@@ -52,11 +52,30 @@ Everything Hive knows is in memory and gone after a restart. Only people, teams 
 | `server/src/people.rs` | People, teams, tokens, access |
 | `server/dashboard` | The dashboard |
 | `clients/core` | Everything on the PC that has nothing to do with a certain agent |
+| `clients/core/newest.ts` | How an installed file gets the program of the server |
 | `clients/opencode` | The OpenCode plugin |
 | `clients/hooks` | The program for Claude Code and Codex: a small MCP server on the PC, called by their hooks, and its setup |
 | `shared` | The guide for the agents and the rules for secrets, used by both sides |
 | `tests/e2e` | The real programs against a real server, with a scripted model |
 | `tests/model` | Real agents on made-up tasks, to see whether a model can do the job |
+
+## Versions
+
+**The server decides which version everybody uses.** It contains the monitor and the programs for OpenCode, Claude Code and Codex. The file on a PC only starts them: it asks the server for the newest program, keeps it in `~/.cache/hive`, and runs it (`clients/core/newest.ts`).
+
+- **The installed file is never changed.** It may be in a repository, and Codex asks its user again when something in the settings changes.
+- **Nothing depends on the update.** If the server is away for more than 3 seconds, sends something else, or its program does not start, the last one that worked runs, otherwise the installed file. A bad release replaces nothing, and the repaired one runs at the next start.
+- **Only over HTTPS** or on the same PC, and not when `NODE_TLS_REJECT_UNAUTHORIZED=0` turns off the check of certificates. The answer is a program, so nobody on the way may change it.
+- **A new server has to understand the programs of the version before it,** because agents that are running keep theirs until they are started again.
+
+**Installed files stay for years, so this may never change:**
+
+| What | Why |
+|---|---|
+| The address `/clients/<name>`, the words `updates itself` in the first line, and the function `run`. It gets the context of OpenCode, or for the others the folder in which `hive.json` is | That is how an installed file finds and starts the program |
+| The names and the meaning of the [options](CONFIGURATION.md#the-plugins) | People have written them into their settings |
+| For Claude Code and Codex: the tool `hive_event`, the hooks that call it, and the fields they send | `setup` has written them into the settings. A new hook would mean that everybody runs `setup` again |
+| What a plugin says to the server may only grow. New fields are optional, old ones stay | An installed file of any age talks to the server itself when it has no newer program yet and the server is slow |
 
 ## Limits
 
