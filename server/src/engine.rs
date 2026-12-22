@@ -1,14 +1,15 @@
 //! Searching, talking and waiting around the rules in `swarm`.
 use crate::{
-    knowledge,
+    config::Knowledge,
+    knowledge::{self, Fault, NewEntry, Proof},
     llm::Look,
     people::People,
-    search::{Hits, Search, Trouble},
-    swarm::{Message, Push, Swarm},
+    search::{Hits, Search, Trouble, Verdict},
+    swarm::{Message, Push, Swarm, ToKeep},
 };
 use serde_json::Value;
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     sync::{Arc, Mutex, RwLock},
     time::{Duration, Instant},
 };
@@ -27,6 +28,7 @@ pub struct Hive {
     search: Arc<dyn Search>,
     /// Not set unless somebody connects one.
     pub knowledge: knowledge::Client,
+    keeping: tokio::sync::Mutex<()>,
     streams: Mutex<Streams>,
     streams_opened: std::sync::atomic::AtomicU64,
     changed: Notify,
@@ -63,6 +65,7 @@ impl Hive {
             people,
             search,
             knowledge: knowledge::Client::new(None),
+            keeping: Default::default(),
             streams: Mutex::default(),
             streams_opened: 0.into(),
             changed: Notify::new(),
@@ -136,7 +139,7 @@ impl Hive {
         let mut hints: HashMap<String, Vec<crate::search::Hit>> = HashMap::new();
         for (size, look) in [(QUICK, Look::Quick), (THOROUGH, Look::Thorough)] {
             let left: Vec<String> = self.with(|s| keys.iter().filter(|k| !s.has_help(&me, k)).cloned().collect());
-            let (asker, cards) = self.with(|s| (s.asker(&me, &left), [s.cards(&me), s.known_cards(&ids)].concat()));
+            let (asker, cards) = self.with(|s| (s.asker(&me, &left), [s.cards(&me, &ids), s.known_cards(&ids)].concat()));
             let Some(asker) = asker else { return };
             if cards.is_empty() {
                 break;
@@ -239,6 +242,80 @@ impl Hive {
         self.start(me, fresh);
     }
 
+    // ---- into the knowledge base
+
+    fn keep_soon(self: &Arc<Self>) {
+        if self.knowledge.is_set() {
+            tokio::spawn(self.clone().keep());
+        }
+    }
+
+    /// Saves what was settled and is not there yet, and objects to what was removed here. Whatever does not work now stays for the next time.
+    pub async fn keep(self: Arc<Self>) {
+        let (Ok(_alone), Some(settings)) = (self.keeping.try_lock(), self.knowledge.settings()) else { return };
+        // Teams it does not know, and answers it did not take: the others should not wait for them.
+        let (mut teams, mut tried) = (BTreeSet::new(), BTreeSet::new());
+        for o in self.with(|s| s.take_objections()) {
+            let proof = Proof { link: o.link.clone(), quote: Some("Somebody removed this answer in Hive because it is wrong.".into()) };
+            // Refused: somebody has changed or removed the entry since. Then it is not this answer any more.
+            if let Err(Fault::Away(_) | Fault::Denied(_)) = self.knowledge.prove(&o.team, o.entry, &o.wording, &proof, false).await {
+                self.with(|s| s.object(o))
+            }
+        }
+        while let Some(next) = self.with(|s| s.to_keep(&|team, id| !teams.contains(team) && !tried.contains(&id))) {
+            tried.insert(next.id);
+            match self.save(&settings, &next).await {
+                Ok((entry, wording)) => self.with(|s| s.kept(next.id, entry, wording)),
+                Err(Fault::Refused(status, why)) => {
+                    tracing::warn!(status, why, "the knowledge base did not take an answer");
+                    self.with(|s| s.not_kept(next.id))
+                }
+                Err(Fault::Denied(_)) => {
+                    teams.insert(next.team);
+                }
+                Err(Fault::Away(_)) => return,
+            }
+        }
+    }
+
+    /// Under which number the answer is there afterwards: as a new entry, or as one that says the same already.
+    async fn save(&self, settings: &Knowledge, a: &ToKeep) -> Result<(u64, String), Fault> {
+        let visible_to = a.readers.as_ref().map(|r| r.iter().filter_map(|t| settings.team(t)).collect::<Vec<_>>());
+        let everybody = visible_to.is_none();
+        let mut new =
+            NewEntry { about: a.topic.clone(), text: a.text.clone(), proof: Proof { link: a.link.clone(), quote: None }, visible_to, overrides: vec![] };
+        // What only some may read does not stand for an answer that everybody may read.
+        let known: Vec<_> = self.knowledge.search(&a.team, &a.text).await?.into_iter().filter(|k| k.limited.is_none() || !everybody).collect();
+        // The same words: an earlier try got through after all. Then it recognizes them itself.
+        if !known.is_empty() && !known.iter().any(|k| k.text == a.text) {
+            let texts: Vec<String> = known.iter().map(|k| k.text.clone()).collect();
+            // Without a verdict it counts as new. Rather twice than lost.
+            match self.search.compare(&a.text, &texts).await.unwrap_or(Verdict::New) {
+                Verdict::Same(i) => match self.knowledge.prove(&a.team, known[i].id, &known[i].wording, &new.proof, true).await {
+                    Err(Fault::Refused(..)) => {}
+                    done => return done.map(|()| (known[i].id, known[i].wording.clone())),
+                },
+                // An objection that not everybody can read would leave the others puzzled.
+                Verdict::Contradicts(i) if everybody => new.overrides = vec![known[i].id],
+                _ => {}
+            }
+        }
+        match self.knowledge.save(&a.team, &new).await {
+            // It does not know one of the teams, or the other entry is gone: then the plain answer, for the own team only if it is not for everybody.
+            Err(Fault::Refused(..)) if !new.overrides.is_empty() || new.visible_to.as_ref().is_some_and(|v| !v.is_empty()) => {
+                (new.overrides, new.visible_to) = (vec![], new.visible_to.map(|_| vec![]));
+                self.knowledge.save(&a.team, &new).await
+            }
+            done => done,
+        }
+    }
+
+    pub fn remove_answer(self: &Arc<Self>, id: u64, team: Option<&str>) -> bool {
+        let done = self.with(|s| s.remove_answer(id, team));
+        self.keep_soon();
+        done
+    }
+
     // ---- the tools of an agent
 
     pub fn tool(self: &Arc<Self>, me: &str, tool: &str, input: &Value) -> String {
@@ -266,7 +343,10 @@ impl Hive {
                 "SENT. Whoever may know is brought into a room with you. Keep working, answers arrive on their own.".into()
             }),
             "hive_say" => self.with(|s| s.say(me, &text("room"), &text("text"), now)).map(|()| "SENT.".into()),
-            "hive_solved" => self.with(|s| s.solved(me, &text("room"), &text("answer"), now)).map(|()| "SENT. Hive keeps the answer for the next one.".into()),
+            "hive_solved" => self.with(|s| s.solved(me, &text("room"), &text("answer"), now)).map(|()| {
+                self.keep_soon();
+                "SENT. Hive keeps the answer for the next one.".into()
+            }),
             _ => Err(format!("There is no such tool. Tools: {}.", TOOLS.join(", "))),
         };
         done.unwrap_or_else(|e| e)

@@ -49,7 +49,22 @@ pub struct Hit {
 /// Per agent and problem key.
 pub type Hits = HashMap<(String, String), Vec<Hit>>;
 
+/// What a new answer is to those that are known already. The number is the place in their list.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Verdict {
+    /// Says what this one says, in other words.
+    Same(usize),
+    /// Cannot be true together with this one.
+    Contradicts(usize),
+    New,
+}
+
 pub trait Search: Send + Sync {
+    /// A new answer next to the most similar ones that are known.
+    fn compare<'a>(&'a self, _new: &'a str, _known: &'a [String]) -> BoxFuture<'a, Result<Verdict, Problem>> {
+        Box::pin(async { Ok(Verdict::New) })
+    }
+
     /// Every asker against every card, in one question.
     fn fits<'a>(&'a self, askers: &'a [Asker], cards: &'a [Card], look: Look, urgent: bool) -> BoxFuture<'a, Result<Hits, Problem>>;
 
@@ -199,7 +214,45 @@ fn read_work(answer: &Value, others: &[Card]) -> Vec<String> {
     ids
 }
 
+const COMPARE: &str = "You compare what is known. Your whole reply is one JSON object, nothing before or after it. Inside its texts use no quotation marks.";
+
+pub fn compare_question(new: &str, known: &[String]) -> String {
+    let known: Vec<_> = known.iter().enumerate().map(|(i, k)| format!("{}. {k}", i + 1)).collect();
+    format!(
+        r#"A knowledge base keeps what was found out about failed checks and open questions. Somebody wants to save a new answer. Compare it with the most similar ones that are known.
+
+Known:
+{}
+
+New: {new}
+
+- "same": a known one says this already, in other words. Nothing that a colleague needs would be lost if the new one is not saved.
+- "contradicts": both cannot be true at the same time.
+- "new": anything else, also if it is about the same page or the same check.
+
+Reply with only JSON, "why" with at most 15 words: {{"answer": {{"why": "", "verdict": "same" | "contradicts" | "new", "number": <number of the known one, or null>}}}}"#,
+        known.join("\n")
+    )
+}
+
+fn read_verdict(answer: &Value, known: usize) -> Verdict {
+    let a = &answer["answer"];
+    let at = a["number"].as_u64().or_else(|| a["number"].as_str()?.trim().parse().ok()).map(|n| n as usize).filter(|n| (1..=known).contains(n));
+    match (a["verdict"].as_str(), at) {
+        (Some("same"), Some(n)) => Verdict::Same(n - 1),
+        (Some("contradicts"), Some(n)) => Verdict::Contradicts(n - 1),
+        _ => Verdict::New,
+    }
+}
+
 impl Search for Client {
+    fn compare<'a>(&'a self, new: &'a str, known: &'a [String]) -> BoxFuture<'a, Result<Verdict, Problem>> {
+        Box::pin(async move {
+            let answer = self.ask(COMPARE, &compare_question(new, known), Look::Thorough, false, "answer").await?;
+            Ok(read_verdict(&answer, known.len()))
+        })
+    }
+
     fn same_work<'a>(&'a self, me: &'a Card, others: &'a [Card]) -> BoxFuture<'a, Result<Vec<String>, Problem>> {
         Box::pin(async move {
             let answer = self.ask(SYSTEM, &work_question(me, others), Look::Quick, false, "same").await?;
@@ -304,6 +357,26 @@ mod tests {
             assert!(q.contains(part), "{part}\n{q}");
         }
         assert_eq!(read_work(&json!({ "same": ["[s2]", "s2", "s1", "s9", 4] }), &others), ["s2"]);
+    }
+
+    #[test]
+    fn only_a_clear_verdict_about_a_known_answer_counts() {
+        let q = compare_question("the limit is 60", &["it is 50".into(), "maps".into()]);
+        for part in ["1. it is 50\n2. maps", "New: the limit is 60"] {
+            assert!(q.contains(part), "{part}\n{q}");
+        }
+        let read = |v: Value| read_verdict(&json!({ "answer": v }), 2);
+        assert_eq!(read(json!({ "verdict": "same", "number": 2 })), Verdict::Same(1));
+        assert_eq!(read(json!({ "verdict": "contradicts", "number": "1" })), Verdict::Contradicts(0));
+        for v in [
+            json!({ "verdict": "same", "number": 3 }),
+            json!({ "verdict": "same", "number": 0 }),
+            json!({ "verdict": "new", "number": 1 }),
+            json!({}),
+            json!("same"),
+        ] {
+            assert_eq!(read(v), Verdict::New);
+        }
     }
 
     #[test]

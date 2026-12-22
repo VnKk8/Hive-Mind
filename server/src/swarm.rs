@@ -24,6 +24,10 @@ const REMEMBERED: usize = 200;
 const FOUND: usize = 500;
 /// Nobody has judged whether they fit, so only the best ones.
 const UNJUDGED: usize = 3;
+/// The longest text that the knowledge base takes, and the longest that is shown of an answer.
+const WHOLE: usize = 900;
+/// How often an answer is offered that it does not take.
+const TRIES: u8 = 3;
 const PER_CARD: usize = 10;
 const LAST_POSTS: usize = 6;
 const LAST_LINES: usize = 8;
@@ -192,6 +196,9 @@ struct Room {
     solved: bool,
     /// Nobody has a problem here: the members work on the same thing.
     work: bool,
+    /// Where the problem came up, and the name of the check. No name: it is a question.
+    project: String,
+    check: Option<String>,
     /// Turned out to be about the same as this older room.
     merged: Option<String>,
 }
@@ -210,6 +217,54 @@ struct Answer {
     at: SystemTime,
     /// How many problems it has explained since.
     used: u32,
+    /// Rests on something that not everybody may read, so it stays in the team.
+    own: bool,
+    /// How it is called and what it says in the knowledge base, and where it was said.
+    topic: String,
+    written: String,
+    link: String,
+    keep: Keep,
+}
+
+/// Whether an answer is in the knowledge base.
+#[derive(Debug, Clone, PartialEq)]
+enum Keep {
+    /// Not yet. It has refused it this many times.
+    Waiting(u8),
+    /// As this entry, in this version.
+    Done(u64, String),
+    /// It does not take it, or it was never meant to last.
+    Never,
+}
+
+/// An answer on its way into the knowledge base.
+#[derive(Debug, Clone)]
+pub struct ToKeep {
+    pub id: u64,
+    pub team: String,
+    pub topic: String,
+    pub text: String,
+    pub link: String,
+    /// The other teams that may read it. None: everybody.
+    pub readers: Option<Vec<String>>,
+}
+
+/// An answer that was removed here although the knowledge base has it.
+#[derive(Debug, Clone)]
+pub struct Objection {
+    pub team: String,
+    pub entry: u64,
+    pub wording: String,
+    pub link: String,
+}
+
+/// A text with the answer in full. If it gets too long, the description of the problem is shortened, and then what the answer rests on.
+fn told(head: &str, about: &str, answer: &str, rests: &str) -> String {
+    let settled = format!("Settled: {answer}");
+    let left = WHOLE.saturating_sub(head.chars().count() + settled.chars().count() + 4);
+    let about: String = about.chars().take(left).collect();
+    let end = if about.ends_with(['.', '?', '!']) { " " } else { ". " };
+    format!("{head}: {about}{end}{settled}{rests}").chars().take(WHOLE).collect::<String>().trim_end().into()
 }
 
 /// Something that the knowledge base has shown.
@@ -256,6 +311,9 @@ pub struct Swarm {
     rooms: Vec<Room>,
     memory: VecDeque<Answer>,
     known: VecDeque<Known>,
+    /// The answer that is being saved right now. If it is removed meanwhile, whose it was and where it was said.
+    saving: Option<(u64, Option<(String, String)>)>,
+    objections: VecDeque<Objection>,
     counter: u64,
     out: Vec<(String, String, Push)>,
     events: VecDeque<Event>,
@@ -276,6 +334,8 @@ impl Swarm {
             rooms: vec![],
             memory: VecDeque::new(),
             known: VecDeque::new(),
+            saving: None,
+            objections: VecDeque::new(),
             counter: 0,
             out: vec![],
             events: VecDeque::new(),
@@ -682,12 +742,17 @@ impl Swarm {
         })
     }
 
-    /// Everybody an agent may meet, and the answers it may see.
-    pub fn cards(&self, me: &str) -> Vec<Card> {
+    fn may_read(&self, team: &str, a: &Answer) -> bool {
+        if a.own { a.team == team } else { self.may_all(team, &a.teams) }
+    }
+
+    /// Everybody an agent may meet, and the answers it may see. Those that the knowledge base has just shown are left out: it knows best what became of them.
+    pub fn cards(&self, me: &str, shown: &[u64]) -> Vec<Card> {
         let Some(mine) = self.sessions.get(me).map(|s| s.team.clone()) else { return vec![] };
         let mut cards: Vec<Card> =
             self.sessions.keys().filter(|id| *id != me).filter_map(|id| self.card(id, None)).filter(|c| self.may(&mine, &c.team)).collect();
-        let answers: Vec<_> = self.memory.iter().filter(|a| self.may_all(&mine, &a.teams)).collect();
+        let twice = |a: &Answer| matches!(a.keep, Keep::Done(entry, _) if shown.contains(&entry));
+        let answers: Vec<_> = self.memory.iter().filter(|a| self.may_read(&mine, a) && !twice(a)).collect();
         for (i, part) in answers.chunks(PER_CARD).enumerate() {
             cards.push(Card {
                 id: format!("m{}", i + 1),
@@ -825,9 +890,10 @@ impl Swarm {
     }
     /// An entry of the knowledge base that not everybody may read is only for the teams that found it there.
     fn reads(&self, team: &str, l: &Line) -> bool {
-        match l.from {
-            Source::Known(id) => self.known(id).is_some_and(|k| k.entry.limited.is_none() || k.teams.contains(team)),
-            _ => true,
+        match &l.from {
+            Source::Known(id) => self.known(*id).is_some_and(|k| k.entry.limited.is_none() || k.teams.contains(team)),
+            Source::Memory(id) => self.memory.iter().find(|a| a.id == *id).is_none_or(|a| self.may_read(team, a)),
+            Source::Session(_) => true,
         }
     }
     /// For this agent: what others know.
@@ -860,6 +926,13 @@ impl Swarm {
         Some(Line { from, text: h.text.clone(), sure: h.sure })
     }
 
+    fn problem_room(&mut self, me: &str, trouble: &Open, now: Instant) -> usize {
+        let r = self.new_room(trouble.full(), now);
+        self.rooms[r].project = self.sessions[me].project.clone();
+        self.rooms[r].check = (!trouble.question).then(|| trouble.name.clone());
+        r
+    }
+
     fn new_room(&mut self, text: String, now: Instant) -> usize {
         let id = format!("r{}", self.rooms_opened + 1);
         self.rooms_opened += 1;
@@ -878,6 +951,8 @@ impl Swarm {
             closed: false,
             solved: false,
             work: false,
+            project: String::new(),
+            check: None,
             merged: None,
         });
         self.rooms.len() - 1
@@ -912,7 +987,7 @@ impl Swarm {
             self.rooms[r].maybe.extend(lines);
             return self.tell(me, Some(id.clone()), format!("[Hive, room {id}] Another possible link for {}:\n{list}", trouble.title()), teams);
         }
-        let r = self.new_room(trouble.full(), now);
+        let r = self.problem_room(me, &trouble, now);
         let teams: BTreeSet<String> = lines.iter().flat_map(|l| self.teams_of(l)).chain([my_team.clone()]).collect();
         let list = self.list(&lines, me);
         let somebody = lines.iter().any(|l| matches!(l.from, Source::Session(_)));
@@ -992,7 +1067,8 @@ impl Swarm {
         let written: Vec<&Known> = knows.iter().filter_map(|l| if let Source::Known(id) = l.from { self.known(id) } else { None }).collect();
         by.extend(written.iter().filter_map(|k| k.by.clone()));
         let only_kept = !knows.is_empty() && kept.len() + written.len() == knows.len();
-        for a in self.memory.iter_mut().filter(|a| kept.contains(&a.id)) {
+        let entries: Vec<u64> = written.iter().map(|k| k.entry.id).collect();
+        for a in self.memory.iter_mut().filter(|a| kept.contains(&a.id) || matches!(a.keep, Keep::Done(e, _) if entries.contains(&e))) {
             a.used += 1
         }
         let mut stuck: Vec<(String, String)> = vec![];
@@ -1037,7 +1113,7 @@ impl Swarm {
             }
         }
         let mut r = room.unwrap_or_else(|| {
-            let r = self.new_room(trouble.full(), now);
+            let r = self.problem_room(me, &trouble, now);
             self.rooms[r].teams.insert(my_team.clone());
             r
         });
@@ -1395,16 +1471,77 @@ impl Swarm {
             .collect();
         let rests = if rests_on.is_empty() { String::new() } else { format!(" It rests on: {}", rests_on.join(" / ")) };
         let about = room.text.clone();
-        let text: String = format!("{}, {project}, {about}. Settled: {answer}{rests}", team(&my_team)).chars().take(900).collect();
+        let text = told(&format!("{}, {project}", team(&my_team)), &about, &answer, &rests);
         let teams = room.teams.clone();
-        let answer = Answer { id: self.next(), team: my_team, about, text, teams, answer, rests_on, project, at: SystemTime::now(), used: 0 };
+        let limited = |l: &Line| matches!(l.from, Source::Known(id) if self.known(id).is_none_or(|k| k.entry.limited.is_some()));
+        let own = room.lines.iter().chain(&room.maybe).any(limited);
+        let head = format!("{} in {}", if room.check.is_some() { "Failed check" } else { "Question" }, room.project);
+        let written = told(&head, &about, &answer, &rests);
+        let topic = match &room.check {
+            Some(name) => format!("failure:{}/{name}", room.project),
+            None => format!("question:{}", room.project),
+        };
+        let at = SystemTime::now();
+        let link = format!("hive:{}-{}", room.id, unix(at));
+        // What two agents agree on for a day is no knowledge.
+        let keep = if room.work { Keep::Never } else { Keep::Waiting(0) };
+        let topic = topic.chars().take(200).collect::<String>().trim_end().into();
+        let answer = Answer { id: self.next(), team: my_team, about, text, teams, answer, rests_on, project, at, used: 0, own, topic, written, link, keep };
         self.memory.retain(|a| a.team != answer.team || a.about != answer.about);
         self.memory.push_back(answer);
         if self.memory.len() > REMEMBERED {
-            self.memory.pop_front();
+            // First one that is safe in the knowledge base.
+            let safe = self.memory.iter().position(|a| !matches!(a.keep, Keep::Waiting(_)));
+            self.memory.remove(safe.unwrap_or(0));
         }
         self.close_finished_rooms(now);
         Ok(())
+    }
+
+    // ---- into the knowledge base
+
+    /// The next answer that is not there yet. `may`: whether to try this team and this answer now.
+    pub fn to_keep(&mut self, may: &dyn Fn(&str, u64) -> bool) -> Option<ToKeep> {
+        let a = self.memory.iter().find(|a| matches!(a.keep, Keep::Waiting(_)) && may(&a.team, a.id))?;
+        let all: Vec<String> = self.people.read().unwrap().teams().iter().map(|t| t.name.clone()).collect();
+        let readers: Vec<String> = all.iter().filter(|t| self.may_read(t, a)).cloned().collect();
+        let readers = (readers.len() < all.len() || a.own).then(|| readers.into_iter().filter(|t| *t != a.team).collect());
+        let next = ToKeep { id: a.id, team: a.team.clone(), topic: a.topic.clone(), text: a.written.clone(), link: a.link.clone(), readers };
+        self.saving = Some((next.id, None));
+        Some(next)
+    }
+
+    pub fn kept(&mut self, id: u64, entry: u64, wording: String) {
+        if let Some((_, Some((team, link)))) = self.saving.take_if(|s| s.0 == id) {
+            return self.object(Objection { team, entry, wording, link });
+        }
+        if let Some(a) = self.memory.iter_mut().find(|a| a.id == id) {
+            a.keep = Keep::Done(entry, wording)
+        }
+    }
+
+    pub fn not_kept(&mut self, id: u64) {
+        self.saving = None;
+        if let Some(a) = self.memory.iter_mut().find(|a| a.id == id)
+            && let Keep::Waiting(n) = a.keep
+        {
+            a.keep = if n + 1 < TRIES { Keep::Waiting(n + 1) } else { Keep::Never }
+        }
+    }
+
+    pub fn waiting_to_be_kept(&self) -> usize {
+        self.memory.iter().filter(|a| matches!(a.keep, Keep::Waiting(_))).count() + self.objections.len()
+    }
+
+    pub fn object(&mut self, o: Objection) {
+        self.objections.push_back(o);
+        if self.objections.len() > REMEMBERED {
+            self.objections.pop_front();
+        }
+    }
+
+    pub fn take_objections(&mut self) -> Vec<Objection> {
+        std::mem::take(&mut self.objections).into()
     }
 
     // ---- the last look before an agent finishes
@@ -1615,7 +1752,7 @@ impl Swarm {
             "teams": teams.into_iter().map(|(name, (sessions, working, open))| json!({ "name": name, "sessions": sessions, "working": working, "open": open })).collect::<Vec<_>>(),
             "problems": problems, "rooms": rooms, "events": events, "results": self.results(&near, &sees),
             "mine": self.sessions.values().filter(|s| s.online && s.person == person).count(),
-            "remembered": self.memory.iter().filter(|a| sees(&a.teams)).count(),
+            "remembered": self.memory.iter().filter(|a| viewer.is_none_or(|v| self.may_read(v, a))).count(),
         })
     }
 
@@ -1677,17 +1814,23 @@ impl Swarm {
     }
 
     pub fn answers(&self, viewer: Option<&str>) -> Value {
-        json!({ "answers": self.memory.iter().rev().filter(|a| viewer.is_none_or(|v| self.may_all(v, &a.teams))).map(|a| json!({
+        json!({ "answers": self.memory.iter().rev().filter(|a| viewer.is_none_or(|v| self.may_read(v, a))).map(|a| json!({
             "id": a.id, "team": a.team, "project": a.project, "about": a.about, "answer": a.answer, "rests_on": a.rests_on, "at": unix(a.at), "used": a.used,
+            "saved": match a.keep { Keep::Done(..) => Some(true), Keep::Waiting(_) => Some(false), Keep::Never => None },
         })).collect::<Vec<_>>() })
     }
 
     /// A wrong answer must not spread. Its own team may remove it, and every admin.
     pub fn remove_answer(&mut self, id: u64, team: Option<&str>) -> bool {
-        let before = self.memory.len();
-        self.memory.retain(|a| a.id != id || team.is_some_and(|t| t != a.team));
-        if self.memory.len() == before {
-            return false;
+        let Some(at) = self.memory.iter().position(|a| a.id == id && team.is_none_or(|t| t == a.team)) else { return false };
+        let gone = self.memory.remove(at).expect("there");
+        match gone.keep {
+            Keep::Done(entry, wording) => self.object(Objection { team: gone.team, entry, wording, link: gone.link }),
+            _ => {
+                if let Some(s) = self.saving.as_mut().filter(|s| s.0 == id) {
+                    s.1 = Some((gone.team, gone.link))
+                }
+            }
         }
         for r in &mut self.rooms {
             r.lines.retain(|l| l.from != Source::Memory(id));

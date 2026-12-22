@@ -13,7 +13,7 @@ use hive_server::{
     knowledge::{Client, Fault, NewEntry, Proof},
     llm::{Look, Problem},
     people::People,
-    search::{Asker, Card, Hit, Hits, Kind, Search, Trouble},
+    search::{Asker, Card, Hit, Hits, Kind, Search, Trouble, Verdict},
 };
 use serde_json::{Value, json};
 use std::{
@@ -32,6 +32,7 @@ struct Base {
     /// Answers with this status instead, a save only with the second one.
     fails: Option<u16>,
     refuses: Option<(u16, &'static str)>,
+    no_team_b: bool,
     hangs: bool,
 }
 type Shared = Arc<Mutex<Base>>;
@@ -86,6 +87,9 @@ async fn save(State(base): State<Shared>, h: HeaderMap, Json(b): Json<Value>) ->
     base.saved.push((team.clone(), b.clone()));
     if let Some((s, why)) = base.refuses {
         return refused(s, why);
+    }
+    if base.no_team_b && b["visible_to"].as_array().is_some_and(|v| v.contains(&json!("b"))) {
+        return refused(422, "there is no team b");
     }
     let id = base.entries.len() as u64 + 1;
     base.entries.push(entry(id, &team, b["text"].as_str().unwrap(), json!({ "visible_to": b["visible_to"] })));
@@ -226,9 +230,18 @@ async fn one_that_hangs_costs_five_seconds_once() {
 #[derive(Default)]
 struct Script {
     broken: bool,
+    /// A known answer with this word says the same as every new one, or cannot be true together with it.
+    same: Option<&'static str>,
+    against: Option<&'static str>,
 }
 
 impl Search for Script {
+    fn compare<'a>(&'a self, _: &'a str, known: &'a [String]) -> BoxFuture<'a, Result<Verdict, Problem>> {
+        let at = |word: Option<&str>| known.iter().position(|k| word.is_some_and(|w| k.contains(w)));
+        let verdict = at(self.same).map(Verdict::Same).or(at(self.against).map(Verdict::Contradicts)).unwrap_or(Verdict::New);
+        Box::pin(async move { if self.broken { Err(Problem::Missing) } else { Ok(verdict) } })
+    }
+
     fn same_work<'a>(&'a self, _: &'a Card, others: &'a [Card]) -> BoxFuture<'a, Result<Vec<String>, Problem>> {
         Box::pin(async { Ok(others.iter().filter(|c| c.working_on.contains("together")).map(|c| c.id.clone()).collect()) })
     }
@@ -294,6 +307,26 @@ impl Lab {
     }
     fn inbox(&self, id: &str) -> String {
         self.hive.with(|s| s.unread(id)).iter().map(|m| m.text.clone()).collect::<Vec<_>>().join("\n")
+    }
+    /// Fails, meets somebody who knows the rule, and settles it.
+    async fn settle(&self, a: &str, check: &str, answer: &str) {
+        self.fail(a, check, "expected 0, received 4.90").await;
+        let room = self.hive.with(|s| s.mine("pA"))["agents"][0]["rooms"][0]["id"].as_str().unwrap().to_string();
+        assert!(self.tool(a, "hive_solved", json!({ "room": room, "answer": answer })).starts_with("SENT"));
+        self.kept().await
+    }
+    async fn kept(&self) {
+        for _ in 0..20 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            self.hive.clone().keep().await
+        }
+    }
+    fn saved(&self) -> Vec<(String, Value)> {
+        self.base.lock().unwrap().saved.clone()
+    }
+    /// It rests after a failure. New settings end that.
+    fn no_rest(&self) {
+        self.hive.knowledge.set(self.hive.knowledge.settings())
     }
     fn knows(&self, entries: Vec<Value>) {
         self.base.lock().unwrap().entries = entries
@@ -363,7 +396,7 @@ async fn an_entry_stays_with_the_teams_that_may_read_it() {
 
 #[tokio::test]
 async fn without_a_search_model_it_still_shows_what_is_known() {
-    let l = lab(Script { broken: true }).await;
+    let l = lab(Script { broken: true, ..Script::default() }).await;
     l.knows((1..=5).map(|i| entry(i, "b", &format!("shipping rule {i}"), json!({}))).collect());
     let a = l.join("A", &["own"]);
     l.fail(&a, "shipping is free", "x").await;
@@ -379,4 +412,236 @@ async fn when_it_is_away_everything_goes_on_as_without_it() {
     l.fail(&a, "shipping is free", "x").await;
     has(&l.inbox(&a), &["room r1 with an agent of the B team", "shipping rule of B"]);
     has_not(&l.inbox(&a), &["nowledge base"]);
+}
+
+// ---- keeping what was settled
+
+#[tokio::test]
+async fn a_settled_problem_is_saved_for_good() {
+    let l = lab(Script::default()).await;
+    let (a, _b) = (l.join("A", &["own"]), l.join("B", &["shipping rule: free from 60"]));
+    l.settle(&a, "shipping is free", "The check is outdated.").await;
+    let saved = l.saved();
+    assert_eq!(saved.len(), 1, "once: {saved:?}");
+    let (team, e) = &saved[0];
+    assert_eq!((team.as_str(), e["kind"].as_str(), e["about"].as_str()), ("a", Some("solved"), Some("failure:project-A/shipping is free")));
+    assert_eq!(
+        e["text"],
+        "Failed check in project-A: shipping is free: expected 0, received 4.90. Settled: The check is outdated. It rests on: B team: shipping rule: free from 60"
+    );
+    assert_eq!(e["proof"]["proof"], "person");
+    has(e["proof"]["link"].as_str().unwrap(), &["hive:r1-"]);
+    assert!(e.get("visible_to").is_none() && e.get("overrides").is_none());
+    assert_eq!(l.hive.with(|s| s.answers(None))["answers"][0]["saved"], true);
+
+    // The next one gets it once, as the knowledge base has it.
+    let c = l.join("C", &["other"]);
+    l.base.lock().unwrap().entries[0]["text"] = json!("shipping rule, corrected by a person");
+    l.fail(&c, "shipping again", "x").await;
+    has(&l.inbox(&c), &["corrected by a person"]);
+    has_not(&l.inbox(&c), &["Hive remembers"]);
+}
+
+#[tokio::test]
+async fn a_question_is_saved_too() {
+    let l = lab(Script::default()).await;
+    let (a, _b) = (l.join("A", &["own"]), l.join("B", &["Which rule: free from 60"]));
+    l.tool(&a, "hive_ask", json!({ "text": "Which limit is right?" }));
+    l.kept().await;
+    l.tool(&a, "hive_solved", json!({ "room": "r1", "answer": "60." }));
+    l.kept().await;
+    let e = &l.saved()[0].1;
+    assert_eq!(e["about"], "question:project-A");
+    has(e["text"].as_str().unwrap(), &["Question in project-A: Which limit is right? Settled: 60. It rests on: B team"]);
+}
+
+#[tokio::test]
+async fn the_same_in_other_words_confirms_what_is_there() {
+    let l = lab(Script { same: Some("known long"), ..Script::default() }).await;
+    l.knows(vec![entry(7, "b", "shipping maybe, known long ago", json!({}))]);
+    let (a, _b) = (l.join("A", &["own"]), l.join("B", &["shipping rule of B"]));
+    l.settle(&a, "shipping is free", "The check is outdated.").await;
+    assert!(l.saved().is_empty());
+    let proofs = l.base.lock().unwrap().proofs.clone();
+    assert_eq!(proofs.len(), 1);
+    assert_eq!((proofs[0].0, proofs[0].1["result"].as_str(), proofs[0].1["wording"].as_str()), (7, Some("confirmed"), Some("w7")));
+    assert_eq!(l.hive.with(|s| s.answers(None))["answers"][0]["saved"], true);
+}
+
+#[tokio::test]
+async fn what_only_some_may_read_is_no_reason_to_save_nothing() {
+    let l = lab(Script { same: Some("known long"), ..Script::default() }).await;
+    l.knows(vec![entry(7, "b", "shipping, known long ago", json!({ "visible_to": ["a"] }))]);
+    let (a, _b) = (l.join("A", &["own"]), l.join("B", &["shipping rule of B"]));
+    l.settle(&a, "shipping is free", "The check is outdated.").await;
+    assert_eq!((l.saved().len(), l.base.lock().unwrap().proofs.len()), (1, 0));
+}
+
+#[tokio::test]
+async fn a_contradiction_is_saved_and_named() {
+    let l = lab(Script { against: Some("from 50"), ..Script::default() }).await;
+    l.knows(vec![entry(7, "b", "shipping, free from 50", json!({}))]);
+    let (a, _b) = (l.join("A", &["own"]), l.join("B", &["shipping rule of B"]));
+    l.settle(&a, "shipping is free", "Free from 60.").await;
+    assert_eq!(l.saved()[0].1["overrides"], json!([7]));
+}
+
+#[tokio::test]
+async fn without_a_model_everything_counts_as_new() {
+    let l = lab(Script { broken: true, same: Some("shipping"), ..Script::default() }).await;
+    l.knows(vec![entry(7, "b", "shipping, known", json!({}))]);
+    let a = l.join("A", &["own"]);
+    l.settle(&a, "shipping is free", "Free from 60.").await;
+    assert_eq!(l.saved().len(), 1);
+}
+
+#[tokio::test]
+async fn teams_that_are_kept_apart_stay_apart() {
+    let l = lab(Script::default()).await;
+    l.hive.people.write().unwrap().set_meets("A", Some(["B".to_string()].into())).unwrap();
+    let (a, _b) = (l.join("A", &["own"]), l.join("B", &["shipping rule of B"]));
+    l.settle(&a, "shipping is free", "The check is outdated.").await;
+    assert_eq!(l.saved()[0].1["visible_to"], json!(["b"]));
+}
+
+#[tokio::test]
+async fn a_team_that_is_unknown_there_does_not_stop_the_rest() {
+    let l = lab(Script::default()).await;
+    l.hive.people.write().unwrap().set_meets("A", Some(["B".to_string()].into())).unwrap();
+    l.base.lock().unwrap().no_team_b = true;
+    let (a, _b) = (l.join("A", &["own"]), l.join("B", &["shipping rule of B"]));
+    l.settle(&a, "shipping is free", "The check is outdated.").await;
+    let saved = l.saved();
+    assert_eq!((saved.len(), &saved[1].1["visible_to"]), (2, &json!([])), "then only the own team can read it");
+}
+
+#[tokio::test]
+async fn an_answer_that_rests_on_a_limited_entry_stays_in_the_team() {
+    let l = lab(Script::default()).await;
+    l.knows(vec![entry(1, "b", "shipping rule: secret 60", json!({ "visible_to": ["a"] }))]);
+    let a = l.join("A", &["own"]);
+    l.settle(&a, "shipping is free", "It is the secret 60.").await;
+    assert_eq!(l.saved()[0].1["visible_to"], json!([]));
+    assert_eq!(l.hive.with(|s| s.answers(Some("C")))["answers"], json!([]));
+    assert_eq!(l.hive.with(|s| s.answers(Some("A")))["answers"].as_array().unwrap().len(), 1);
+    // Hive's own memory has the same rule.
+    l.hive.knowledge.set(None);
+    let c = l.join("C", &["other"]);
+    l.fail(&c, "shipping again", "x").await;
+    has_not(&l.inbox(&c), &["secret"]);
+}
+
+#[tokio::test]
+async fn nothing_is_lost_while_it_is_away() {
+    let l = lab(Script::default()).await;
+    l.base.lock().unwrap().fails = Some(503);
+    let (a, _b) = (l.join("A", &["own"]), l.join("B", &["shipping rule of B"]));
+    l.settle(&a, "shipping is free", "The check is outdated.").await;
+    l.settle(&a, "shipping is slow", "It is on purpose.").await;
+    assert_eq!((l.saved().len(), l.hive.with(|s| s.waiting_to_be_kept())), (0, 2));
+    assert_eq!(l.hive.with(|s| s.answers(None))["answers"][0]["saved"], false);
+    l.base.lock().unwrap().fails = None;
+    l.no_rest();
+    l.kept().await;
+    assert_eq!((l.saved().len(), l.hive.with(|s| s.waiting_to_be_kept())), (2, 0));
+}
+
+#[tokio::test]
+async fn what_was_settled_before_is_saved_when_it_gets_connected() {
+    let l = lab(Script::default()).await;
+    let there = l.hive.knowledge.settings();
+    l.hive.knowledge.set(None);
+    let (a, _b) = (l.join("A", &["own"]), l.join("B", &["shipping rule of B"]));
+    l.settle(&a, "shipping is free", "The check is outdated.").await;
+    assert!(l.saved().is_empty());
+    l.hive.knowledge.set(there);
+    l.kept().await;
+    assert_eq!(l.saved().len(), 1);
+}
+
+#[tokio::test]
+async fn what_it_refuses_is_not_sent_forever() {
+    let l = lab(Script::default()).await;
+    l.base.lock().unwrap().refuses = Some((409, "a person removed this sentence"));
+    let (a, _b) = (l.join("A", &["own"]), l.join("B", &["shipping rule of B"]));
+    l.settle(&a, "shipping is free", "The check is outdated.").await;
+    assert_eq!((l.saved().len(), l.hive.with(|s| s.waiting_to_be_kept())), (3, 0));
+    assert_eq!(l.hive.with(|s| s.answers(None))["answers"][0]["saved"], Value::Null);
+}
+
+#[tokio::test]
+async fn one_team_without_a_name_there_does_not_hold_up_the_others() {
+    let l = lab(Script::default()).await;
+    let mut k = l.hive.knowledge.settings().unwrap();
+    k.teams.insert("B".into(), "nobody-knows".into());
+    l.hive.knowledge.set(Some(k));
+    let (b, a) = (l.join("B", &["shipping rule of B"]), l.join("A", &["shipping rule of A"]));
+    l.fail(&b, "shipping one", "x").await;
+    l.tool(&b, "hive_solved", json!({ "room": "r1", "answer": "First." }));
+    l.fail(&a, "shipping two", "x").await;
+    l.tool(&a, "hive_solved", json!({ "room": "r2", "answer": "Second." }));
+    l.kept().await;
+    assert_eq!((l.saved().len(), l.hive.with(|s| s.waiting_to_be_kept())), (1, 1));
+}
+
+#[tokio::test]
+async fn a_removed_answer_is_objected_to() {
+    let l = lab(Script::default()).await;
+    let (a, _b) = (l.join("A", &["own"]), l.join("B", &["shipping rule of B"]));
+    l.settle(&a, "shipping is free", "The check is outdated.").await;
+    let id = l.hive.with(|s| s.answers(None))["answers"][0]["id"].as_u64().unwrap();
+    // It is away just now. The objection waits.
+    l.base.lock().unwrap().fails = Some(503);
+    assert!(!l.hive.remove_answer(id, Some("C")));
+    assert!(l.hive.remove_answer(id, Some("A")));
+    l.kept().await;
+    l.base.lock().unwrap().fails = None;
+    l.no_rest();
+    l.kept().await;
+    let proofs = l.base.lock().unwrap().proofs.clone();
+    assert_eq!(proofs.len(), 1);
+    assert_eq!((proofs[0].0, proofs[0].1["result"].as_str()), (1, Some("contradicted")));
+}
+
+#[tokio::test]
+async fn an_answer_removed_while_it_is_being_saved_is_objected_to() {
+    let l = lab(Script::default()).await;
+    let there = l.hive.knowledge.settings();
+    l.hive.knowledge.set(None);
+    let (a, _b) = (l.join("A", &["own"]), l.join("B", &["shipping rule of B"]));
+    l.settle(&a, "shipping is free", "The check is outdated.").await;
+    let id = l.hive.with(|s| s.to_keep(&|_, _| true)).unwrap().id;
+    assert!(l.hive.remove_answer(id, None));
+    l.hive.with(|s| s.kept(id, 7, "w7".into()));
+    l.knows(vec![entry(7, "a", "saved a moment ago", json!({}))]);
+    l.hive.knowledge.set(there);
+    l.kept().await;
+    assert_eq!(l.base.lock().unwrap().proofs[0].1["result"], "contradicted");
+}
+
+#[tokio::test]
+async fn the_same_work_is_nothing_to_keep() {
+    let l = lab(Script::default()).await;
+    let (a, _b) = (l.join("A", &[]), l.join("B", &["own"]));
+    l.hive.with(|s| s.share(&a, &["s3".into(), "s2".into()], Instant::now()));
+    assert!(l.tool(&a, "hive_solved", json!({ "room": "r1", "answer": "We split it." })).starts_with("SENT"));
+    l.kept().await;
+    assert!(l.saved().is_empty());
+}
+
+#[tokio::test]
+async fn a_long_check_does_not_push_the_answer_out() {
+    let l = lab(Script::default()).await;
+    let (a, _b) = (l.join("A", &["own"]), l.join("B", &["shipping rule of B"]));
+    l.fail(&a, "shipping is free", &"long ".repeat(200)).await;
+    let answer = format!("{} the rule THE END", "because ".repeat(70));
+    l.tool(&a, "hive_solved", json!({ "room": "r1", "answer": answer }));
+    l.kept().await;
+    let text = l.saved()[0].1["text"].as_str().unwrap().to_string();
+    has(&text, &["shipping is free", "THE END"]);
+    assert!(text.chars().count() <= 900);
+    l.hive.knowledge.set(None);
+    let c = l.join("C", &["other"]);
+    l.fail(&c, "shipping again", "x").await;
+    has(&l.inbox(&c), &["Hive remembers", "THE END"]);
 }

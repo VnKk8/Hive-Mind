@@ -286,7 +286,7 @@ async fn answers(State(app): State<Arc<App>>, Extension(p): Extension<Person>) -
 }
 
 async fn remove_answer(State(app): State<Arc<App>>, Extension(p): Extension<Person>, Path(id): Path<u64>) -> Result<StatusCode, Fail> {
-    if app.hive.with(|s| s.remove_answer(id, (!p.admin).then_some(p.team.as_str()))) {
+    if app.hive.remove_answer(id, (!p.admin).then_some(p.team.as_str())) {
         Ok(StatusCode::NO_CONTENT)
     } else {
         Err(Fail(StatusCode::NOT_FOUND, "Only the team that settled it or an admin can remove this answer.".into()))
