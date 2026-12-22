@@ -201,7 +201,7 @@ impl Client {
         }
         let response = match request.send().await {
             Ok(r) => r,
-            Err(e) => return Err(away(if e.is_timeout() { slow() } else { "The knowledge base cannot be reached.".into() })),
+            Err(e) => return Err(away(if e.is_timeout() && !e.is_connect() { slow() } else { "The knowledge base cannot be reached.".into() })),
         };
         let status = response.status().as_u16();
         let answer = match response.bytes().await {

@@ -81,7 +81,7 @@ async fn lab(with_model: bool) -> Lab {
     }
     let client = Arc::new(llm::Client::new(with_model.then(|| Llm::new(&format!("http://{model}/v1"), "small", "key-1"))));
     let hive = Hive::new(people, client.clone(), Duration::from_secs(60), Duration::from_millis(500));
-    let at = listen(router(App::new(hive.clone(), client, false, dir.path().into(), false))).await;
+    let at = listen(router(App::new(hive.clone(), client, false, false, dir.path().into(), false))).await;
     Lab { at: format!("http://{at}"), tokens, http: Client::new(), seen, hive, dir }
 }
 

@@ -8,10 +8,11 @@ use axum::{
 };
 use futures::future::BoxFuture;
 use hive_server::{
+    api::{App, router},
     config::Knowledge,
     engine::Hive,
     knowledge::{Client, Fault, NewEntry, Proof},
-    llm::{Look, Problem},
+    llm::{self, Look, Problem},
     people::People,
     search::{Asker, Card, Hit, Hits, Kind, Search, Trouble, Verdict},
 };
@@ -270,20 +271,21 @@ impl Search for Script {
 struct Lab {
     hive: Arc<Hive>,
     base: Shared,
-    _dir: tempfile::TempDir,
+    tokens: Vec<String>,
+    dir: tempfile::TempDir,
 }
 
 async fn lab(script: Script) -> Lab {
     let dir = tempfile::tempdir().unwrap();
-    let mut people = People::open(dir.path()).unwrap();
+    let (mut people, mut tokens) = (People::open(dir.path()).unwrap(), vec![]);
     for t in ["A", "B", "C"] {
         people.add_team(t).unwrap();
-        people.add_person(&format!("p{t}"), t, t == "A").unwrap();
+        tokens.push(people.add_person(&format!("p{t}"), t, t == "A").unwrap());
     }
     let hive = Hive::new(people, Arc::new(script), Duration::from_secs(3600), Duration::from_secs(3));
     let (at, base) = base().await;
     hive.knowledge.set(Some(settings(at)));
-    Lab { hive, base, _dir: dir }
+    Lab { hive, base, tokens, dir }
 }
 
 impl Lab {
@@ -644,4 +646,109 @@ async fn a_long_check_does_not_push_the_answer_out() {
     let c = l.join("C", &["other"]);
     l.fail(&c, "shipping again", "x").await;
     has(&l.inbox(&c), &["Hive remembers", "THE END"]);
+}
+
+// ---- the admin and the dashboard
+
+struct Page<'a> {
+    lab: &'a Lab,
+    at: String,
+}
+
+impl Lab {
+    async fn page(&self, fixed: bool) -> Page<'_> {
+        let app = App::new(self.hive.clone(), Arc::new(llm::Client::new(None)), false, fixed, self.dir.path().into(), false);
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = format!("http://{}", l.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(l, router(app)).await.unwrap() });
+        Page { lab: self, at }
+    }
+}
+
+impl Page<'_> {
+    /// `who`: 0 is the admin.
+    async fn call(&self, who: usize, method: &str, path: &str, body: Value) -> (u16, Value) {
+        let request = reqwest::Client::new().request(method.parse().unwrap(), format!("{}{path}", self.at));
+        let r = request.bearer_auth(&self.lab.tokens[who]).json(&body).send().await.unwrap();
+        (r.status().as_u16(), r.json().await.unwrap_or(Value::Null))
+    }
+}
+
+const KNOWLEDGE: &str = "/v1/admin/knowledge";
+
+#[tokio::test]
+async fn an_admin_connects_it_on_the_dashboard() {
+    let l = lab(Script::default()).await;
+    let url = l.hive.knowledge.settings().unwrap().url;
+    l.hive.knowledge.set(None);
+    let p = l.page(false).await;
+    let new = json!({ "url": url, "api_key": "key-1", "teams": { "A": " payments ", "B": "", "gone": "x" } });
+    assert_eq!(p.call(1, "PUT", KNOWLEDGE, new.clone()).await.0, 403);
+    assert_eq!(p.call(0, "GET", KNOWLEDGE, json!({})).await.1["url"], Value::Null);
+    let (status, shown) = p.call(0, "PUT", KNOWLEDGE, new).await;
+    assert_eq!((status, &shown["has_key"]), (200, &json!(true)));
+    assert_eq!(shown["teams"][0], json!({ "name": "A", "there": "payments", "usual": "a" }));
+    assert_eq!(shown["teams"][1], json!({ "name": "B", "there": null, "usual": "b" }));
+    has_not(&shown.to_string(), &["key-1"]);
+    let file = l.dir.path().join("knowledge.json");
+    let kept: Knowledge = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    assert_eq!((kept.api_key.as_str(), kept.teams.len()), ("key-1", 1));
+    #[cfg(unix)]
+    assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&file).unwrap().permissions()) & 0o777, 0o600);
+    assert!(l.hive.knowledge.search("A", "x").await.is_ok());
+
+    // The key stays with its address.
+    let moved = json!({ "url": "http://127.0.0.1:1", "keep_key": true });
+    assert_eq!(p.call(0, "PUT", KNOWLEDGE, moved.clone()).await.0, 400);
+    assert_eq!(p.call(0, "POST", &format!("{KNOWLEDGE}/test"), moved).await.0, 400);
+    assert_eq!(p.call(0, "PUT", KNOWLEDGE, json!({ "url": url, "keep_key": true })).await.0, 200);
+    assert_eq!(l.hive.knowledge.settings().unwrap().api_key, "key-1");
+
+    assert_eq!(p.call(1, "DELETE", KNOWLEDGE, json!({})).await.0, 403);
+    assert_eq!(p.call(0, "DELETE", KNOWLEDGE, json!({})).await.0, 200);
+    assert!(!file.exists() && !l.hive.knowledge.is_set());
+}
+
+#[tokio::test]
+async fn what_the_configuration_says_cannot_be_changed_on_the_dashboard() {
+    let l = lab(Script::default()).await;
+    let p = l.page(true).await;
+    assert_eq!(p.call(0, "GET", KNOWLEDGE, json!({})).await.1["fixed"], true);
+    assert_eq!(p.call(0, "PUT", KNOWLEDGE, json!({ "url": "http://127.0.0.1:1", "api_key": "x" })).await.0, 400);
+    assert_eq!(p.call(0, "DELETE", KNOWLEDGE, json!({})).await.0, 400);
+    assert_eq!(p.call(0, "POST", &format!("{KNOWLEDGE}/test"), Value::Null).await.1["ok"], true);
+}
+
+#[tokio::test]
+async fn the_test_says_which_team_is_not_known_there() {
+    let l = lab(Script::default()).await;
+    l.hive.people.write().unwrap().add_team("Team D").unwrap();
+    let p = l.page(false).await;
+    let test = format!("{KNOWLEDGE}/test");
+    let (_, r) = p.call(0, "POST", &test, Value::Null).await;
+    assert_eq!(r["ok"], false);
+    has(r["text"].as_str().unwrap(), &["Team D", "team-d"]);
+    has_not(r["text"].as_str().unwrap(), &["for A"]);
+    let url = l.hive.knowledge.settings().unwrap().url;
+    let (_, r) = p.call(0, "POST", &test, json!({ "url": url, "keep_key": true, "teams": { "Team D": "payments" } })).await;
+    assert_eq!((r["ok"].as_bool(), r["text"].as_str()), (Some(true), Some("The knowledge base answers for all 4 teams.")));
+    let (_, r) = p.call(0, "POST", &test, json!({ "url": "http://127.0.0.1:1", "api_key": "x" })).await;
+    assert_eq!((r["ok"].as_bool(), r["text"].as_str()), (Some(false), Some("The knowledge base cannot be reached.")));
+    assert!(l.saved().is_empty() && l.base.lock().unwrap().asked.is_empty(), "a test leaves nothing behind");
+}
+
+#[tokio::test]
+async fn only_an_admin_reads_what_is_wrong_with_it() {
+    let l = lab(Script::default()).await;
+    l.base.lock().unwrap().fails = Some(503);
+    let (a, _b) = (l.join("A", &["own"]), l.join("B", &["shipping rule of B"]));
+    l.settle(&a, "shipping is free", "The check is outdated.").await;
+    let p = l.page(false).await;
+    let k = p.call(0, "GET", "/v1/overview", json!({})).await.1["knowledge"].clone();
+    assert_eq!((&k["set"], &k["waiting"]), (&json!(true), &json!(1)));
+    has(k["problem"]["text"].as_str().unwrap(), &["503"]);
+    let k = p.call(1, "GET", "/v1/overview", json!({})).await.1["knowledge"].clone();
+    assert_eq!(k, json!({ "set": true }));
+    let a = p.call(1, "GET", "/v1/answers", json!({})).await.1;
+    assert_eq!((&a["knowledge"], &a["answers"][0]["saved"]), (&json!(true), &json!(false)));
 }

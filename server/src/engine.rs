@@ -244,6 +244,11 @@ impl Hive {
 
     // ---- into the knowledge base
 
+    pub fn connect_knowledge(self: &Arc<Self>, settings: Option<Knowledge>) {
+        self.knowledge.set(settings);
+        self.keep_soon()
+    }
+
     fn keep_soon(self: &Arc<Self>) {
         if self.knowledge.is_set() {
             tokio::spawn(self.clone().keep());

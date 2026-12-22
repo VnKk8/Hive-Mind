@@ -1,7 +1,8 @@
 //! The HTTP side: agents, the message stream, the dashboard and the admin's settings.
 use crate::{
-    config::Llm,
+    config::{Knowledge, Llm},
     engine::{Hive, LAST_LOOK, TOOLS},
+    knowledge::{self, Fault},
     llm, mcp,
     people::{Person, hash, new_token, write_private},
     search::{self, Trouble},
@@ -23,7 +24,7 @@ use futures::StreamExt;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     convert::Infallible,
     path::PathBuf,
     sync::{Arc, Mutex},
@@ -37,14 +38,15 @@ pub struct App {
     pub llm: Arc<llm::Client>,
     /// Set in the configuration: then the dashboard only shows it.
     pub llm_fixed: bool,
+    pub knowledge_fixed: bool,
     pub data: PathBuf,
     pub https: bool,
     logins: Mutex<HashMap<String, (String, Instant)>>,
 }
 
 impl App {
-    pub fn new(hive: Arc<Hive>, llm: Arc<llm::Client>, llm_fixed: bool, data: PathBuf, https: bool) -> Arc<Self> {
-        Arc::new(Self { hive, llm, llm_fixed, data, https, logins: Mutex::default() })
+    pub fn new(hive: Arc<Hive>, llm: Arc<llm::Client>, llm_fixed: bool, knowledge_fixed: bool, data: PathBuf, https: bool) -> Arc<Self> {
+        Arc::new(Self { hive, llm, llm_fixed, knowledge_fixed, data, https, logins: Mutex::default() })
     }
     fn person(&self, name: &str) -> Option<Person> {
         self.hive.people.read().unwrap().person(name).cloned()
@@ -85,6 +87,8 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/v1/admin/teams/{name}", patch(change_team).delete(remove_team))
         .route("/v1/admin/llm", get(show_llm).put(set_llm))
         .route("/v1/admin/llm/test", post(test_llm))
+        .route("/v1/admin/knowledge", get(show_knowledge).put(set_knowledge).delete(remove_knowledge))
+        .route("/v1/admin/knowledge/test", post(test_knowledge))
         .layer(middleware::from_fn(only_admins));
     agents
         .merge(admin)
@@ -260,7 +264,19 @@ async fn overview(State(app): State<Arc<App>>, Extension(p): Extension<Person>) 
         "set": app.llm.settings().is_some(), "calls": u.calls, "tokens": u.tokens, "failed": u.failed, "usual_ms": u.usual_ms(),
         "problem": u.last_problem.as_ref().map(|(at, text)| json!({ "at": unix(*at), "text": text })),
     });
+    drop(u);
+    // The names of teams that are kept apart can be in a problem, so only admins read it.
+    all["knowledge"] = if p.admin { knowledge_state(&app) } else { json!({ "set": app.hive.knowledge.is_set() }) };
     Json(all)
+}
+
+fn knowledge_state(app: &App) -> Value {
+    let waiting = app.hive.with(|s| s.waiting_to_be_kept());
+    let u = app.hive.knowledge.usage.lock().unwrap();
+    json!({
+        "set": app.hive.knowledge.is_set(), "asked": u.asked, "found": u.found, "saved": u.saved, "confirmed": u.confirmed, "waiting": waiting,
+        "problem": u.problem().map(|(at, text)| json!({ "at": unix(*at), "text": text })),
+    })
 }
 
 /// Only ever the agents of the person who asks, for admins too.
@@ -282,7 +298,9 @@ async fn take_back(State(app): State<Arc<App>>, Extension(p): Extension<Person>,
 }
 
 async fn answers(State(app): State<Arc<App>>, Extension(p): Extension<Person>) -> Json<Value> {
-    Json(app.hive.with(|s| s.answers((!p.admin).then_some(p.team.as_str()))))
+    let mut all = app.hive.with(|s| s.answers((!p.admin).then_some(p.team.as_str())));
+    all["knowledge"] = app.hive.knowledge.is_set().into();
+    Json(all)
 }
 
 async fn remove_answer(State(app): State<Arc<App>>, Extension(p): Extension<Person>, Path(id): Path<u64>) -> Result<StatusCode, Fail> {
@@ -460,4 +478,82 @@ async fn test_llm(State(app): State<Arc<App>>, Json(n): Json<Option<NewLlm>>) ->
     Ok(Json(
         json!({ "ok": result.is_ok(), "text": result.err().unwrap_or_else(|| "The model found the right colleague in the example.".into()), "ms": started.elapsed().as_millis() as u64 }),
     ))
+}
+
+// ---- the knowledge base
+
+async fn show_knowledge(State(app): State<Arc<App>>) -> Json<Value> {
+    let k = app.hive.knowledge.settings();
+    let usual = Knowledge { url: String::new(), api_key: String::new(), teams: Default::default() };
+    let people = app.hive.people.read().unwrap();
+    let teams = people.teams().iter().map(|t| json!({ "name": t.name, "there": k.as_ref().and_then(|k| k.teams.get(&t.name)), "usual": usual.team(&t.name) }));
+    let mut all = json!({ "fixed": app.knowledge_fixed, "url": k.as_ref().map(|k| &k.url), "has_key": k.is_some(), "teams": teams.collect::<Vec<_>>() });
+    drop(people);
+    all["state"] = knowledge_state(&app);
+    Json(all)
+}
+
+#[derive(Deserialize)]
+struct NewKnowledge {
+    url: String,
+    #[serde(default)]
+    api_key: String,
+    #[serde(default)]
+    keep_key: bool,
+    #[serde(default)]
+    teams: BTreeMap<String, String>,
+}
+
+impl NewKnowledge {
+    /// As with the model, the stored key only stays with the address it was entered for.
+    fn build(self, app: &App) -> Result<Knowledge, Fail> {
+        let mut new = Knowledge { url: self.url.trim().into(), api_key: self.api_key.trim().into(), teams: BTreeMap::new() };
+        if self.keep_key {
+            let same = app.hive.knowledge.settings().filter(|o| o.address() == new.address());
+            new.api_key = same.ok_or(bad("The address has changed, so please enter the key again."))?.api_key
+        }
+        let there = |name: &String| app.hive.people.read().unwrap().teams().iter().any(|t| t.name == *name);
+        new.teams = self.teams.into_iter().map(|(name, n)| (name, n.trim().to_string())).filter(|(name, n)| !n.is_empty() && there(name)).collect();
+        new.check().map_err(bad)?;
+        Ok(new)
+    }
+}
+
+fn may_change_knowledge(app: &App) -> Result<(), Fail> {
+    if app.knowledge_fixed { Err(bad("The knowledge base is set in the configuration of the server.")) } else { Ok(()) }
+}
+
+async fn set_knowledge(State(app): State<Arc<App>>, Json(n): Json<NewKnowledge>) -> Answer {
+    may_change_knowledge(&app)?;
+    let new = n.build(&app)?;
+    write_private(&app.data.join("knowledge.json"), &serde_json::to_vec_pretty(&new).expect("plain data"))
+        .map_err(|e| Fail(StatusCode::INTERNAL_SERVER_ERROR, format!("Could not save: {e}")))?;
+    app.hive.connect_knowledge(Some(new));
+    Ok(show_knowledge(State(app)).await)
+}
+
+async fn remove_knowledge(State(app): State<Arc<App>>) -> Answer {
+    may_change_knowledge(&app)?;
+    match std::fs::remove_file(app.data.join("knowledge.json")) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(Fail(StatusCode::INTERNAL_SERVER_ERROR, format!("Could not remove it: {e}"))),
+        _ => app.hive.connect_knowledge(None),
+    }
+    Ok(show_knowledge(State(app)).await)
+}
+
+/// Whether the key may speak for every team. Asks for nothing that is really there and saves nothing.
+async fn test_knowledge(State(app): State<Arc<App>>, Json(n): Json<Option<NewKnowledge>>) -> Answer {
+    let settings = match n {
+        Some(n) if !app.knowledge_fixed => Some(n.build(&app)?),
+        _ => app.hive.knowledge.settings(),
+    };
+    let client = knowledge::Client::new(Some(settings.ok_or(bad("There is no knowledge base yet."))?));
+    let teams: Vec<String> = app.hive.people.read().unwrap().teams().iter().map(|t| t.name.clone()).collect();
+    let started = Instant::now();
+    let faults: Vec<Fault> = futures::future::join_all(teams.iter().map(|t| client.try_team(t))).await.into_iter().filter_map(Result::err).collect();
+    // If it is away or the key is wrong, every team would say the same.
+    let mut texts: Vec<String> = faults.iter().map(|f| f.to_string()).collect();
+    texts.dedup();
+    let text = if texts.is_empty() { format!("The knowledge base answers for all {} teams.", teams.len()) } else { texts.join(" ") };
+    Ok(Json(json!({ "ok": faults.is_empty(), "text": text, "ms": started.elapsed().as_millis() as u64 })))
 }
