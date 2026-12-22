@@ -5,6 +5,7 @@ use crate::{
     text::clean,
 };
 use serde::Serialize;
+use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, VecDeque},
     sync::{Arc, RwLock},
@@ -18,6 +19,8 @@ const POSTS_PER_HOUR: usize = 30;
 const REMEMBERED: usize = 200;
 const PER_CARD: usize = 10;
 const HOUR: Duration = Duration::from_secs(3600);
+const DAY: Duration = Duration::from_secs(24 * 3600);
+const CASES: usize = 5000;
 const QUIET_ROOM: Duration = Duration::from_secs(2 * 3600);
 const OLD_TROUBLE: Duration = Duration::from_secs(8 * 3600);
 const SEARCH_AGAIN: Duration = Duration::from_secs(10 * 60);
@@ -142,6 +145,7 @@ struct Room {
     opened: SystemTime,
     active: Instant,
     closed: bool,
+    solved: bool,
     /// Turned out to be about the same as this older room.
     merged: Option<String>,
 }
@@ -153,6 +157,31 @@ struct Answer {
     about: String,
     text: String,
     teams: BTreeSet<String>,
+    /// For people: the same without the words around it.
+    answer: String,
+    rests_on: Vec<String>,
+    project: String,
+    at: SystemTime,
+    /// How many problems it has explained since.
+    used: u32,
+}
+
+/// What became of a problem. For the dashboard, so it holds no words.
+#[derive(Debug)]
+struct Case {
+    session: String,
+    key: String,
+    team: String,
+    question: bool,
+    since: Instant,
+    at: u64,
+    /// When somebody was found, who, and whether it was an answer that Hive had kept.
+    found: Option<Duration>,
+    by: BTreeSet<String>,
+    kept: bool,
+    maybe: bool,
+    nobody: bool,
+    settled: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -173,14 +202,8 @@ pub struct Swarm {
     counter: u64,
     out: Vec<(String, String, Push)>,
     events: VecDeque<Event>,
-    pub counts: Counts,
-}
-
-#[derive(Debug, Default, Clone, Serialize)]
-pub struct Counts {
-    pub rooms: u64,
-    pub messages: u64,
-    pub solved: u64,
+    cases: VecDeque<Case>,
+    rooms_opened: u64,
 }
 
 pub fn unix(t: SystemTime) -> u64 {
@@ -198,7 +221,8 @@ impl Swarm {
             counter: 0,
             out: vec![],
             events: VecDeque::new(),
-            counts: Counts::default(),
+            cases: VecDeque::new(),
+            rooms_opened: 0,
         }
     }
 
@@ -231,6 +255,43 @@ impl Swarm {
             self.events.pop_front();
         }
     }
+
+    // ---- what became of a problem
+
+    fn case(&mut self, session: &str, key: &str) -> Option<&mut Case> {
+        self.cases.iter_mut().rev().find(|c| c.session == session && c.key == key)
+    }
+
+    fn open_case(&mut self, session: &str, key: &str, question: bool, now: Instant) {
+        let Some(team) = self.sessions.get(session).map(|s| s.team.clone()) else { return };
+        self.cases.push_back(Case {
+            session: session.into(),
+            key: key.into(),
+            team,
+            question,
+            since: now,
+            at: unix(SystemTime::now()),
+            found: None,
+            by: BTreeSet::new(),
+            kept: false,
+            maybe: false,
+            nobody: false,
+            settled: false,
+        });
+        if self.cases.len() > CASES {
+            self.cases.pop_front();
+        }
+    }
+
+    fn found(&mut self, session: &str, key: &str, by: &BTreeSet<String>, kept: bool, now: Instant) {
+        if let Some(c) = self.case(session, key) {
+            c.by.extend(by.iter().cloned());
+            if c.found.is_none() {
+                (c.found, c.kept) = (Some(now.duration_since(c.since)), kept)
+            }
+        }
+    }
+
     /// Client and message, for everything said since the last call.
     pub fn outgoing(&mut self) -> Vec<(String, String, Push)> {
         std::mem::take(&mut self.out)
@@ -366,7 +427,7 @@ impl Swarm {
     /// Failing checks. Returns the keys of those that need a search.
     pub fn failed(&mut self, id: &str, checks: &[(String, String)], now: Instant) -> Vec<String> {
         let Some(s) = self.sessions.get_mut(id) else { return vec![] };
-        let mut fresh = vec![];
+        let (mut fresh, mut opened) = (vec![], vec![]);
         for (name, text) in checks {
             let (name, text) = (clean(name, 200), clean(text, TEXT));
             if name.is_empty() {
@@ -392,10 +453,14 @@ impl Swarm {
             s.keys += 1;
             let key = format!("p{}", s.keys);
             s.troubles.push(Open { key: key.clone(), name, text, question: false, solved: false, since: now });
+            opened.push(key.clone());
             fresh.push(key);
         }
+        for key in opened {
+            self.open_case(id, &key, false, now)
+        }
         if !fresh.is_empty() {
-            let (team, blank) = (s.team.clone(), s.profile.is_none());
+            let (team, blank) = self.sessions.get(id).map(|s| (s.team.clone(), s.profile.is_none())).expect("there");
             self.note("check failed", None, vec![team]);
             if blank {
                 self.tell(id, None, "[Hive] You have no profile yet, so nobody can find you. Write it now with hive_profile.".into(), [])
@@ -415,6 +480,7 @@ impl Swarm {
         let key = format!("p{}", s.keys);
         s.troubles.push(Open { key: key.clone(), name: "question".into(), text, question: true, solved: false, since: now });
         let team = s.team.clone();
+        self.open_case(id, &key, true, now);
         self.note("question", None, vec![team]);
         Ok(key)
     }
@@ -548,8 +614,8 @@ impl Swarm {
     }
 
     fn new_room(&mut self, text: String, now: Instant) -> usize {
-        let id = format!("r{}", self.counts.rooms + 1);
-        self.counts.rooms += 1;
+        let id = format!("r{}", self.rooms_opened + 1);
+        self.rooms_opened += 1;
         self.rooms.push(Room {
             id,
             text,
@@ -563,6 +629,7 @@ impl Swarm {
             opened: SystemTime::now(),
             active: now,
             closed: false,
+            solved: false,
             merged: None,
         });
         self.rooms.len() - 1
@@ -584,6 +651,9 @@ impl Swarm {
             .collect();
         if lines.is_empty() {
             return;
+        }
+        if let Some(c) = self.case(me, key) {
+            c.maybe = true
         }
         let r = self.new_room(trouble.full(), now);
         let teams: BTreeSet<String> = lines.iter().flat_map(|l| self.teams_of(l)).chain([my_team]).collect();
@@ -618,6 +688,11 @@ impl Swarm {
     pub fn nobody(&mut self, me: &str, keys: &[String]) {
         let left: Vec<Open> = keys.iter().filter(|k| !self.has_room(me, k)).filter_map(|k| self.trouble(me, k)).filter(|t| !t.solved).cloned().collect();
         let names: Vec<_> = left.iter().filter(|t| !t.question).map(|t| t.name.clone()).collect();
+        for t in &left {
+            if let Some(c) = self.case(me, &t.key) {
+                c.nobody = true
+            }
+        }
         if left.iter().any(|t| t.question) {
             self.tell(me, None, "[Hive] Nobody online seems to know about your question yet.".into(), [])
         }
@@ -646,6 +721,26 @@ impl Swarm {
         }
         let knows: Vec<Line> = hits.iter().filter(|h| h.kind == Kind::Knows).filter_map(|h| self.line(h)).collect();
         let open = |s: &Self, r: usize| !s.rooms[r].closed && s.may_all(&my_team, &s.rooms[r].teams);
+        // For the dashboard: whose knowledge this is, or who has the same problem.
+        let kept: Vec<u64> = knows.iter().filter_map(|l| if let Source::Memory(id) = l.from { Some(id) } else { None }).collect();
+        let mut by: BTreeSet<String> =
+            knows.iter().filter_map(|l| if let Source::Session(id) = &l.from { self.sessions.get(id).map(|s| s.team.clone()) } else { None }).collect();
+        by.extend(self.memory.iter().filter(|a| kept.contains(&a.id)).map(|a| a.team.clone()));
+        let only_kept = !knows.is_empty() && kept.len() == knows.len();
+        for a in self.memory.iter_mut().filter(|a| kept.contains(&a.id)) {
+            a.used += 1
+        }
+        let mut stuck: Vec<(String, String)> = vec![];
+        for h in &hits {
+            if let Kind::Stuck(k) = &h.kind {
+                stuck.push((h.card.clone(), k.clone()));
+                by.extend(self.sessions.get(&h.card).map(|s| s.team.clone()))
+            }
+        }
+        self.found(me, key, &by, only_kept, now);
+        for (id, k) in stuck {
+            self.found(&id, &k, &BTreeSet::from([my_team.clone()]), false, now)
+        }
 
         let mut room = self.room_of(me, key).filter(|r| !self.rooms[*r].closed);
         if room.is_none() {
@@ -877,11 +972,15 @@ impl Swarm {
         let id = self.rooms[r].id.clone();
         self.rooms[r].posts.push(Post { from: me.into(), text: text.clone() });
         self.rooms[r].active = now;
-        self.counts.messages += 1;
         let line = format!("[Hive, room {id}] {}{}: {text}", self.label(me).replace(", away right now", ""), if settled { " settled it" } else { "" });
         if self.rooms[r].askers.iter().any(|a| a == me) && !settled {
+            let here: Vec<String> = self.sessions[me].rooms.iter().filter(|(_, x)| **x == id).map(|(k, _)| k.clone()).collect();
             for m in std::mem::take(&mut self.rooms[r].maybe) {
                 if self.join(r, &m, false) {
+                    let by = BTreeSet::from([self.sessions[&m].team.clone()]);
+                    for key in &here {
+                        self.found(me, key, &by, false, now)
+                    }
                     self.invite(&m, r);
                     self.tell(&m, Some(id.clone()), line.clone(), [team.clone()])
                 }
@@ -905,7 +1004,7 @@ impl Swarm {
         }
         self.count_post(me, now)?;
         self.post(me, r, &answer, true, now)?;
-        self.counts.solved += 1;
+        self.rooms[r].solved = true;
         let id = self.rooms[r].id.clone();
         let s = self.sessions.get_mut(me).expect("member");
         let (my_team, project) = (s.team.clone(), s.project.clone());
@@ -915,26 +1014,25 @@ impl Swarm {
                 t.solved = true
             }
         }
+        for key in &here {
+            if let Some(c) = self.case(me, key) {
+                c.settled = true
+            }
+        }
         let room = &self.rooms[r];
         let sure: Vec<&Line> = room.lines.iter().filter(|l| l.sure && matches!(l.from, Source::Session(_))).collect();
-        let rests = if sure.is_empty() {
-            String::new()
-        } else {
-            format!(
-                " It rests on: {}",
-                sure.iter()
-                    .map(|l| match &l.from {
-                        Source::Session(id) => format!("{}: {}", self.sessions.get(id).map_or("a colleague".into(), |s| team(&s.team)), l.text),
-                        Source::Memory(_) => String::new(),
-                    })
-                    .collect::<Vec<_>>()
-                    .join(" / ")
-            )
-        };
+        let rests_on: Vec<String> = sure
+            .iter()
+            .map(|l| match &l.from {
+                Source::Session(id) => format!("{}: {}", self.sessions.get(id).map_or("a colleague".into(), |s| team(&s.team)), l.text),
+                Source::Memory(_) => String::new(),
+            })
+            .collect();
+        let rests = if rests_on.is_empty() { String::new() } else { format!(" It rests on: {}", rests_on.join(" / ")) };
         let about = room.text.clone();
         let text: String = format!("{}, {project}, {about}. Settled: {answer}{rests}", team(&my_team)).chars().take(900).collect();
         let teams = room.teams.clone();
-        let answer = Answer { id: self.next(), team: my_team, about, text, teams };
+        let answer = Answer { id: self.next(), team: my_team, about, text, teams, answer, rests_on, project, at: SystemTime::now(), used: 0 };
         self.memory.retain(|a| a.team != answer.team || a.about != answer.about);
         self.memory.push_back(answer);
         if self.memory.len() > REMEMBERED {
@@ -1045,6 +1143,7 @@ impl Swarm {
             let left: Vec<String> = s.troubles.iter().map(|t| t.key.clone()).collect();
             s.rooms.retain(|k, _| left.contains(k));
         }
+        self.cases.retain(|c| !late(c.since, DAY));
         self.close_finished_rooms(now);
     }
 
@@ -1078,38 +1177,161 @@ impl Swarm {
         self.close_finished_rooms(now);
     }
 
-    // ---- the dashboard: who and how many, never what
+    // ---- the dashboard: for everybody who and how many, never what
 
-    pub fn overview(&self, viewer: Option<&str>) -> serde_json::Value {
+    fn seats(&self, r: &Room) -> BTreeMap<&str, u32> {
+        let mut seats: BTreeMap<&str, u32> = BTreeMap::new();
+        for s in r.members.iter().filter_map(|m| self.sessions.get(m)) {
+            *seats.entry(&s.team).or_default() += 1
+        }
+        seats
+    }
+
+    fn state(r: &Room) -> &'static str {
+        match r {
+            Room { closed: true, solved: true, .. } => "settled",
+            Room { closed: true, .. } => "closed",
+            _ if r.posts.iter().any(|p| !r.askers.contains(&p.from)) => "talking",
+            _ => "waiting",
+        }
+    }
+
+    /// Where a problem stands: in a room, a possible link, nobody found, or still searching.
+    fn stands(&self, id: &str, s: &Session, t: &Open) -> &'static str {
+        let case = self.cases.iter().rev().find(|c| c.session == id && c.key == t.key);
+        match case {
+            _ if t.solved => "settled",
+            _ if s.rooms.get(&t.key).and_then(|r| self.at(r)).is_some_and(|r| self.rooms[r].members.len() > 1) => "room",
+            Some(Case { found: Some(_), .. }) => "room",
+            _ if s.searching > 0 => "searching",
+            Some(c) if c.maybe => "maybe",
+            Some(c) if c.nobody => "nobody",
+            _ => "open",
+        }
+    }
+
+    pub fn overview(&self, viewer: Option<&str>) -> Value {
         let sees = |teams: &BTreeSet<String>| viewer.is_none_or(|v| self.may_all(v, teams));
+        let near = |team: &str| viewer.is_none_or(|v| self.may(v, team));
         let mut teams: BTreeMap<&str, (u32, u32, u32)> = BTreeMap::new();
-        for s in self.sessions.values().filter(|s| s.online && viewer.is_none_or(|v| self.may(v, &s.team))) {
+        let mut problems = vec![];
+        for (id, s) in self.sessions.iter().filter(|(_, s)| s.online && near(&s.team)) {
             let t = teams.entry(&s.team).or_default();
             t.0 += 1;
             t.1 += u32::from(!s.idle);
-            t.2 += s.troubles.iter().filter(|x| !x.solved).count() as u32;
+            for x in s.troubles.iter().filter(|x| !x.solved) {
+                t.2 += 1;
+                let room = s.rooms.get(&x.key).filter(|r| self.at(r).is_some_and(|r| sees(&self.rooms[r].teams)));
+                problems.push(
+                    json!({ "team": s.team, "question": x.question, "seconds": x.since.elapsed().as_secs(), "state": self.stands(id, s, x), "room": room }),
+                )
+            }
         }
-        let rooms: Vec<_> = self
-            .rooms
-            .iter()
-            .rev()
-            .filter(|r| r.members.len() > 1 && sees(&r.teams))
-            .take(30)
+        let mut rooms: Vec<&Room> = self.rooms.iter().rev().filter(|r| r.members.len() > 1 && r.merged.is_none() && sees(&r.teams)).collect();
+        // An open room must not disappear behind newer ones that are closed.
+        rooms.sort_by_key(|r| r.closed);
+        let rooms: Vec<_> = rooms
+            .into_iter()
+            .take(60)
             .map(|r| {
-                let mut seats: BTreeMap<&str, u32> = BTreeMap::new();
-                for m in &r.members {
-                    if let Some(s) = self.sessions.get(m) {
-                        *seats.entry(&s.team).or_default() += 1
-                    }
-                }
-                serde_json::json!({ "id": r.id, "teams": seats, "messages": r.posts.len(), "opened": unix(r.opened), "open": !r.closed })
+                json!({ "id": r.id, "teams": self.seats(r), "stuck": r.askers.len(), "messages": r.posts.len(), "opened": unix(r.opened),
+                    "quiet_seconds": r.active.elapsed().as_secs(), "state": Self::state(r), "open": !r.closed })
             })
             .collect();
-        let events: Vec<_> = self.events.iter().rev().filter(|e| sees(&e.teams.iter().cloned().collect())).take(30).collect();
-        serde_json::json!({
-            "teams": teams.into_iter().map(|(name, (sessions, working, open))| serde_json::json!({ "name": name, "sessions": sessions, "working": working, "open": open })).collect::<Vec<_>>(),
-            "rooms": rooms, "events": events, "remembered": self.memory.iter().filter(|a| sees(&a.teams)).count(),
-            "counts": viewer.is_none().then(|| self.counts.clone()),
+        let events: Vec<_> = self.events.iter().rev().filter(|e| sees(&e.teams.iter().cloned().collect())).take(40).collect();
+        json!({
+            "teams": teams.into_iter().map(|(name, (sessions, working, open))| json!({ "name": name, "sessions": sessions, "working": working, "open": open })).collect::<Vec<_>>(),
+            "problems": problems, "rooms": rooms, "events": events, "results": self.results(&near, &sees),
+            "remembered": self.memory.iter().filter(|a| sees(&a.teams)).count(),
         })
+    }
+
+    /// The last 24 hours in numbers, only of what the viewer may see.
+    fn results(&self, near: &dyn Fn(&str) -> bool, sees: &dyn Fn(&BTreeSet<String>) -> bool) -> Value {
+        let cases: Vec<&Case> = self.cases.iter().filter(|c| c.since.elapsed() < DAY && near(&c.team)).collect();
+        let count = |f: &dyn Fn(&Case) -> bool| cases.iter().filter(|c| f(c)).count();
+        let mut waits: Vec<u64> = cases.iter().filter_map(|c| c.found).map(|d| d.as_secs()).collect();
+        waits.sort_unstable();
+        let this_hour = unix(SystemTime::now()) / 3600;
+        let hours: Vec<_> = (0..24u64)
+            .map(|i| {
+                let hour = this_hour + i - 23;
+                json!({ "at": hour * 3600, "problems": count(&|c| c.at / 3600 == hour), "found": count(&|c| c.at / 3600 == hour && c.found.is_some()) })
+            })
+            .collect();
+        let mut pairs: BTreeMap<(&str, &str), u32> = BTreeMap::new();
+        for c in cases.iter().filter(|c| c.found.is_some() && sees(&c.by)) {
+            for from in &c.by {
+                *pairs.entry((from, &c.team)).or_default() += 1
+            }
+        }
+        let mut pairs: Vec<_> = pairs.into_iter().collect();
+        pairs.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
+        json!({
+            "problems": cases.len(), "questions": count(&|c| c.question), "found": waits.len(), "kept": count(&|c| c.kept), "settled": count(&|c| c.settled),
+            "usual_seconds": waits.get(waits.len() / 2), "hours": hours,
+            "helped": pairs.into_iter().take(8).map(|((from, to), n)| json!({ "from": from, "to": to, "times": n })).collect::<Vec<_>>(),
+        })
+    }
+
+    // ---- what a person may read: their own agents, and answers that would reach their agents anyway
+
+    pub fn mine(&self, person: &str) -> Value {
+        let all: Vec<_> = self.sessions.iter().filter(|(_, s)| s.person == person).map(|(id, s)| {
+            let profile = s.profile.clone().unwrap_or_default();
+            let mut rooms: Vec<&Room> = self.rooms.iter().filter(|r| r.merged.is_none() && r.members.contains(id) && self.may_all(&s.team, &r.teams)).collect();
+            rooms.reverse();
+            json!({
+                "id": id, "project": s.project, "kind": s.kind, "online": s.online, "idle": s.idle, "unread": s.inbox.len(),
+                "working_on": profile.working_on, "learned": profile.learned,
+                "problems": s.troubles.iter().rev().map(|t| json!({ "name": t.name, "text": t.text, "question": t.question, "seconds": t.since.elapsed().as_secs(), "state": self.stands(id, s, t), "room": s.rooms.get(&t.key) })).collect::<Vec<_>>(),
+                "rooms": rooms.into_iter().take(10).map(|r| json!({
+                    "id": r.id, "teams": self.seats(r), "state": Self::state(r), "about": r.text, "opened": unix(r.opened), "asked": r.askers.contains(id),
+                    "knows": r.lines.iter().map(|l| json!({ "from": self.whose(l), "text": l.text, "sure": l.sure, "mine": l.from == Source::Session(id.clone()) })).collect::<Vec<_>>(),
+                    "said": r.posts.iter().map(|p| json!({ "mine": p.from == *id, "from": self.sessions.get(&p.from).map_or("", |s| &s.team), "text": p.text })).collect::<Vec<_>>(),
+                })).collect::<Vec<_>>(),
+            })
+        }).collect();
+        json!({ "agents": all })
+    }
+
+    fn whose(&self, l: &Line) -> String {
+        match &l.from {
+            Source::Session(id) => self.sessions.get(id).map_or("somebody who left".into(), |s| s.team.clone()),
+            Source::Memory(_) => "Hive's memory".into(),
+        }
+    }
+
+    pub fn answers(&self, viewer: Option<&str>) -> Value {
+        json!({ "answers": self.memory.iter().rev().filter(|a| viewer.is_none_or(|v| self.may_all(v, &a.teams))).map(|a| json!({
+            "id": a.id, "team": a.team, "project": a.project, "about": a.about, "answer": a.answer, "rests_on": a.rests_on, "at": unix(a.at), "used": a.used,
+        })).collect::<Vec<_>>() })
+    }
+
+    /// A wrong answer must not spread. Its own team may remove it, and every admin.
+    pub fn remove_answer(&mut self, id: u64, team: Option<&str>) -> bool {
+        let before = self.memory.len();
+        self.memory.retain(|a| a.id != id || team.is_some_and(|t| t != a.team));
+        if self.memory.len() == before {
+            return false;
+        }
+        for r in &mut self.rooms {
+            r.lines.retain(|l| l.from != Source::Memory(id))
+        }
+        true
+    }
+
+    /// Takes back something the agent of this person has shared. What others have read already cannot be undone.
+    pub fn take_back(&mut self, person: &str, id: &str, text: &str) -> bool {
+        let Some(p) = self.sessions.get_mut(id).filter(|s| s.person == person).and_then(|s| s.profile.as_mut()) else { return false };
+        let before = p.learned.len();
+        p.learned.retain(|l| l != text);
+        if p.learned.len() == before {
+            return false;
+        }
+        for r in &mut self.rooms {
+            r.lines.retain(|l| l.from != Source::Session(id.into()) || l.text != text)
+        }
+        true
     }
 }

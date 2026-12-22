@@ -114,6 +114,10 @@ async fn nobody_without_a_token() {
     for (m, p) in [
         (Method::GET, "/v1/me"),
         (Method::GET, "/v1/overview"),
+        (Method::GET, "/v1/mine"),
+        (Method::POST, "/v1/mine/s1/take-back"),
+        (Method::GET, "/v1/answers"),
+        (Method::DELETE, "/v1/answers/1"),
         (Method::POST, "/v1/sessions"),
         (Method::GET, "/v1/stream?client=x"),
         (Method::POST, "/mcp"),

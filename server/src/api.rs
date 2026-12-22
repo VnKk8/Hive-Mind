@@ -72,7 +72,11 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/v1/sessions/{id}/last-look", post(last_look))
         .route("/v1/stream", get(stream))
         .route("/v1/me", get(me))
-        .route("/v1/overview", get(overview));
+        .route("/v1/overview", get(overview))
+        .route("/v1/mine", get(mine))
+        .route("/v1/mine/{id}/take-back", post(take_back))
+        .route("/v1/answers", get(answers))
+        .route("/v1/answers/{id}", delete(remove_answer));
     let admin = Router::new()
         .route("/v1/admin/people", get(list_people).post(add_person))
         .route("/v1/admin/people/{name}", patch(change_person).delete(remove_person))
@@ -248,6 +252,36 @@ async fn overview(State(app): State<Arc<App>>, Extension(p): Extension<Person>) 
         "problem": u.last_problem.as_ref().map(|(at, text)| json!({ "at": unix(*at), "text": text })),
     });
     Json(all)
+}
+
+/// Only ever the agents of the person who asks, for admins too.
+async fn mine(State(app): State<Arc<App>>, Extension(p): Extension<Person>) -> Json<Value> {
+    Json(app.hive.with(|s| s.mine(&p.name)))
+}
+
+#[derive(Deserialize)]
+struct TakeBack {
+    text: String,
+}
+
+async fn take_back(State(app): State<Arc<App>>, Extension(p): Extension<Person>, Path(id): Path<String>, Json(t): Json<TakeBack>) -> Result<StatusCode, Fail> {
+    if app.hive.with(|s| s.take_back(&p.name, &id, &t.text)) {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(Fail(StatusCode::NOT_FOUND, "Your agent does not share this any more.".into()))
+    }
+}
+
+async fn answers(State(app): State<Arc<App>>, Extension(p): Extension<Person>) -> Json<Value> {
+    Json(app.hive.with(|s| s.answers((!p.admin).then_some(p.team.as_str()))))
+}
+
+async fn remove_answer(State(app): State<Arc<App>>, Extension(p): Extension<Person>, Path(id): Path<u64>) -> Result<StatusCode, Fail> {
+    if app.hive.with(|s| s.remove_answer(id, (!p.admin).then_some(p.team.as_str()))) {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(Fail(StatusCode::NOT_FOUND, "Only the team that settled it or an admin can remove this answer.".into()))
+    }
 }
 
 // ---- signing in to the dashboard

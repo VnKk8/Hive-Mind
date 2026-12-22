@@ -10,14 +10,18 @@ nav { display: flex; flex-wrap: wrap; gap: .25rem; flex: 1 }
 nav a { padding: .35rem .8rem; color: var(--soft); text-decoration: none; border-radius: 1.2rem .9rem 1.3rem .8rem } nav a:hover { color: var(--text) } nav a[aria-current] { background: var(--raised); color: var(--honey) }
 #who { color: var(--soft) }
 main { padding: 1rem clamp(1rem, 4vw, 3rem) 4rem; max-width: 82rem }
-h1 { font-size: 2.1rem; font-weight: 400; line-height: 1.2; margin: .5rem 0 .25rem } h2 { font-size: 1.35rem; font-weight: 400; margin: 2.2rem 0 .6rem } p { max-width: 68ch; margin: .4rem 0 1rem } .soft { color: var(--soft) }
+h1 { font-size: 2.1rem; font-weight: 400; line-height: 1.2; margin: .5rem 0 .25rem } h2 { font-size: 1.35rem; font-weight: 400; margin: 2.2rem 0 .6rem } h3 { font-size: 1.05rem; font-weight: 400; color: var(--soft); margin: 1.2rem 0 .4rem } p { max-width: 68ch; margin: .4rem 0 1rem } .soft { color: var(--soft) }
 a { color: var(--honey) }
 .brush { display: block; width: 11rem; height: .7rem; margin: .2rem 0 1rem; fill: var(--honey) }
-.live { display: grid; grid-template-columns: minmax(0, 3fr) minmax(16rem, 1fr); gap: 2rem 3rem }
+.live { display: grid; grid-template-columns: minmax(0, 3fr) minmax(19rem, 2fr); gap: 2rem 3rem }
 @media (max-width: 60rem) { .live { grid-template-columns: minmax(0, 1fr) } }
+.live h2:first-child { margin-top: .5rem } .more { margin-top: .7rem } .center { text-align: center }
 .map { width: 100%; height: auto; display: block }
-.map text { fill: var(--text); font: inherit; font-size: 19px; font-variant-numeric: lining-nums; text-anchor: middle } .map .small { fill: var(--soft); font-size: 16px; paint-order: stroke; stroke: var(--dusk); stroke-width: 5px }
+.map text { fill: var(--text); font: inherit; font-size: 22px; font-variant-numeric: lining-nums; text-anchor: middle } .map .small { fill: var(--soft); font-size: 19px; paint-order: stroke; stroke: var(--dusk); stroke-width: 5px }
+@media (max-width: 75rem) { .map text { font-size: 26px } .map .small { font-size: 22px } }
 @media (max-width: 40rem) { .map text { font-size: 27px } .map .small { font-size: 23px } }
+.map .pick { cursor: pointer } .map .pick:focus-visible { outline: none } .map .pick:focus-visible :is(circle, ellipse:last-of-type) { stroke: var(--text); stroke-width: 3 } .map .pick:hover ellipse { opacity: .4 } .map .pick:hover ellipse:first-child { opacity: 1 }
+.map g { transition: opacity .25s } .map .away { opacity: .22 } .map .waiting .link { stroke-dasharray: 5 7 } .map [aria-pressed=true] .room { stroke-width: 5 }
 .map .room { fill: none; stroke: var(--honey); stroke-width: 2.5; stroke-linecap: round } .map .link { stroke: var(--honey); stroke-width: 2; opacity: .55; fill: none }
 .map .new { animation: arrive .7s ease-out both } @keyframes arrive { from { opacity: 0 } }
 @media (prefers-reduced-motion: reduce) { .map .new { animation: none } }
@@ -35,3 +39,21 @@ pre { background: var(--deep); border: 1px solid var(--line); border-radius: .6r
 .token { display: flex; flex-wrap: wrap; align-items: center; gap: .8rem } .token code { font: 1rem Consolas, ui-monospace, monospace; background: var(--deep); padding: .5rem .8rem; border-radius: .5rem; overflow-wrap: anywhere }
 .door { max-width: 30rem; margin: 14vh auto 0 }
 dialog { color: var(--text); background: var(--raised); border: 1px solid var(--line); border-radius: 1rem; padding: 1.5rem; max-width: 30rem } dialog::backdrop { background: #15132fcc } dialog menu { display: flex; justify-content: end; gap: .8rem; padding: 0; margin: 1.2rem 0 0 }
+.lead { font-size: 1.2rem } .foot { font-size: .98rem } small { font-size: .95rem; color: var(--soft) }
+.cards { list-style: none; padding: 0; margin: 0; display: grid; gap: .5rem } .cards.plain li { display: grid; padding: .35rem 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere }
+.card { display: grid; gap: .1rem; width: 100%; text-align: left; color: var(--text); background: var(--deep); border: 1px solid var(--line); border-left: 4px solid var(--line); border-radius: .5rem; padding: .55rem .9rem }
+button.card:hover { background: var(--raised) } .card[aria-pressed=true] { background: var(--raised); border-color: var(--honey) }
+.card.talking, .card.waiting { border-left-color: var(--honey) } .card.nobody { border-left-color: var(--rose) } .card.maybe { border-left-color: var(--t1) }
+.results { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); gap: 1.5rem 3rem; align-items: start } .results h3 { margin-top: 0 }
+.steps { list-style: none; padding: 0; margin: 0; display: grid; gap: .7rem } .steps li { display: grid; grid-template-columns: 1fr auto } .steps b { font-weight: 400; color: var(--honey) }
+.bar { grid-column: 1 / -1; height: .6rem; border-radius: .4rem; background: var(--deep) } .bar i { display: block; height: 100%; min-width: 2px; border-radius: .4rem; transition: width .4s } .bar i[hidden] { display: none }
+i.all { background: #8f8ac6 } i.found { background: var(--honey) } i.kept { background: var(--t1) } i.settled { background: var(--mint) }
+.hours { width: 100%; height: auto; display: block } .hours .all { fill: #8f8ac6 } .hours .found { fill: var(--honey) } .hours line { stroke: var(--line) } .hours text { fill: var(--soft); font: inherit; font-size: 13px; text-anchor: middle } .hours g:hover .all { fill: #b3aee2 }
+.key { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .5rem; font-size: .95rem; margin: .4rem 0 0 } .key i { width: .8rem; height: .8rem; border-radius: .25rem } .key i.found { margin-left: .8rem }
+.agent { border-top: 1px solid var(--line); margin-top: 1.5rem } .agent h2 { margin-top: 1.2rem; margin-bottom: 0 } .agent.closed { opacity: .8 }
+.two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr)); gap: 0 3rem }
+.shares { list-style: none; padding: 0; margin: 0 } .shares li { display: flex; align-items: start; justify-content: space-between; gap: 1rem; padding: .5rem 0; border-bottom: 1px solid var(--line) } .shares span { overflow-wrap: anywhere; min-width: 0 } .shares button { flex: none }
+.talk { background: var(--deep); border: 1px solid var(--line); border-radius: .6rem; padding: .7rem 1rem; margin: 0 0 .7rem; overflow-wrap: anywhere } .talk summary { cursor: pointer } .talk summary small { display: block; padding-left: 1.05rem }
+.said { list-style: none; padding: 0; margin: .4rem 0; display: grid; gap: .5rem } .said li { background: var(--raised); border-radius: .3rem .9rem .9rem .9rem; padding: .45rem .8rem; justify-self: start; max-width: 92% } .said small { display: block } .said .own { justify-self: end; border-radius: .9rem .3rem .9rem .9rem; background: #4b4884 }
+.answers { list-style: none; padding: 0; margin: 1rem 0; max-width: 60rem } .answers li { border-bottom: 1px solid var(--line); padding: 1rem 0; overflow-wrap: anywhere } .answers p { margin: .15rem 0 } .answers .about { color: var(--soft) } .answers button { margin-left: .6rem } .find { max-width: 26rem }
+@media (max-width: 48rem) { nav { order: 3; flex-basis: 100%; margin-left: -.5rem } nav a { padding: .35rem .6rem } #who { margin-left: auto } }

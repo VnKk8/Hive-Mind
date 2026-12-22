@@ -373,3 +373,77 @@ async fn the_overview_shows_no_words() {
     let theirs = l.hive.with(|s| s.overview(Some("C"))).to_string();
     assert!(!theirs.contains("\"A\"") && !theirs.contains("r1"), "{theirs}");
 }
+
+#[tokio::test]
+async fn the_dashboard_says_what_became_of_every_problem() {
+    let l = lab(Script { rules: vec![("fee", "fee", true), ("zone", "zone", false), ("Settled", "x", true), ("again", "Settled", true)], ..Script::default() });
+    let (a, b, c) = (l.join("A", &["own"]), l.join("B", &["the fee rule", "the zone rule"]), l.join("C", &["c line"]));
+    l.fail(&a, "one", "fee is wrong");
+    l.quiet(&[&a]).await;
+    l.fail(&a, "two", "zone is wrong");
+    l.fail(&a, "three", "nobody knows this");
+    l.quiet(&[&a]).await;
+    let all = l.hive.with(|s| s.overview(None));
+    let states: Vec<_> = all["problems"].as_array().unwrap().iter().map(|p| p["state"].as_str().unwrap()).collect();
+    assert_eq!(states, ["room", "maybe", "nobody"]);
+    assert_eq!((all["rooms"][0]["state"].as_str(), all["rooms"][0]["stuck"].as_u64()), (Some("waiting"), Some(1)));
+    l.tool(&b, "hive_say", json!({ "room": "r1", "text": "since Monday" }));
+    assert_eq!(l.hive.with(|s| s.overview(None))["rooms"][0]["state"], "talking");
+    // The possible link becomes a room as soon as the agent asks there.
+    l.tool(&a, "hive_say", json!({ "room": "r2", "text": "does it reach me?" }));
+    assert_eq!(l.hive.with(|s| s.overview(None))["problems"][1]["state"], "room");
+    l.tool(&a, "hive_solved", json!({ "room": "r1", "answer": "the rule changed" }));
+    // Later somebody else has the same problem, and Hive itself knows the answer.
+    l.fail(&c, "four", "again");
+    l.quiet(&[&c]).await;
+    let r = l.hive.with(|s| s.overview(None))["results"].clone();
+    assert_eq!((&r["problems"], &r["found"], &r["kept"], &r["settled"]), (&json!(4), &json!(3), &json!(1), &json!(1)), "{r}");
+    assert_eq!(r["helped"], json!([{ "from": "B", "to": "A", "times": 2 }, { "from": "A", "to": "C", "times": 1 }]));
+    assert_eq!(r["hours"].as_array().unwrap().iter().map(|h| h["problems"].as_u64().unwrap()).sum::<u64>(), 4);
+    // Who may not meet the others sees nothing of it, not even a number.
+    l.hive.people.write().unwrap().set_meets("D", Some([].into())).unwrap();
+    let d = l.hive.with(|s| s.overview(Some("D")));
+    assert_eq!((&d["problems"], &d["results"]["problems"], &d["results"]["helped"]), (&json!([]), &json!(0), &json!([])));
+}
+
+#[tokio::test]
+async fn people_read_their_own_agents_and_take_things_back() {
+    let l = lab(Script { rules: vec![("fee", "fee", true)], ..Script::default() });
+    let (a, b) = (l.join("A", &["own"]), l.join("B", &["the fee rule", "something else"]));
+    l.fail(&a, "one", "fee is wrong");
+    l.quiet(&[&a]).await;
+    l.tool(&b, "hive_say", json!({ "room": "r1", "text": "since Monday" }));
+    let mine = l.hive.with(|s| s.mine("pA"));
+    assert_eq!(mine["agents"].as_array().unwrap().len(), 1);
+    has(&mine.to_string(), &["fee is wrong", "since Monday", "the fee rule", "\"mine\":false"]);
+    assert!(!mine.to_string().contains("something else"), "what others know stays with them");
+    assert!(!l.hive.with(|s| s.mine("pC")).to_string().contains("fee"));
+    assert!(!l.hive.with(|s| s.take_back("pA", &b, "the fee rule")), "only the own agents");
+    assert!(l.hive.with(|s| s.take_back("pB", &b, "the fee rule")));
+    assert!(!l.hive.with(|s| s.mine("pA")).to_string().contains("the fee rule"));
+    // From now on nobody finds it any more.
+    let c = l.join("C", &[]);
+    l.fail(&c, "two", "fee again");
+    l.quiet(&[&c]).await;
+    assert_eq!(l.hive.with(|s| s.overview(None))["results"]["found"], 1);
+}
+
+#[tokio::test]
+async fn a_wrong_answer_can_be_removed() {
+    let l = lab(Script { rules: vec![("fee", "fee", true), ("again", "Settled", true)], ..Script::default() });
+    let (a, _b) = (l.join("A", &["own"]), l.join("B", &["the fee rule"]));
+    l.fail(&a, "one", "fee is wrong");
+    l.quiet(&[&a]).await;
+    l.tool(&a, "hive_solved", json!({ "room": "r1", "answer": "the rule changed" }));
+    let all = l.hive.with(|s| s.answers(None))["answers"].clone();
+    assert_eq!((&all[0]["answer"], &all[0]["rests_on"], &all[0]["used"]), (&json!("the rule changed"), &json!(["B team: the fee rule"]), &json!(0)));
+    let id = all[0]["id"].as_u64().unwrap();
+    l.hive.people.write().unwrap().set_meets("D", Some([].into())).unwrap();
+    assert_eq!(l.hive.with(|s| s.answers(Some("D")))["answers"], json!([]));
+    assert!(!l.hive.with(|s| s.remove_answer(id, Some("B"))), "not the answer of this team");
+    assert!(l.hive.with(|s| s.remove_answer(id, Some("A"))));
+    let c = l.join("C", &[]);
+    l.fail(&c, "two", "again");
+    l.quiet(&[&c]).await;
+    has(&l.inbox(&c), &["Nobody found yet"]);
+}
