@@ -328,8 +328,8 @@ With only one agent nobody can help, so a room never opens. That is not an error
 
 Hive forgets its answers when the server restarts. If you have a knowledge base that Hive understands, it keeps them there. Without one, leave this step out.
 
-1. Make a key for Hive **in the knowledge base**. It must be allowed to speak for all your teams.
-2. In the monitor, open **Knowledge base**. Write its address and the key.
+1. Make a key for Hive **in the knowledge base**. It must be allowed to speak for all your teams. It needs no right to remove entries.
+2. In the monitor, open **Knowledge base**. Write its address and the key. It is the address as the Hive **server** sees it, [more about that](docs/KNOWLEDGE.md#connect-it).
 3. Look at the names of your teams. If a team has another name there, write that name into its field.
 4. Press **Test**.
 
@@ -374,7 +374,8 @@ What is new in each version stands in the [changelog](CHANGELOG.md).
 
 **Only the admin updates, and only the server.** What an engineer has put in place in step 5 stays as it is. It starts the version that your server has. If the server cannot be reached, it starts the last one it got.
 
-- To go back to an older version, do the same with the older number.
+- To go back to an older version, do the same with the older number. **If you go back to 0.1.1 and your settings are in `hive.toml`,** take out the part `[knowledge]` first. That version does not know it and does not start.
+- **To set the knowledge base in the file `.env`** (way B), download the newest `docker-compose.yml` once more. The one of 0.1.1 does not pass these settings on. In the monitor it works without that.
 - Agents that are already running keep their version until they are started again. That is fine: a new server also understands the version before it.
 - This needs an address with `https://`, or a server on the same PC. With `allowHttp` everybody updates by hand: do step 5 again. The same if somebody has set `NODE_TLS_REJECT_UNAUTHORIZED=0`. Better give Node.js [the certificate of your company](#the-certificate-of-your-company).
 - **Before you give up the name of the server,** take Hive out on every PC. Otherwise the next owner of the name could send programs to it.

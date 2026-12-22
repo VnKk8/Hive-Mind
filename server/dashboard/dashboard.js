@@ -358,7 +358,7 @@ async function mine() {
 // ---- answers: what Hive would tell the next agent anyway
 
 let wanted = "", order = "newest"
-const KEPT = { true: "It is in the knowledge base.", false: "It is not in the knowledge base yet.", null: "It is only here, not in the knowledge base." }
+const kept = (a) => a.saved ? `It is in the knowledge base as entry ${a.entry}.` : a.saved === false ? "It is not in the knowledge base yet." : "It is only here, not in the knowledge base."
 /** Shows where the words one is looking for stand in a text. */
 function marked(text, words) {
   if (!words.length) return text
@@ -376,8 +376,8 @@ async function answers() {
     const words = wanted.trim().split(/\s+/).filter(Boolean), text = (a) => [a.about, a.answer, a.team, a.project, ...a.rests_on].join(" ").toLowerCase()
     const fits = all.filter((a) => words.every((w) => text(a).includes(w.toLowerCase()))).sort((a, b) => (order === "used" ? b.used - a.used : 0) || b.at - a.at)
     count.textContent = words.length ? `${fits.length} of ${many(all.length, "answer")}` : many(all.length, "answer")
-    box.replaceChildren(fits.length ? el("ul", { class: "answers" }, fits.map((a) => el("li", {}, el("p", { class: "about" }, marked(a.about, words)), el("p", { class: "lead" }, marked(a.answer, words)), a.rests_on.length > 0 && el("p", { class: "soft" }, marked(`Because of ${a.rests_on.join(" and ")}`, words)),
-      el("p", { class: "soft foot" }, marked(`${a.team}, ${a.project}`, words), `, ${since(a.at) < 60 ? "just now" : `${long(since(a.at))} ago`}. ${a.used ? `Has helped ${a.used === 1 ? "once" : `${a.used} times`} since.` : "Nobody else has needed it yet."} ${knowledge ? KEPT[a.saved] : ""} `, (me.admin || me.team === a.team) && el("button", { class: "quiet danger", "data-key": `remove-${a.id}`, onclick: () => remove(a) }, "Remove"))))) : el("p", { class: "soft" }, all.length ? "No answer fits these words." : "No problem has been settled yet. When an agent settles one, the answer stays here and helps the next one."))
+    box.replaceChildren(fits.length ? el("ul", { class: "answers" }, fits.map((a) => el("li", {}, el("p", { class: "about" }, marked(a.about, words)), el("p", { class: "lead" }, marked(a.answer, words)), a.rests_on.length > 0 && el("p", { class: "soft" }, marked(`Colleagues said: ${a.rests_on.join(" / ")}`, words)),
+      el("p", { class: "soft foot" }, marked(`${a.team}, ${a.project}`, words), `, ${since(a.at) < 60 ? "just now" : `${long(since(a.at))} ago`}. ${a.used ? `Has helped ${a.used === 1 ? "once" : `${a.used} times`} since.` : "Nobody else has needed it yet."} ${knowledge ? kept(a) : ""} `, (me.admin || me.team === a.team) && el("button", { class: "quiet danger", "data-key": `remove-${a.id}`, onclick: () => remove(a) }, "Remove"))))) : el("p", { class: "soft" }, all.length ? "No answer fits these words." : "No problem has been settled yet. When an agent settles one, the answer stays here and helps the next one."))
   }
   redraw({ all, knowledge }, () => { show(title("What Hive has learned", `${knowledge ? "Every settled problem reaches the next agent that runs into it. This page forgets it when the server restarts, the knowledge base keeps it." : "Every settled problem stays here and reaches the next agent that runs into it, until the server restarts."}`), all.length > 1 && [el("div", { class: "row" }, el("label", { class: "find" }, "Find", find), el("label", {}, "Order", by)), count], box); fill() })
 }

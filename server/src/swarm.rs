@@ -1743,7 +1743,9 @@ impl Swarm {
     pub fn remind(&mut self, me: &str) {
         let mut open = vec![];
         for r in &mut self.rooms {
-            let helped = r.lines.iter().any(|l| l.sure && !matches!(&l.from, Source::Session(id) if id == me)) || r.posts.iter().any(|p| p.from != me);
+            let helped = !r.maybe.is_empty()
+                || r.lines.iter().any(|l| l.sure && !matches!(&l.from, Source::Session(id) if id == me))
+                || r.posts.iter().any(|p| p.from != me);
             if helped && !r.closed && !r.solved && r.askers.iter().any(|a| a == me) && r.reminded.insert(me.into()) {
                 open.push(format!("room {} ({})", r.id, r.check.as_deref().unwrap_or("your question")));
             }

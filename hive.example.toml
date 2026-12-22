@@ -3,7 +3,7 @@
 [server]
 # Only this PC. Use 0.0.0.0:7420 for other computers; Hive then insists on HTTPS.
 listen = "127.0.0.1:7420"
-# People, teams and the search model are stored here.
+# People, teams, the search model and the knowledge base are stored here.
 data = "data"
 # HTTPS with your own certificate ...
 # tls_cert = "/etc/hive/cert.pem"

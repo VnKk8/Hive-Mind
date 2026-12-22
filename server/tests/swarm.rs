@@ -340,17 +340,12 @@ async fn whoever_finishes_with_help_but_without_an_answer_is_asked_for_it_once()
     l.steps(&b, 4);
     let (news, _) = l.hive.last_look(&a, long).await;
     assert_eq!(news.len(), 1, "{news:?}");
-    has(&news[0].text, &["Not settled yet", &format!("{fee} (fee)"), "hive_solved"]);
-    assert!(!["(map)", "(alone)", "(age)"].iter().any(|n| news[0].text.contains(n)), "settled, nobody there, nobody has said anything: {}", news[0].text);
+    // A possible link can be the answer as well, without a word to anybody.
+    has(&news[0].text, &["Not settled yet", &format!("{fee} (fee), room {age} (age)"), "hive_solved"]);
+    assert!(!["(map)", "(alone)"].iter().any(|n| news[0].text.contains(n)), "settled, and nobody there: {}", news[0].text);
     assert!(news[0].room.is_none(), "no reason to hold a bug report back");
     l.read(&a, 3);
     assert!(l.hive.last_look(&a, long).await.0.is_empty(), "only once");
-    // Somebody answers after all.
-    l.tool(&a, "hive_say", json!({ "room": age, "text": "does the age limit reach me?" }));
-    l.tool(&b, "hive_say", json!({ "room": age, "text": "the age limit is 29 now" }));
-    l.read(&a, 4);
-    has(&l.hive.last_look(&a, long).await.0[0].text, &[&format!("{age} (age)")]);
-    l.read(&a, 5);
     // It was not its problem.
     assert!(!l.hive.last_look(&b, long).await.0.iter().any(|m| m.text.contains("Not settled")));
 }
