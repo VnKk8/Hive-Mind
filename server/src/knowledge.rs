@@ -28,6 +28,7 @@ pub struct Entry {
     /// Which version of the entry this is. Whoever confirms it or objects has to say so.
     pub wording: String,
     pub doubtful: bool,
+    /// Why it is doubtful, as the end of a sentence.
     pub objection: Option<String>,
     pub check_again: bool,
     /// The day on which somebody saw it last.
@@ -244,7 +245,11 @@ fn read(e: &Value) -> Option<Entry> {
         team: text(&e["team"], 60),
         wording: e["wording"].as_str().unwrap_or_default().into(),
         doubtful: e["state"] == "doubtful",
-        objection: ["quote", "link"].iter().map(|k| text(&e["objection"][k], 200)).find(|t| !t.is_empty()),
+        objection: match (text(&e["objection"]["quote"], 200), text(&e["objection"]["link"], 200)) {
+            (q, _) if !q.is_empty() => Some(format!("somebody objects: {q}")),
+            (_, l) if l.starts_with("entry:") => Some("a newer entry says something else".into()),
+            (_, l) => (!l.is_empty()).then(|| format!("somebody objects, see {l}")),
+        },
         check_again: e["check_again"] == true,
         confirmed: text(&e["confirmed_at"], 10),
         // If it does not say who may read it, only those who found it.

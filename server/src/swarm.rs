@@ -8,7 +8,7 @@ use crate::{
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque},
     sync::{Arc, RwLock},
     time::{Duration, Instant, SystemTime},
 };
@@ -162,7 +162,7 @@ struct Line {
     text: String,
     sure: bool,
 }
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum Source {
     Session(String),
     Memory(u64),
@@ -881,7 +881,7 @@ impl Swarm {
                     notes.push("to be checked again".into())
                 }
                 if k.entry.doubtful {
-                    notes.push(format!("doubtful, because somebody objects: {}", k.entry.objection.as_deref().unwrap_or("no reason is given")))
+                    notes.push(format!("doubtful, because {}", k.entry.objection.as_deref().unwrap_or("somebody objects")))
                 }
                 format!("The knowledge base ({})", notes.join(", "))
             }),
@@ -972,6 +972,9 @@ impl Swarm {
             .map(|l| Line { sure: false, ..l })
             .filter(|l| self.may_all(&my_team, &self.teams_of(l)) && self.reads(&my_team, l))
             .collect();
+        // Both looks can name the same one.
+        let mut named = HashSet::new();
+        lines.retain(|l| named.insert((l.from.clone(), l.text.clone())));
         let hint = self.room_of(me, key).filter(|r| !self.rooms[*r].closed);
         if let Some(r) = hint {
             lines.retain(|l| !self.rooms[r].maybe.iter().any(|x| x.from == l.from && x.text == l.text))

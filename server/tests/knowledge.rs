@@ -164,12 +164,12 @@ async fn it_asks_and_saves_in_the_name_of_the_team() {
     let found = c.search("A", "limit: expected 500").await.unwrap();
     assert_eq!(found.len(), 2, "an open question is no answer");
     assert_eq!(found[1].limited.as_deref(), Some(&[][..]), "if it does not say who may read it, only those who found it");
-    assert_eq!(found[1].objection.as_deref(), Some("entry:7"));
+    assert_eq!(found[1].objection.as_deref(), Some("a newer entry says something else"));
     let e = &found[0];
     assert_eq!((e.id, e.team.as_str(), e.text.as_str(), e.wording.as_str()), (7, "b", "the limit (is) 500", "w7"));
     assert_eq!(
         (e.doubtful, e.objection.as_deref(), e.confirmed.as_str(), e.limited.as_deref()),
-        (true, Some("it is 600"), "2026-12-20", Some(&["a".to_string()][..]))
+        (true, Some("somebody objects: it is 600"), "2026-12-20", Some(&["a".to_string()][..]))
     );
     let saved = c.save("Team P", &new_entry()).await.unwrap();
     assert_eq!(saved.1, format!("w{}", saved.0));
@@ -751,4 +751,17 @@ async fn only_an_admin_reads_what_is_wrong_with_it() {
     assert_eq!(k, json!({ "set": true }));
     let a = p.call(1, "GET", "/v1/answers", json!({})).await.1;
     assert_eq!((&a["knowledge"], &a["answers"][0]["saved"]), (&json!(true), &json!(false)));
+}
+
+#[tokio::test]
+async fn a_possible_link_is_named_once() {
+    let l = lab(Script::default()).await;
+    let objection = json!({ "team": "b", "link": "entry:9", "quote": null });
+    l.knows(vec![entry(1, "b", "shipping rule: free from 50", json!({ "state": "doubtful", "objection": objection }))]);
+    let a = l.join("A", &["own"]);
+    l.fail(&a, "shipping is free", "x").await;
+    let heard = l.inbox(&a);
+    assert_eq!(heard.matches("free from 50").count(), 1, "{heard}");
+    has(&heard, &["doubtful, because a newer entry says something else"]);
+    has_not(&heard, &["entry:9"]);
 }
