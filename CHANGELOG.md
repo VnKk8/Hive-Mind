@@ -10,6 +10,7 @@ Every pull request that changes something for them adds a line under **Unrelease
 - **Do this once:** if you connected your agent with 0.1.0, do [step 5 of INSTALL](INSTALL.md#5-connect-your-agent) again. That was the last time.
 - **Ready-made server image** for Docker. To update, change one number, see [Updating](INSTALL.md#updating-and-backup).
 - **A bad version stops nobody.** If a new program does not start, the last one that worked goes on.
+- **The repository is now called `Hive-Mind`.** It was `QA-Hive-Mind`. Hive is for everybody who works with agents, not only for QA. Old links lead to the new address.
 - **More passwords and keys are taken out** before anything leaves the PC: in XML, after `--password`, `--client-secret`, `curl -u` and `pass=`, storage account keys, other kinds of `Authorization`, and the word for password in some more languages.
 - **Versions such as `react@18.2.0`** are no longer mistaken for an email address.
 - **New guide:** [INSTALL](INSTALL.md) goes from nothing to a working Hive, with the monitor and the keys.

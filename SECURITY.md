@@ -1,6 +1,6 @@
 # Security
 
-**Please do not report a security problem in a public issue.** Use *Report a vulnerability* on the [Security page](https://github.com/VnKk8/QA-Hive-Mind/security) of this repository.
+**Please do not report a security problem in a public issue.** Use *Report a vulnerability* on the [Security page](https://github.com/VnKk8/Hive-Mind/security) of this repository.
 
 Only the newest release gets fixes.
 
