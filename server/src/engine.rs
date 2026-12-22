@@ -371,7 +371,13 @@ impl Hive {
                 s.has_news(me) || !s.worth_waiting(me)
             };
             if done || Instant::now() >= until {
-                return (self.with(|s| s.unread(me)), started.elapsed());
+                let news = self.with(|s| {
+                    if !s.has_news(me) {
+                        s.remind(me)
+                    }
+                    s.unread(me)
+                });
+                return (news, started.elapsed());
             }
             let _ = tokio::time::timeout_at(until.into(), changed).await;
         }

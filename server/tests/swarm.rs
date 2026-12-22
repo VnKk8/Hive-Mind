@@ -324,6 +324,38 @@ async fn nobody_waits_for_somebody_who_is_away_or_silent() {
 }
 
 #[tokio::test]
+async fn whoever_finishes_with_help_but_without_an_answer_is_asked_for_it_once() {
+    let l = lab(Script { rules: vec![("fee", "fee", true), ("age", "age", false), ("map", "map", true)], ..Script::default() });
+    let long = Duration::from_secs(45);
+    let (a, b) = (l.join("A", &["own"]), l.join("B", &["the fee rule", "the age rule", "the map rule"]));
+    for (name, text) in [("fee", "fee x"), ("age", "age x"), ("map", "map x"), ("alone", "nobody knows")] {
+        l.fail(&a, name, text);
+        l.quiet(&[&a]).await;
+    }
+    let (fee, age, map) = ("r1", "r2", "r3");
+    l.tool(&b, "hive_say", json!({ "room": fee, "text": "it covers you" }));
+    l.read(&a, 2);
+    l.tool(&a, "hive_solved", json!({ "room": map, "answer": "the map rule" }));
+    l.read(&b, 2);
+    l.steps(&b, 4);
+    let (news, _) = l.hive.last_look(&a, long).await;
+    assert_eq!(news.len(), 1, "{news:?}");
+    has(&news[0].text, &["Not settled yet", &format!("{fee} (fee)"), "hive_solved"]);
+    assert!(!["(map)", "(alone)", "(age)"].iter().any(|n| news[0].text.contains(n)), "settled, nobody there, nobody has said anything: {}", news[0].text);
+    assert!(news[0].room.is_none(), "no reason to hold a bug report back");
+    l.read(&a, 3);
+    assert!(l.hive.last_look(&a, long).await.0.is_empty(), "only once");
+    // Somebody answers after all.
+    l.tool(&a, "hive_say", json!({ "room": age, "text": "does the age limit reach me?" }));
+    l.tool(&b, "hive_say", json!({ "room": age, "text": "the age limit is 29 now" }));
+    l.read(&a, 4);
+    has(&l.hive.last_look(&a, long).await.0[0].text, &[&format!("{age} (age)")]);
+    l.read(&a, 5);
+    // It was not its problem.
+    assert!(!l.hive.last_look(&b, long).await.0.iter().any(|m| m.text.contains("Not settled")));
+}
+
+#[tokio::test]
 async fn a_broken_search_is_said_once_and_blocks_nobody() {
     let l = lab(Script { broken: true, ..Script::default() });
     let (a, _b) = (l.join("A", &["own"]), l.join("B", &["fee"]));

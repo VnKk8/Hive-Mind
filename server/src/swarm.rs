@@ -194,6 +194,8 @@ struct Room {
     active: Instant,
     closed: bool,
     solved: bool,
+    /// The asker was reminded to say what the answer was.
+    reminded: bool,
     /// Nobody has a problem here: the members work on the same thing.
     work: bool,
     /// Where the problem came up, and the name of the check. No name: it is a question.
@@ -950,6 +952,7 @@ impl Swarm {
             active: now,
             closed: false,
             solved: false,
+            reminded: false,
             work: false,
             project: String::new(),
             check: None,
@@ -1576,6 +1579,25 @@ impl Swarm {
                             && !r.posts.iter().any(|p| p.from == *m)
                     })
             })
+    }
+
+    /// An agent is about to finish. If it got help and never said what the answer was, nobody after it finds that answer: it is asked once for each room.
+    pub fn remind(&mut self, me: &str) {
+        let mut open = vec![];
+        for r in &mut self.rooms {
+            let helped = r.lines.iter().any(|l| l.sure && !matches!(&l.from, Source::Session(id) if id == me)) || r.posts.iter().any(|p| p.from != me);
+            if helped && !r.closed && !r.solved && !r.reminded && r.askers.iter().any(|a| a == me) {
+                r.reminded = true;
+                open.push(format!("room {} ({})", r.id, r.check.as_deref().unwrap_or("your question")));
+            }
+        }
+        if !open.is_empty() {
+            let text = format!(
+                "[Hive] Not settled yet: {}. If you know the answer now, say it with hive_solved: what it was and what it rests on, also if the fault is in your own service. Only then does the next one who runs into it find it. If you do not know it, leave it open and finish.",
+                open.join(", ")
+            );
+            self.tell(me, None, text, []);
+        }
     }
 
     pub fn search_started(&mut self, me: &str) {
