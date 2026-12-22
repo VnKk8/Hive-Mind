@@ -328,7 +328,7 @@ async fn a_slow_request_does_not_bring_back_the_old_team() {
     });
     let (r, moved) = tokio::join!(raw(&l.at, &parts), admin);
     assert!(moved.is_success() && r.contains("\"team\":\"C\""), "{moved} {r}");
-    assert!(l.hive.with(|s| s.overview(None))["teams"].as_array().unwrap().iter().all(|t| t["name"] != "B"));
+    assert!(l.hive.with(|s| s.overview(None, ""))["teams"].as_array().unwrap().iter().all(|t| t["name"] != "B"));
 }
 
 #[tokio::test]

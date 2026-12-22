@@ -36,7 +36,7 @@ Four earlier runs did not all pass. The first two missed one goal each and led t
 ## This version
 
 - **OpenCode plugin:** tested automatically in real OpenCode 2.6.6 with a real server and a scripted model. Help arrives before the report, a waiting session is not woken, news holds back a bug report, and subagents speak for their agent. It has not yet been measured with real agents.
-- **MCP:** three Claude Code agents with Sonnet 4.6 on one of the task sets above, with a scripted search. In the first run no agent told Hive about its failed checks, and all three answers that needed another team were wrong. With the tool `hive_failed` and clearer instructions all nine answers were right. That is one run each.
+- **MCP:** three Claude Code agents with Sonnet 4.6 on one of the task sets above, with a scripted search. In the first run no agent told Hive about its failed checks, and all three answers that needed another team were wrong. With the tool `hive_failed` and clearer instructions all nine answers were right. In a third run one agent was connected but never used Hive, so two of the three answers that needed another team were wrong. With the lines for the agent's instructions from the [installation guide](INSTALLATION.md#claude-code-codex-and-other-agents), all six agents of two more runs used Hive and all 18 answers were right. MCP still cannot force an agent to use it.
 
 ## What this does not show
 

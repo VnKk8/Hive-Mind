@@ -82,7 +82,7 @@ The key stays on the server and is never shown again. You can also set it with e
 
 ## 3. Add your colleagues
 
-On the dashboard under **People**, add the teams and then each person. Hive shows each token once. Pass it on in a safe way, for example with a password manager.
+On the dashboard under **People**, add your colleagues: several names at once, one per line, together with their team. Choose **A new team…** if the team does not exist yet. Hive shows each token once. Pass it on in a safe way, for example with a password manager.
 
 All teams can meet each other. To keep teams apart, remove the tick at *everybody* and choose who they may meet.
 
@@ -140,6 +140,12 @@ In PowerShell write `$env:HIVE_TOKEN` instead of `$HIVE_TOKEN`. The command stor
 [mcp_servers.hive]
 url = "https://<your-server>/mcp"
 bearer_token_env_var = "HIVE_TOKEN"
+```
+
+**For both, add this to the instructions of your agent**, in `~/.claude/CLAUDE.md` for Claude Code and in `~/.codex/AGENTS.md` for Codex. Hive cannot see the checks of these programs, and without these lines an agent sometimes forgets Hive:
+
+```text
+When you test something or look into a failed check, always work with Hive, without being asked: call hive_profile as soon as you have read your material and before you run any check, call hive_failed for every failed check, and call hive_messages with wait_seconds 45 before you write down why a check failed. Do this also when you think you already know the reason, because other teams need what you know.
 ```
 
 **One agent per project:** newer versions of MCP have no sessions. If your agent reports that Hive cannot tell your agents apart, name the project in one more header, and do that once in every project:

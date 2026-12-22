@@ -253,7 +253,7 @@ async fn me(Extension(p): Extension<Person>) -> Json<Value> {
 }
 
 async fn overview(State(app): State<Arc<App>>, Extension(p): Extension<Person>) -> Json<Value> {
-    let mut all = app.hive.with(|s| s.overview((!p.admin).then_some(p.team.as_str())));
+    let mut all = app.hive.with(|s| s.overview((!p.admin).then_some(p.team.as_str()), &p.name));
     let u = app.llm.usage.lock().unwrap();
     all["search"] = json!({
         "set": app.llm.settings().is_some(), "calls": u.calls, "tokens": u.tokens, "failed": u.failed, "usual_ms": u.usual_ms(),

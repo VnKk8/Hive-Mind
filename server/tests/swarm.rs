@@ -535,11 +535,17 @@ async fn the_overview_shows_no_words() {
     l.fail(&a, "fee secret", "x secret");
     l.quiet(&[&a]).await;
     l.tool(&b, "hive_say", json!({ "room": "r1", "text": "secret" }));
-    let all = l.hive.with(|s| s.overview(None)).to_string();
+    let all = l.hive.with(|s| s.overview(None, "")).to_string();
     assert!(!all.contains("secret") && !all.contains("pA") && !all.contains("project-"), "{all}");
     has(&all, &["\"id\":\"r1\"", "\"messages\":1"]);
+    // Everybody finds their own agents in it, and nobody else learns whose they are.
+    let seen = |p: &str| l.hive.with(|s| s.overview(None, p));
+    let marks = |v: &serde_json::Value| (v["mine"].clone(), v["problems"][0]["mine"].clone(), v["rooms"][0]["mine"].clone());
+    assert_eq!(marks(&seen("pA")), (json!(1), json!(true), json!(true)));
+    assert_eq!(marks(&seen("pB")), (json!(1), json!(false), json!(true)));
+    assert_eq!(marks(&seen("pC")), (json!(1), json!(false), json!(false)));
     l.hive.people.write().unwrap().set_meets("C", Some([].into())).unwrap();
-    let theirs = l.hive.with(|s| s.overview(Some("C"))).to_string();
+    let theirs = l.hive.with(|s| s.overview(Some("C"), "pC")).to_string();
     assert!(!theirs.contains("\"A\"") && !theirs.contains("r1"), "{theirs}");
 }
 
@@ -552,26 +558,26 @@ async fn the_dashboard_says_what_became_of_every_problem() {
     l.fail(&a, "two", "zone is wrong");
     l.fail(&a, "three", "nobody knows this");
     l.quiet(&[&a]).await;
-    let all = l.hive.with(|s| s.overview(None));
+    let all = l.hive.with(|s| s.overview(None, ""));
     let states: Vec<_> = all["problems"].as_array().unwrap().iter().map(|p| p["state"].as_str().unwrap()).collect();
     assert_eq!(states, ["room", "maybe", "nobody"]);
     assert_eq!((all["rooms"][0]["state"].as_str(), all["rooms"][0]["stuck"].as_u64()), (Some("waiting"), Some(1)));
     l.tool(&b, "hive_say", json!({ "room": "r1", "text": "since Monday" }));
-    assert_eq!(l.hive.with(|s| s.overview(None))["rooms"][0]["state"], "talking");
+    assert_eq!(l.hive.with(|s| s.overview(None, ""))["rooms"][0]["state"], "talking");
     // The possible link becomes a room as soon as the agent asks there.
     l.tool(&a, "hive_say", json!({ "room": "r2", "text": "does it reach me?" }));
-    assert_eq!(l.hive.with(|s| s.overview(None))["problems"][1]["state"], "room");
+    assert_eq!(l.hive.with(|s| s.overview(None, ""))["problems"][1]["state"], "room");
     l.tool(&a, "hive_solved", json!({ "room": "r1", "answer": "the rule changed" }));
     // Later somebody else has the same problem, and Hive itself knows the answer.
     l.fail(&c, "four", "again");
     l.quiet(&[&c]).await;
-    let r = l.hive.with(|s| s.overview(None))["results"].clone();
+    let r = l.hive.with(|s| s.overview(None, ""))["results"].clone();
     assert_eq!((&r["problems"], &r["found"], &r["kept"], &r["settled"]), (&json!(4), &json!(3), &json!(1), &json!(1)), "{r}");
     assert_eq!(r["helped"], json!([{ "from": "B", "to": "A", "times": 2 }, { "from": "A", "to": "C", "times": 1 }]));
     assert_eq!(r["hours"].as_array().unwrap().iter().map(|h| h["problems"].as_u64().unwrap()).sum::<u64>(), 4);
     // Who may not meet the others sees nothing of it, not even a number.
     l.hive.people.write().unwrap().set_meets("D", Some([].into())).unwrap();
-    let d = l.hive.with(|s| s.overview(Some("D")));
+    let d = l.hive.with(|s| s.overview(Some("D"), "pD"));
     assert_eq!((&d["problems"], &d["results"]["problems"], &d["results"]["helped"]), (&json!([]), &json!(0), &json!([])));
 }
 
@@ -594,7 +600,7 @@ async fn people_read_their_own_agents_and_take_things_back() {
     let c = l.join("C", &[]);
     l.fail(&c, "two", "fee again");
     l.quiet(&[&c]).await;
-    assert_eq!(l.hive.with(|s| s.overview(None))["results"]["found"], 1);
+    assert_eq!(l.hive.with(|s| s.overview(None, ""))["results"]["found"], 1);
 }
 
 #[tokio::test]

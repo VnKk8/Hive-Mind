@@ -1358,7 +1358,9 @@ impl Swarm {
         }
     }
 
-    pub fn overview(&self, viewer: Option<&str>) -> Value {
+    /// `person`: whose own agents, problems and rooms are marked as such. Only they can see that.
+    pub fn overview(&self, viewer: Option<&str>, person: &str) -> Value {
+        let own = |id: &String| self.sessions.get(id).is_some_and(|s| s.person == person);
         let sees = |teams: &BTreeSet<String>| viewer.is_none_or(|v| self.may_all(v, teams));
         let near = |team: &str| viewer.is_none_or(|v| self.may(v, team));
         let mut teams: BTreeMap<&str, (u32, u32, u32)> = BTreeMap::new();
@@ -1371,7 +1373,7 @@ impl Swarm {
                 t.2 += 1;
                 let room = s.rooms.get(&x.key).filter(|r| self.at(r).is_some_and(|r| sees(&self.rooms[r].teams)));
                 problems.push(
-                    json!({ "team": s.team, "question": x.question, "seconds": x.since.elapsed().as_secs(), "state": self.stands(id, s, x), "room": room }),
+                    json!({ "team": s.team, "question": x.question, "seconds": x.since.elapsed().as_secs(), "state": self.stands(id, s, x), "room": room, "mine": s.person == person }),
                 )
             }
         }
@@ -1383,13 +1385,14 @@ impl Swarm {
             .take(60)
             .map(|r| {
                 json!({ "id": r.id, "teams": self.seats(r), "stuck": r.askers.len(), "messages": r.posts.len(), "opened": unix(r.opened),
-                    "quiet_seconds": r.active.elapsed().as_secs(), "state": Self::state(r), "open": !r.closed })
+                    "quiet_seconds": r.active.elapsed().as_secs(), "state": Self::state(r), "open": !r.closed, "mine": r.members.iter().any(own) })
             })
             .collect();
         let events: Vec<_> = self.events.iter().rev().filter(|e| sees(&e.teams.iter().cloned().collect())).take(40).collect();
         json!({
             "teams": teams.into_iter().map(|(name, (sessions, working, open))| json!({ "name": name, "sessions": sessions, "working": working, "open": open })).collect::<Vec<_>>(),
             "problems": problems, "rooms": rooms, "events": events, "results": self.results(&near, &sees),
+            "mine": self.sessions.values().filter(|s| s.online && s.person == person).count(),
             "remembered": self.memory.iter().filter(|a| sees(&a.teams)).count(),
         })
     }
