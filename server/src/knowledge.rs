@@ -35,6 +35,8 @@ pub struct Entry {
     pub check_again: bool,
     /// The day on which somebody saw it last.
     pub confirmed: String,
+    /// Only the one who wrote it down says so.
+    pub alone: bool,
     /// Not everybody may read it, only its own team and these.
     pub limited: Option<Vec<String>>,
 }
@@ -299,6 +301,7 @@ fn read(e: &Value) -> Option<Entry> {
         },
         check_again: e["check_again"] == true,
         confirmed: text(&e["confirmed_at"], 10),
+        alone: e["proofs"].as_u64().is_some_and(|n| n < 2),
         // If it does not say who may read it, only those who found it.
         limited: (e.get("visible_to") != Some(&Value::Null))
             .then(|| e["visible_to"].as_array().into_iter().flatten().filter_map(|t| t.as_str().map(Into::into)).collect()),

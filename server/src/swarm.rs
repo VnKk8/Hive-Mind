@@ -965,7 +965,8 @@ impl Swarm {
                     notes.push(OWN.into())
                 }
                 if !k.entry.confirmed.is_empty() {
-                    notes.push(format!("last confirmed on {}", k.entry.confirmed))
+                    let day = &k.entry.confirmed;
+                    notes.push(if k.entry.alone { format!("written down on {day}, nobody has confirmed it since") } else { format!("last confirmed on {day}") })
                 }
                 if k.entry.check_again {
                     notes.push("to be checked again".into())

@@ -415,6 +415,17 @@ async fn what_is_known_there_reaches_the_agent() {
 }
 
 #[tokio::test]
+async fn an_agent_hears_whether_anybody_has_confirmed_an_entry() {
+    let l = lab(Script::default()).await;
+    let a = l.join("A", &["own"]);
+    for (id, proofs, said) in [(1, json!(1), "written down on 2026-12-20, nobody has confirmed it since"), (2, json!(2), "last confirmed on 2026-12-20")] {
+        l.knows(vec![entry(id, "b", &format!("shipping rule {id}: free from 60"), json!({ "proofs": proofs }))]);
+        l.fail(&a, &format!("shipping is free {id}"), "expected 0, received 4.90").await;
+        has(&l.inbox(&a), &[&format!("- The knowledge base (entry {id}, B team, {said}): \"shipping rule {id}: free from 60\"")]);
+    }
+}
+
+#[tokio::test]
 async fn a_possible_link_there_names_nobody_to_ask() {
     let l = lab(Script::default()).await;
     l.knows(vec![entry(2, "other-team", "shipping maybe slow", json!({ "check_again": true }))]);

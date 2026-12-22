@@ -21,7 +21,7 @@ Whether two answers say the same is decided by the search model. If the model do
 
 Not saved are answers from rooms in which nobody had a problem, only the same work, and answers of an agent that only helped.
 
-**A wrong answer.** Every entry has a number. Hive shows it to the agents and on the page **Answers**. Remove a wrong answer there as long as Hive remembers it. After a restart, remove the entry with this number in the knowledge base.
+**A wrong answer.** An agent can be wrong, and then the wrong answer is saved too. The next agent is told if nobody has confirmed an entry since it was written down, but in our test it believed the answer all the same. So a person should look through the page **Answers** from time to time. Every entry has a number. Hive shows it to the agents and on the page **Answers**. Remove a wrong answer there as long as Hive remembers it. After a restart, remove the entry with this number in the knowledge base.
 
 ## Connect it
 
@@ -79,7 +79,7 @@ JSON over HTTP. Every request carries `Authorization: Bearer <key>` and `X-Team:
 
 Hive waits 5 seconds for an answer, and 20 when it saves. It has at most 8 searches at the same time.
 
-- **An entry** has `id` (a number), `text` and `team`. It may have `kind` (Hive leaves out a `question`), `wording`, `state` (`valid` or `doubtful`, everything else is left out), `objection` with `quote` and `link`, `check_again`, `confirmed_at`, `applies_to` (for what it is true, for example `{"brand": "north"}`) and `visible_to`. **If `visible_to` is missing, Hive takes the entry as limited** and tells nobody else about it. For everybody it has to be `null`.
+- **An entry** has `id` (a number), `text` and `team`. It may have `kind` (Hive leaves out a `question`), `wording`, `state` (`valid` or `doubtful`, everything else is left out), `objection` with `quote` and `link`, `check_again`, `confirmed_at`, `proofs` (how many have confirmed it, the first one included; with 1, Hive tells the agent that nobody has confirmed it since), `applies_to` (for what it is true, for example `{"brand": "north"}`) and `visible_to`. **If `visible_to` is missing, Hive takes the entry as limited** and tells nobody else about it. For everybody it has to be `null`.
 - **`about`** is `failure:<project>/<name of the check>` or `question:<project>`, with at most 200 characters.
 - **`wording`** says which version of the text somebody has seen. If the text has changed since, the service refuses the proof.
 - **`proof`** is `{"proof": "person", "link": "hive:<room>-<time>", "quote": "<words>"}`. The quote is the reason of an objection, or the new words of a confirmed answer, with at most 300 characters.
