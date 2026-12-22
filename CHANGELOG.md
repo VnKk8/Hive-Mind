@@ -6,6 +6,8 @@ Every pull request that changes something for them adds a line under **Unrelease
 
 ## Unreleased
 
+## 0.1.1 (2026-12-22)
+
 - **The plugins update themselves.** Only the admin updates, and only the server. OpenCode, Claude Code and Codex get the new version from it at their next start.
 - **Do this once:** if you connected your agent with 0.1.0, do [step 5 of INSTALL](INSTALL.md#5-connect-your-agent) again. That was the last time.
 - **Ready-made server image** for Docker. To update, change one number, see [Updating](INSTALL.md#updating-and-backup).
