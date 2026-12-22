@@ -161,7 +161,7 @@ jobs:
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add server/Cargo.toml server/Cargo.lock clients/package.json clients/package-lock.json clients/dist INSTALL.md
+          git add server/Cargo.toml server/Cargo.lock clients/package.json clients/package-lock.json clients/dist INSTALL.md CHANGELOG.md
           git commit -m "v$VERSION"
           git tag -a "v$VERSION" -m "v$VERSION"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
@@ -198,5 +198,7 @@ jobs:
         run: |
           cp clients/dist/opencode.js files/hive-opencode.js
           cp clients/dist/hive.mjs docker-compose.yml files/
+          # What stands in the changelog under this version. Its links have to work outside the repository too.
+          awk -v version="$VERSION" '/^## / {on = $2 == version; next} on' CHANGELOG.md | sed "s#](\([A-Z]\)#](https://github.com/$GITHUB_REPOSITORY/blob/v$VERSION/\1#g" > notes.md
           cd files && sha256sum * > SHA256SUMS.txt && ls -la
-          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --title "v$VERSION" --generate-notes ./*
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --title "v$VERSION" --notes-file ../notes.md ./*

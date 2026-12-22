@@ -47,6 +47,8 @@ A pull request with one of these labels makes a release when it is merged into `
 | `release:minor` | 0.1.1 → 0.2.0 | New features |
 | `release:major` | 0.2.0 → 1.0.0 | Changes that need work from the users |
 
-Without a label nothing is released. Do not change version numbers by hand.
+**Write what is new under Unreleased in the [changelog](CHANGELOG.md),** in words for the people who use Hive. It becomes the text of the release. Without an entry there, nothing is released.
+
+Without a label nothing is released either. Do not change version numbers by hand.
 
 Every release has the programs, the plugins and the server image `ghcr.io/vnkk8/qa-hive-mind`. The image is as private as you set it on GitHub, no matter whether this repository is public.

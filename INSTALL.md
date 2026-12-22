@@ -355,6 +355,8 @@ Everybody sees **that** two teams are talking. **What** they say, only the peopl
 | Monitor | Nothing to do, it is a part of the server |
 | OpenCode, Claude Code, Codex | **Nothing to do.** They get the new version from your server at their next start |
 
+What is new in each version stands in the [changelog](CHANGELOG.md).
+
 **Only the admin updates, and only the server.** What an engineer has put in place in step 5 stays as it is. It starts the version that your server has. If the server cannot be reached, it starts the last one it got.
 
 - To go back to an older version, do the same with the older number.
