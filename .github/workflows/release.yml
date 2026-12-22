@@ -189,8 +189,6 @@ jobs:
             echo "::error::main has changed since this release was started. Start it again: Actions -> Release -> Run workflow."
             exit 1
           fi
-          docker tag "ghcr.io/${GITHUB_REPOSITORY,,}:$VERSION" "ghcr.io/${GITHUB_REPOSITORY,,}:latest"
-          docker push "ghcr.io/${GITHUB_REPOSITORY,,}:latest"
       - name: Create the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -202,3 +200,10 @@ jobs:
           awk -v version="$VERSION" '/^## / {on = $2 == version; next} on' CHANGELOG.md | sed "s#](\([A-Z]\)#](https://github.com/$GITHUB_REPOSITORY/blob/v$VERSION/\1#g" > notes.md
           cd files && sha256sum * > SHA256SUMS.txt && ls -la
           gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --title "v$VERSION" --notes-file ../notes.md ./*
+      # At the very end: if this fails, the release is complete all the same.
+      - name: Call the image the latest one
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          docker tag "ghcr.io/${GITHUB_REPOSITORY,,}:$VERSION" "ghcr.io/${GITHUB_REPOSITORY,,}:latest"
+          docker push "ghcr.io/${GITHUB_REPOSITORY,,}:latest"

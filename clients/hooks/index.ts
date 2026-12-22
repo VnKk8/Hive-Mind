@@ -5,7 +5,7 @@ import { realpathSync } from "node:fs"
 import { createInterface } from "node:readline"
 import guide from "../../shared/guide.md"
 import pkg from "../package.json" with { type: "json" }
-import { newest } from "../core/newest.ts"
+import { start } from "../core/newest.ts"
 import { tools } from "../core/tools.ts"
 import { log, Program, settings } from "./program.ts"
 import { setup } from "./setup.ts"
@@ -75,7 +75,6 @@ if (process.argv[1] && realpathSync(process.argv[1]) === import.meta.filename) {
   if (process.argv.length > 2 || process.stdin.isTTY) process.exitCode = await setup(process.argv.slice(2), pkg.version, (text) => console.log(text))
   else {
     const { url, update } = settings(import.meta.dirname)
-    const program = await newest({ url, update, name: "hive.mjs", own: import.meta.filename, log })
-    ;(program?.run ?? run)(import.meta.dirname)
+    await start({ url, update, name: "hive.mjs", log }, run, import.meta.dirname)
   }
 }

@@ -54,9 +54,9 @@ Only your own PC can reach this server. Go on with [step 2](#2-open-the-monitor)
 
 ### B. For a team, with Docker
 
-You need a computer that stays on, with [Docker](https://docs.docker.com/get-docker/), and a name that points to it, for example `hive.example.com`. The ports 80 and 443 have to be open. On Windows use **Git Bash** for these lines, it comes with [Git](https://git-scm.com).
+You need a computer with an Intel or AMD processor that stays on, with [Docker](https://docs.docker.com/get-docker/), and a name that points to it, for example `hive.example.com`. The ports 80 and 443 have to be open. On Windows use **Git Bash** for these lines, it comes with [Git](https://git-scm.com).
 
-1. Make a new folder named `hive` on the server. Download `docker-compose.yml` from the newest [release](https://github.com/VnKk8/QA-Hive-Mind/releases) and put it there.
+1. Make a new folder named `hive` on the server. Download `docker-compose.yml` from the newest [release](https://github.com/VnKk8/QA-Hive-Mind/releases) and put it there. If the server has no browser, download it on your PC and copy it with `scp docker-compose.yml you@hive.example.com:hive/`.
 2. **Only as long as this repository is private:** Docker has to sign in to fetch Hive. On GitHub, open [a new token](https://github.com/settings/tokens/new?scopes=read:packages&description=Hive%20server), leave only `read:packages` selected and press **Generate token**. The account must be able to see this repository. Then type this with your own GitHub name. Docker asks for a password: paste the token. You see nothing while you paste, that is normal.
 
    ```sh
@@ -64,7 +64,7 @@ You need a computer that stays on, with [Docker](https://docs.docker.com/get-doc
    ```
 
    **You should see** `Login Succeeded`.
-3. Open a terminal in the folder `hive` and type these lines. **Write your own server name, your own name and your own team.** The number is the version of Hive, the newest one is on the page of the releases:
+3. Open a terminal in the folder `hive` and type these lines. **Write your own server name, your own name and your own team.** The number is the version of Hive, **without the `v`**. The newest one is on the page of the releases:
 
    ```sh
    echo "HIVE_VERSION=0.1.0" > .env
@@ -351,7 +351,7 @@ Everybody sees **that** two teams are talking. **What** they say, only the peopl
 | Part | How to update it |
 |---|---|
 | Server in way A or C | Stop Hive, replace the program with the new one, start it again |
-| Server in way B | In the folder `hive`, write the new number into the file `.env`, for example `HIVE_VERSION=0.1.0`. Then type `docker compose up -d` |
+| Server in way B | In the folder `hive`, write the new number into the file `.env`, without the `v`, for example `HIVE_VERSION=0.1.0`. Then type `docker compose up -d` |
 | Monitor | Nothing to do, it is a part of the server |
 | OpenCode, Claude Code, Codex | **Nothing to do.** They get the new version from your server at their next start |
 
@@ -361,7 +361,8 @@ What is new in each version stands in the [changelog](CHANGELOG.md).
 
 - To go back to an older version, do the same with the older number.
 - Agents that are already running keep their version until they are started again. That is fine: a new server also understands the version before it.
-- This needs an address with `https://`, or a server on the same PC. With `allowHttp` everybody updates by hand: do step 5 again.
+- This needs an address with `https://`, or a server on the same PC. With `allowHttp` everybody updates by hand: do step 5 again. The same if somebody has set `NODE_TLS_REJECT_UNAUTHORIZED=0`. Better give Node.js [the certificate of your company](#the-certificate-of-your-company).
+- **Before you give up the name of the server,** take Hive out on every PC. Otherwise the next owner of the name could send programs to it.
 - **If you put Hive in place with version 0.1.0,** do step 5 one last time, and download the file from your server again. That version cannot update itself yet.
 - **If you started way B with version 0.1.0,** your folder is `QA-Hive-Mind`. Stay in it, because Docker finds your people by the name of the folder. Type `git pull` once, and from then on only change the number.
 
@@ -378,6 +379,7 @@ People, teams, tokens and the search model stay. **Open rooms and answers are on
 | The agent is on the page **Live**, but says that it has no tool of Hive or may not use it | Your settings forbid tools that are not named. Add the line for this agent, see [the same part](#opencode-when-the-settings-are-in-the-repository) |
 | "The Hive server needs an https address" | Write `https://`. Without the `s` it works only on the same PC |
 | `denied` or `unauthorized` when Docker fetches Hive | Docker is not signed in, or the token has expired. Do [way B](#b-for-a-team-with-docker), number 2 again |
+| `not found` or `manifest unknown` when Docker fetches Hive | There is no such version. In the file `.env` the number stands without the `v`: for the release `v0.1.0` write `0.1.0` |
 | `Hive needs HTTPS there` when the server starts | Other computers could reach it without protection. Use way B or C |
 | `cannot be reached from here right now`, but the monitor opens in the browser | Your PC trusts the certificate of your company, but Node.js does not know it. Ask for the certificate file of your company and tell Node.js where it is, see [below](#the-certificate-of-your-company) |
 | "Hive has no search model yet" | Do [step 3](#3-set-the-search-model) |

@@ -9,7 +9,8 @@ Every pull request that changes something for them adds a line under **Unrelease
 - **The plugins update themselves.** Only the admin updates, and only the server. OpenCode, Claude Code and Codex get the new version from it at their next start.
 - **Do this once:** if you connected your agent with 0.1.0, do [step 5 of INSTALL](INSTALL.md#5-connect-your-agent) again. That was the last time.
 - **Ready-made server image** for Docker. To update, change one number, see [Updating](INSTALL.md#updating-and-backup).
-- **More passwords and keys are taken out** before anything leaves the PC: in XML, after `--password`, `curl -u` and `pass=`, storage account keys, other kinds of `Authorization`, and the word for password in some more languages.
+- **A bad version stops nobody.** If a new program does not start, the last one that worked goes on.
+- **More passwords and keys are taken out** before anything leaves the PC: in XML, after `--password`, `--client-secret`, `curl -u` and `pass=`, storage account keys, other kinds of `Authorization`, and the word for password in some more languages.
 - **Versions such as `react@18.2.0`** are no longer mistaken for an email address.
 - **New guide:** [INSTALL](INSTALL.md) goes from nothing to a working Hive, with the monitor and the keys.
 - For admins: whoever controls the Hive server can now run programs on every connected PC. Read [SECURITY](SECURITY.md#what-you-should-know).

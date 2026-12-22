@@ -30,7 +30,7 @@ var package_default = {
 
 // core/newest.ts
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -148,45 +148,83 @@ var Connection = class {
 
 // core/newest.ts
 var PROGRAM = /^\/\/ Hive .*, updates itself\./;
-function cached(url, name, base = process.env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache")) {
+function kept(url, name) {
+  const base = process.env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache");
   return path.join(base, "hive", createHash("sha256").update(url).digest("hex").slice(0, 16), name);
 }
-async function newest({ url = "", name, own, update = true, log: log2, seconds = 3 }) {
-  let from;
+function content(file) {
   try {
-    from = checkUrl(url);
+    return readFileSync(file, "utf8");
   } catch {
-    return;
+    return "";
   }
-  if (!update) return;
-  const file = cached(from, name);
+}
+function keep(file, text3) {
+  if (content(file) === text3) return;
+  mkdirSync(path.dirname(file), { recursive: true, mode: 448 });
+  const part = `${file}.${randomUUID()}`;
   try {
-    const response = await fetch(`${from}/clients/${name}`, { redirect: "error", signal: AbortSignal.timeout(seconds * 1e3) });
-    const text3 = await response.text();
-    if (response.ok && PROGRAM.test(text3)) {
-      if (text3 === readFileSync(own, "utf8").replaceAll("\r\n", "\n")) return void rmSync(file, { force: true });
-      if (!existsSync(file) || text3 !== readFileSync(file, "utf8")) {
-        const part = `${file}.${randomUUID()}`;
-        mkdirSync(path.dirname(file), { recursive: true, mode: 448 });
-        try {
-          writeFileSync(part, text3, { mode: 384 });
-          renameSync(part, file);
-        } finally {
-          rmSync(part, { force: true });
-        }
-      }
-    }
-  } catch {
-  }
-  if (!existsSync(file)) return;
-  try {
-    const program = await import(pathToFileURL(file).href);
-    if (typeof program.run !== "function") throw new Error("it has nothing to run");
-    return program;
+    writeFileSync(part, text3, { mode: 384 });
+    renameSync(part, file);
   } catch (error) {
-    log2(`The program of the Hive server does not start, so the installed one runs: ${error.message}`);
-    rmSync(file, { force: true });
+    rmSync(part, { force: true });
+    if (content(file) !== text3) throw error;
   }
+}
+async function download(url, name, seconds, log2) {
+  if (url.startsWith("https:") && process.env.NODE_TLS_REJECT_UNAUTHORIZED === "0") {
+    log2("Hive does not update itself, because NODE_TLS_REJECT_UNAUTHORIZED=0 turns off the check of certificates. Anybody on the way could send a program.");
+    return "";
+  }
+  try {
+    const response = await fetch(`${url}/clients/${name}`, { headers: { "user-agent": `hive/${package_default.version}` }, redirect: "error", signal: AbortSignal.timeout(seconds * 1e3) });
+    const text3 = await response.text();
+    return response.ok && PROGRAM.test(text3) ? text3 : "";
+  } catch {
+    return "";
+  }
+}
+async function start({ url = "", name, update = true, log: log2, seconds = 3 }, installed, ...args) {
+  let from = "";
+  try {
+    if (update) from = checkUrl(url);
+  } catch {
+  }
+  if (!from) return installed(...args);
+  const files = [];
+  let last = "";
+  try {
+    const folder = kept(from, name);
+    last = path.join(folder, "last");
+    const good = content(last);
+    if (good) files.push(path.join(folder, good));
+    const text3 = await download(from, name, seconds, log2);
+    if (text3) {
+      const file = path.join(folder, createHash("sha256").update(text3).digest("hex").slice(0, 16) + path.extname(name));
+      keep(file, text3);
+      if (file !== files[0]) files.unshift(file);
+    }
+  } catch (error) {
+    log2(`Hive does not update itself, because it cannot keep its program on this PC: ${error.message}`);
+  }
+  for (const file of files) {
+    let result;
+    try {
+      const program = await import(pathToFileURL(file).href);
+      if (typeof program.run !== "function") throw new Error("it has nothing to run");
+      result = await program.run(...args);
+    } catch (error) {
+      log2(`A program of the Hive server does not start, so an older one runs: ${error?.message ?? error}`);
+      continue;
+    }
+    try {
+      keep(last, path.basename(file));
+    } catch (error) {
+      log2(`The new program runs, but Hive cannot remember it: ${error.message}`);
+    }
+    return result;
+  }
+  return installed(...args);
 }
 
 // core/tools.ts
@@ -223,7 +261,7 @@ var tools = [
 ];
 
 // hooks/program.ts
-import { closeSync, fstatSync, openSync, readFileSync as readFileSync2, readSync, existsSync as existsSync2 } from "node:fs";
+import { closeSync, fstatSync, openSync, readFileSync as readFileSync2, readSync, existsSync } from "node:fs";
 import path3 from "node:path";
 
 // core/hive.ts
@@ -385,15 +423,15 @@ function unittest(lines) {
     let j = i + 1;
     while (j < lines.length && j < i + 10 && !/^-{50,}$/.test(lines[j].s)) j++;
     const body = block(lines, j + 1, (l) => end2.test(l));
-    let start = body.findLastIndex((l) => l.startsWith("Traceback "));
-    if (start < 0) continue;
+    let start2 = body.findLastIndex((l) => l.startsWith("Traceback "));
+    if (start2 < 0) continue;
     do
-      start++;
-    while (start < body.length && /^\s|^$/.test(body[start]));
+      start2++;
+    while (start2 < body.length && /^\s|^$/.test(body[start2]));
     const path5 = m[2].split(".");
     if (path5.at(-1) === m[1]) path5.pop();
     const name = `${path5.at(-1)} > ${m[1]}${m[3]}`;
-    hits.push({ name, text: message(body.slice(start).filter((l) => !l.startsWith("?"))), at: lines[i].at });
+    hits.push({ name, text: message(body.slice(start2).filter((l) => !l.startsWith("?"))), at: lines[i].at });
   }
   return hits;
 }
@@ -494,12 +532,12 @@ function golang(plain2) {
     const [top, ...subs] = test.split("/");
     const name = [top, ...subs.map((sub) => sub.replaceAll("_", " "))].join(" > ");
     let trace = false;
-    const kept = body.filter((l) => {
+    const kept2 = body.filter((l) => {
       if (/^\s*Error Trace:/.test(l)) trace = true;
       else if (/^\s*Error:/.test(l)) trace = false;
       return !trace && !/^\s*Test:/.test(l);
     });
-    return { name, text: message(kept), at };
+    return { name, text: message(kept2), at };
   });
 }
 function robot(lines) {
@@ -598,14 +636,14 @@ var redact_default = {
     { pattern: "\\b(gh[pousr]_|github_pat_|glpat-|sk-|sk_live_|sk_test_|rk_live_|xox[abprs]-|AKIA|ASIA|AIza|hive_|npm_)[A-Za-z0-9_-]{12,}", flags: "", replace: "(token removed)" },
     { pattern: "\\b(bearer|basic)\\s+[A-Za-z0-9._~+/=-]{8,}", flags: "i", replace: "$1 (removed)" },
     { pattern: `(authorization(?:\\\\{0,3}["'])?\\s{0,3}[:=]\\s{0,3}(?:\\\\{0,3}["'])?)(?:[a-z-]{1,20}\\s{1,3})?(?:[^\\s"',;()\\\\]{0,200}[0-9][^\\s"',;()\\\\]{5,}|[^\\s"',;()\\\\]{5,200}[0-9][^\\s"',;()\\\\]*)`, flags: "i", replace: "$1(removed)" },
-    { pattern: "(<[\\w:.-]{0,40}(?:password|passwd|pwd|passphrase|secret|token|api[_-]?key|access[_-]?key|account[_-]?key)[\\w-]{0,20}(?:\\s[^<>]{0,200})?>)[^<]{1,2000}", flags: "i", replace: "$1(removed)" },
-    { pattern: "(\\s--?(?:password|passwd|pwd|pass|passphrase|secret|token|api-?key)\\s{1,3})(?:[^\\s-][^\\s]{0,200})?[0-9!#$%^*+?@_~][^\\s]*", flags: "i", replace: "$1(removed)" },
-    { pattern: '(\\s(?:-u|--user)\\s{1,3}")[^\\s:"]{1,100}:[^"]{1,200}', flags: "", replace: "$1(login removed)" },
-    { pattern: "(\\s(?:-u|--user)\\s{1,3}')[^\\s:']{1,100}:[^']{1,200}", flags: "", replace: "$1(login removed)" },
-    { pattern: `(\\s(?:-u|--user)\\s{1,3})[^\\s:"'(][^\\s:]{0,99}:[^\\s]{1,200}`, flags: "", replace: "$1(login removed)" },
+    { pattern: "(<[\\w:.-]{0,40}(?:password|passwd|pwd|passphrase|secret|token|api[_-]?key|access[_-]?key|account[_-]?key)[\\w-]{0,20}(?:\\s[^<>]{0,200}[^<>/])?>(?:<!\\[CDATA\\[)?)[^<\\r\\n]{1,2000}(</)", flags: "i", replace: "$1(removed)$2" },
+    { pattern: `(\\s--?(?:[a-z0-9]{1,20}-){0,3}(?:password|passwd|pwd|pass|passphrase|secret|token|api-?key)\\s{1,3})(?:"[^"]{1,200}"|'[^']{1,200}'|(?:[^\\s-][^\\s]{0,200})?[0-9!#$%^*+?@_~][^\\s]*)`, flags: "i", replace: "$1(removed)" },
+    { pattern: '(\\s(?:-u\\s{1,3}|--user(?:\\s{1,3}|=))")[^\\s:"]{1,100}:[^"]{1,200}', flags: "", replace: "$1(login removed)" },
+    { pattern: "(\\s(?:-u\\s{1,3}|--user(?:\\s{1,3}|=))')[^\\s:']{1,100}:[^']{1,200}", flags: "", replace: "$1(login removed)" },
+    { pattern: `(\\s(?:-u\\s{1,3}|--user(?:\\s{1,3}|=)))[^\\s:"'(][^\\s:]{0,99}:[^\\s]{1,200}`, flags: "", replace: "$1(login removed)" },
     { pattern: `((?:\\b|_)pass\\s{0,3}=\\s{0,3})(?:[^\\s"',;&\\\\]{0,200}[a-z][^\\s"',;&\\\\]{0,200}[0-9!#$%^*+?@_~]|[^\\s"',;&\\\\]{0,200}[0-9!#$%^*+?@_~][^\\s"',;&\\\\]{0,200}[a-z])[^\\s"',;&\\\\]*`, flags: "i", replace: "$1(removed)" },
     { pattern: `((?:passwort|kennwort|contraseña|senha|hasło|пароль|парола)(?:\\\\{0,3}["'])?\\s{0,3}[:=]\\s{0,3})(?:"[^"]+"?|'[^']+'?|[^\\s"',;&\\\\]{0,200}[0-9!#$%^*+?@_~][^\\s"',;&\\\\]{3,}|[^\\s"',;&\\\\]{3,}[0-9!#$%^*+?@_~][^\\s"',;&\\\\]*)`, flags: "i", replace: "$1(removed)" },
-    { pattern: "(://)[^\\s/:@]{1,100}:[^\\s/@]{1,200}@", flags: "", replace: "$1(login removed)@" },
+    { pattern: "(://)[^\\s/:@]{0,100}:[^\\s/@]{1,200}@", flags: "", replace: "$1(login removed)@" },
     { pattern: `\\b((?:set-)?cookie(?:\\\\{0,3}["'])?\\s{0,3}:\\s{0,3})[^\\s="']{1,80}=[^\\r\\n"']+`, flags: "i", replace: "$1(removed)" },
     { pattern: `\\b([a-z0-9_.-]{0,30}(?:password|passwd|pwd|passphrase|secret|token|api[_-]?key|access[_-]?key|account[_-]?key|cookie|session[_-]?id)(?:[_-]?(?:confirmation|confirm|repeat|hash|value)|[0-9])?(?:\\\\{0,3}["'])?\\s{0,3}(?:=>|==?|:)\\s{0,3})(?:\\\\{1,3}"[^"\\\\]+(?:\\\\{1,3}")?|"(?:[^"\\\\]|\\\\.)+"?|'(?:[^'\\\\]|\\\\.)+'?)`, flags: "i", replace: "$1(removed)" },
     { pattern: `\\b([a-z0-9_.-]{0,30}(?:password|passwd|pwd|passphrase|secret|token|api[_-]?key|access[_-]?key|account[_-]?key|cookie|session[_-]?id)(?:[_-]?(?:confirmation|confirm|repeat|hash|value)|[0-9])?(?:\\\\{0,3}["'])?\\s{0,3}=\\s{0,3})[^\\s"',;&\\\\]{3,}`, flags: "i", replace: "$1(removed)" },
@@ -652,6 +690,12 @@ var redact_default = {
     ["Authorization: Bearer abcDEF1234567890", "Authorization: Bearer (removed)"],
     ["Authorization: error 401, required for every call", "Authorization: error 401, required for every call"],
     ["react@18.2.0 and @scope/shop@1.2.3 are installed", "react@18.2.0 and @scope/shop@1.2.3 are installed"],
+    ["<PasswordInput /> shows an error after 3 wrong tries", "<PasswordInput /> shows an error after 3 wrong tries"],
+    ["<TokenProvider>\n  expected 50, received 20\n</TokenProvider>", "<TokenProvider>\n  expected 50, received 20\n</TokenProvider>"],
+    ["<password><![CDATA[Winter2026!]]></password>", "<password><![CDATA[(removed)</password>"],
+    ['mysql --db-password "Winter 2026!" --client-secret abc123 shop', "mysql --db-password (removed) --client-secret (removed) shop"],
+    ["curl --user=kim:Winter2026! https://shop.example", "curl --user=(login removed) https://shop.example"],
+    ["redis://:pa55word@cache:6379 refused", "redis://(login removed)@cache:6379 refused"],
     ["-----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY----- found", "(key removed) found"]
   ]
 };
@@ -976,7 +1020,7 @@ function settings(dir) {
 }
 function project(from) {
   for (let at = from; ; at = path3.dirname(at)) {
-    if (existsSync2(path3.join(at, ".git"))) return path3.basename(at);
+    if (existsSync(path3.join(at, ".git"))) return path3.basename(at);
     if (path3.dirname(at) === at) return path3.basename(from) || from;
   }
 }
@@ -1122,7 +1166,7 @@ ${news.join("\n\n")}`;
 };
 
 // hooks/setup.ts
-import { copyFileSync, existsSync as existsSync3, mkdirSync as mkdirSync2, readFileSync as readFileSync3, rmSync as rmSync2, writeFileSync as writeFileSync2 } from "node:fs";
+import { copyFileSync, existsSync as existsSync2, mkdirSync as mkdirSync2, readFileSync as readFileSync3, rmSync as rmSync2, writeFileSync as writeFileSync2 } from "node:fs";
 import os2 from "node:os";
 import path4 from "node:path";
 var FILE = "hive.mjs";
@@ -1202,7 +1246,7 @@ var home = {
   codex: () => path4.join(process.env.CODEX_HOME || path4.join(os2.homedir(), ".codex"), "hive")
 };
 var settingsOf = (dir) => path4.join(path4.dirname(dir), "config.toml");
-var text2 = (file) => existsSync3(file) ? readFileSync3(file, "utf8") : "";
+var text2 = (file) => existsSync2(file) ? readFileSync3(file, "utf8") : "";
 async function signIn(url, say) {
   const token = process.env.HIVE_TOKEN;
   if (!token) return say("Next: store your token in the environment variable HIVE_TOKEN. The page Connect on your Hive server shows how.");
@@ -1227,9 +1271,9 @@ async function setup(args, version, say) {
   const dir = home[program](), config = settingsOf(dir);
   try {
     if (what === "remove") {
-      if (program === "codex" && existsSync3(config)) writeFileSync2(config, withoutHive(text2(config)));
+      if (program === "codex" && existsSync2(config)) writeFileSync2(config, withoutHive(text2(config)));
       try {
-        rmSync2(cached(JSON.parse(text2(path4.join(dir, "hive.json"))).url, FILE), { force: true });
+        rmSync2(kept(JSON.parse(text2(path4.join(dir, "hive.json"))).url, FILE), { recursive: true, force: true });
       } catch {
       }
       rmSync2(dir, { recursive: true, force: true });
@@ -1311,8 +1355,7 @@ if (process.argv[1] && realpathSync(process.argv[1]) === import.meta.filename) {
   if (process.argv.length > 2 || process.stdin.isTTY) process.exitCode = await setup(process.argv.slice(2), package_default.version, (text3) => console.log(text3));
   else {
     const { url, update } = settings(import.meta.dirname);
-    const program = await newest({ url, update, name: "hive.mjs", own: import.meta.filename, log });
-    (program?.run ?? run)(import.meta.dirname);
+    await start({ url, update, name: "hive.mjs", log }, run, import.meta.dirname);
   }
 }
 export {

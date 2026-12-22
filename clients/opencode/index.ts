@@ -5,7 +5,7 @@ import guide from "../../shared/guide.md"
 import pkg from "../package.json" with { type: "json" }
 import type { Agent } from "../core/agent.ts"
 import { Hive } from "../core/hive.ts"
-import { newest } from "../core/newest.ts"
+import { start } from "../core/newest.ts"
 import { included, LOOKS, type Options, readPatterns, reports } from "../core/options.ts"
 import { tools } from "../core/tools.ts"
 
@@ -144,8 +144,7 @@ const plugin: Plugin.Plugin = {
   async setup(ctx) {
     const { url, projects, update } = ctx.options as Options
     if (!included(ctx.location.directory, projects)) return
-    const program = await newest({ url, update, name: "opencode.js", own: import.meta.filename, log })
-    return (program?.run ?? run)(ctx)
+    return start({ url, update, name: "opencode.js", log }, run, ctx)
   },
 }
 

@@ -86,7 +86,7 @@ For OpenCode the options stand next to the plugin in `opencode.json`. For Claude
 | `patterns` | Regular expressions for failed checks that Hive does not recognise |
 | `reportTools` | Before these tools the agent looks once more whether help has arrived. Without it: tools that create issues, bugs, tickets or defects. Commands like `gh issue create` always count |
 | `allowHttp` | Allow an address without HTTPS. Only inside a network you trust. The plugin then does not update itself |
-| `update` | `false`: always run the file that you have installed. Without it: run the version that your server has |
+| `update` | `false`: always run the file that you have installed. Without it: run the version that your server has. Not with `NODE_TLS_REJECT_UNAUTHORIZED=0`, because then anybody on the way could send a program |
 
 **Your own test output.** Hive recognises Playwright, Jest, Vitest, Mocha, Cypress, pytest, unittest, Cucumber, Robot Framework, Maven, Gradle, .NET and Go. The rules were tested on real output of these tools, also in a terminal with colours and with `go test -json`. Gradle only shows the reason of a failure with `exceptionFormat = "full"`. For everything else, add a pattern. The group `name` is the check, `text` is what happened:
 
