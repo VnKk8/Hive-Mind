@@ -29,7 +29,7 @@ Each way ends with **your own key**. Hive calls it a token. It starts with `hive
 
 ### A. Try it on your own PC
 
-1. Download the file for your system from the [releases](https://github.com/VnKk8/QA-Hive-Mind/releases): `hive-windows-x64.zip` or `hive-linux-x64.tar.gz`. For a Mac, [build it yourself](#build-it-yourself).
+1. Download the file for your system from the [releases](https://github.com/VnKk8/Hive-Mind/releases): `hive-windows-x64.zip` or `hive-linux-x64.tar.gz`. For a Mac, [build it yourself](#build-it-yourself).
 2. Unpack it into a new folder and open a terminal in that folder. On Linux, type this where the file is:
 
    ```sh
@@ -56,7 +56,7 @@ Only your own PC can reach this server. Go on with [step 2](#2-open-the-monitor)
 
 You need a computer with an Intel or AMD processor that stays on, with [Docker](https://docs.docker.com/get-docker/), and a name that points to it, for example `hive.example.com`. The ports 80 and 443 have to be open. On Windows use **Git Bash** for these lines, it comes with [Git](https://git-scm.com).
 
-1. Make a new folder named `hive` on the server. Download `docker-compose.yml` from the newest [release](https://github.com/VnKk8/QA-Hive-Mind/releases) and put it there. If the server has no browser, download it on your PC and copy it with `scp docker-compose.yml you@hive.example.com:hive/`.
+1. Make a new folder named `hive` on the server. Download `docker-compose.yml` from the newest [release](https://github.com/VnKk8/Hive-Mind/releases) and put it there. If the server has no browser, download it on your PC and copy it with `scp docker-compose.yml you@hive.example.com:hive/`.
 2. **Only as long as this repository is private:** Docker has to sign in to fetch Hive. On GitHub, open [a new token](https://github.com/settings/tokens/new?scopes=read:packages&description=Hive%20server), leave only `read:packages` selected and press **Generate token**. The account must be able to see this repository. Then type this with your own GitHub name. Docker asks for a password: paste the token. You see nothing while you paste, that is normal.
 
    ```sh
@@ -81,7 +81,7 @@ The certificate for `https://` comes by itself. Your address is `https://hive.ex
 
 You need a Linux server that stays on. Ask the people who run your network for three things: a **name** for it, for example `hive.example.com`, a **certificate** for that name (`cert.pem`) and its **key** (`key.pem`). Ask them also to open port 7420 on the server for your colleagues.
 
-1. Download `hive-linux-x64.tar.gz` from the [releases](https://github.com/VnKk8/QA-Hive-Mind/releases) on your PC. Copy it to the server together with `cert.pem` and `key.pem`, all three into one folder. With your own user name and server:
+1. Download `hive-linux-x64.tar.gz` from the [releases](https://github.com/VnKk8/Hive-Mind/releases) on your PC. Copy it to the server together with `cert.pem` and `key.pem`, all three into one folder. With your own user name and server:
 
    ```sh
    scp hive-linux-x64.tar.gz cert.pem key.pem you@hive.example.com:
@@ -416,12 +416,12 @@ The environment variable `HIVE_LOG=debug` makes the server write down more.
 You need [Rust](https://rustup.rs) 1.90 or newer, CMake and a C compiler.
 
 ```sh
-git clone https://github.com/VnKk8/QA-Hive-Mind.git
-cd QA-Hive-Mind/server
+git clone https://github.com/VnKk8/Hive-Mind.git
+cd Hive-Mind/server
 cargo build --release
 ```
 
-With Docker you need none of these programs. Do way B in the folder `QA-Hive-Mind` instead of `hive`, leave out number 2, and type this line before the others in number 3 that start with `docker`:
+With Docker you need none of these programs. Do way B in the folder `Hive-Mind` instead of `hive`, leave out number 2, and type this line before the others in number 3 that start with `docker`:
 
 ```sh
 docker compose -f docker-compose.yml -f docker-compose.build.yml build

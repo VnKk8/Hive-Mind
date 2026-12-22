@@ -42,7 +42,7 @@ For developers it works the same way. A unit test fails although nobody touched 
 
 ## Try it on one PC
 
-You need the `hive` program from the [releases](https://github.com/VnKk8/QA-Hive-Mind/releases), or [build it yourself](INSTALL.md#build-it-yourself).
+You need the `hive` program from the [releases](https://github.com/VnKk8/Hive-Mind/releases), or [build it yourself](INSTALL.md#build-it-yourself).
 
 ```sh
 hive init --name "Kim" --team "Web"   # shows your personal token once
