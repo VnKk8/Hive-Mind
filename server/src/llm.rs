@@ -8,6 +8,11 @@ use std::{
 };
 use tokio::sync::Semaphore;
 
+/// How long a question waits for a busy model. Longer, and the help would come too late for an agent at work.
+const PATIENCE: Duration = Duration::from_secs(15);
+/// Some services name hours. Hive looks again sooner, because an admin may have changed something there.
+const LONGEST_REST: Duration = Duration::from_secs(600);
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Look {
     Quick,
@@ -38,6 +43,49 @@ struct Connection {
     all: Semaphore,
     /// Searches for a waiting agent never queue behind background work: that may only use part of the places.
     background: Semaphore,
+    rest: Mutex<Rest>,
+}
+
+/// The time that a busy model gets, because it said that it has too many requests.
+#[derive(Default)]
+struct Rest {
+    until: Option<Instant>,
+    noted: Option<Instant>,
+    times: u32,
+}
+
+impl Connection {
+    fn rest_left(&self) -> Duration {
+        self.rest.lock().unwrap().until.map_or(Duration::ZERO, |t| t.saturating_duration_since(Instant::now()))
+    }
+
+    /// A request from this moment was refused. Without a time from the service, the rest gets longer with every refusal.
+    fn refused(&self, sent: Instant, named: Option<Duration>) -> Duration {
+        let (mut rest, now) = (self.rest.lock().unwrap(), Instant::now());
+        // Requests that were on their way together count once.
+        if rest.noted.is_none_or(|t| t <= sent) {
+            rest.times += 1;
+            rest.noted = Some(now);
+        }
+        let wait = named.unwrap_or(Duration::from_secs(1 << rest.times.min(6))).min(LONGEST_REST);
+        rest.until = rest.until.max(Some(now + wait));
+        wait
+    }
+
+    fn answered(&self, sent: Instant) {
+        let mut rest = self.rest.lock().unwrap();
+        if rest.noted.is_some_and(|t| t <= sent) {
+            *rest = Rest::default()
+        }
+    }
+}
+
+fn in_words(wait: Duration) -> String {
+    match wait.as_secs() {
+        0 | 1 => "a second".into(),
+        s @ 2..120 => format!("{s} seconds"),
+        s => format!("{} minutes", s.div_ceil(60)),
+    }
 }
 
 #[derive(Default)]
@@ -75,8 +123,9 @@ impl Client {
     }
 
     pub fn set(&self, llm: Option<Llm>) {
-        *self.connection.write().unwrap() =
-            llm.map(|llm| Arc::new(Connection { all: Semaphore::new(llm.parallel), background: Semaphore::new((llm.parallel * 3 / 4).max(1)), llm }));
+        *self.connection.write().unwrap() = llm.map(|llm| {
+            Arc::new(Connection { all: Semaphore::new(llm.parallel), background: Semaphore::new((llm.parallel * 3 / 4).max(1)), rest: Mutex::default(), llm })
+        });
         self.usage.lock().unwrap().last_problem = None;
     }
 
@@ -84,14 +133,23 @@ impl Client {
         self.connection.read().unwrap().as_ref().map(|c| c.llm.clone())
     }
 
-    /// Sends one question and returns the JSON object in the answer. Tries a second time if that can help.
+    /// Sends one question and returns the JSON object in the answer. Tries a second time if that can help. A model that has too many
+    /// requests is left alone for the time it asks for: a short time is waited here, with a long one the question fails at once.
     pub async fn ask(&self, system: &str, prompt: &str, look: Look, urgent: bool, wanted: &str) -> Result<Value, Problem> {
         let connection = self.connection.read().unwrap().clone().ok_or(Problem::Missing)?;
         let _background = if urgent { None } else { Some(connection.background.acquire().await.expect("never closed")) };
         let _place = connection.all.acquire().await.expect("never closed");
-        let mut result = Err(Problem::Missing);
-        for _ in 0..2 {
-            result = self.once(&connection.llm, system, prompt, look, wanted).await;
+        let (mut result, patience) = (Err(Problem::Missing), Instant::now() + PATIENCE);
+        'tries: for n in 0..2 {
+            loop {
+                match connection.rest_left() {
+                    Duration::ZERO => break,
+                    left if Instant::now() + left <= patience => tokio::time::sleep(left).await,
+                    _ if n > 0 => break 'tries,
+                    left => return Err(Problem::Failed(format!("The model has too many requests. Hive asks it again in {}.", in_words(left)))),
+                }
+            }
+            result = self.once(&connection, system, prompt, look, wanted).await;
             if !matches!(result, Err(Problem::Failed(_))) {
                 break;
             }
@@ -105,7 +163,8 @@ impl Client {
         result
     }
 
-    async fn once(&self, llm: &Llm, system: &str, prompt: &str, look: Look, wanted: &str) -> Result<Value, Problem> {
+    async fn once(&self, connection: &Connection, system: &str, prompt: &str, look: Look, wanted: &str) -> Result<Value, Problem> {
+        let llm = &connection.llm;
         let mut body = json!({ "model": llm.model, "messages": [{ "role": "system", "content": system }, { "role": "user", "content": prompt }] });
         merge(body.as_object_mut().expect("object"), &llm.body);
         if look == Look::Thorough {
@@ -131,17 +190,22 @@ impl Client {
             })
         })?;
         let status = response.status();
+        if status.as_u16() == 429 {
+            let named = response.headers().get("retry-after").and_then(|v| v.to_str().ok()?.trim().parse().ok()).map(Duration::from_secs);
+            let wait = connection.refused(started, named);
+            return Err(Problem::Failed(format!("It has too many requests (status 429). Hive asks it again in {}.", in_words(wait))));
+        }
+        connection.answered(started);
         if !status.is_success() {
             let hint = match status.as_u16() {
                 401 | 403 => "It refused the key",
                 404 => "It does not know this address or model",
-                429 => "It has too many requests",
                 300..=399 => "It sends requests to another address",
                 500.. => "It has a problem of its own",
                 _ => "It did not accept the request",
             };
             let text = format!("{hint} (status {status}).", status = status.as_u16());
-            return Err(if matches!(status.as_u16(), 408 | 429 | 500..) { Problem::Failed(text) } else { Problem::Refused(text) });
+            return Err(if matches!(status.as_u16(), 408 | 500..) { Problem::Failed(text) } else { Problem::Refused(text) });
         }
         let answer: Value = response.json().await.map_err(|e| {
             Problem::Failed(if e.is_timeout() {

@@ -379,3 +379,59 @@ async fn mcp_without_sessions_needs_the_project() {
     assert_eq!(l.hive.with(|s| s.mine("ann"))["agents"].as_array().unwrap().len(), 2, "one agent for each project");
     assert_eq!(call(Some("shop"), "hive_ask", json!({ "text": "x ".repeat(200_000) })).await.0, StatusCode::PAYLOAD_TOO_LARGE);
 }
+
+/// A model that refuses the first requests and says how long to wait. Returns its address and how often it was asked.
+async fn busy_model(refusals: usize, wait: &'static str) -> (SocketAddr, Arc<Mutex<usize>>) {
+    let asked = Arc::new(Mutex::new(0));
+    let app = Router::new()
+        .route(
+            "/v1/chat/completions",
+            post(move |State(asked): State<Arc<Mutex<usize>>>| async move {
+                let number = {
+                    let mut n = asked.lock().unwrap();
+                    *n += 1;
+                    *n
+                };
+                // Long enough for all requests of the first moment to be on their way.
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                if number <= refusals {
+                    return (StatusCode::TOO_MANY_REQUESTS, [("retry-after", wait)], Json(json!({ "error": "slow down" })));
+                }
+                (StatusCode::OK, [("retry-after", "")], Json(json!({ "choices": [{ "message": { "content": "{\"fits\": {}}" } }] })))
+            }),
+        )
+        .with_state(asked.clone());
+    (listen(app).await, asked)
+}
+
+fn asks(at: SocketAddr, parallel: usize) -> llm::Client {
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    llm::Client::new(Some(Llm { parallel, ..Llm::new(&format!("http://{at}/v1"), "small", "") }))
+}
+
+#[tokio::test]
+async fn a_busy_model_gets_the_time_it_asks_for() {
+    let (at, asked) = busy_model(3, "1").await;
+    let (client, started) = (asks(at, 3), std::time::Instant::now());
+    let answers = futures::future::join_all((0..9).map(|_| client.ask("s", "p", llm::Look::Quick, true, "fits"))).await;
+    assert!(answers.iter().all(Result::is_ok), "{answers:?}");
+    assert!(started.elapsed() >= Duration::from_secs(1), "it did not wait");
+    assert_eq!(*asked.lock().unwrap(), 3 + 9, "three were refused and came back once, the other six waited");
+    assert_eq!(client.usage.lock().unwrap().failed, 0);
+}
+
+#[tokio::test]
+async fn a_model_that_refuses_for_long_is_left_alone() {
+    let (at, asked) = busy_model(usize::MAX, "3600").await;
+    let (client, started) = (asks(at, 3), std::time::Instant::now());
+    let answers = futures::future::join_all((0..9).map(|_| client.ask("s", "p", llm::Look::Quick, true, "fits"))).await;
+    assert!(answers.iter().all(Result::is_err));
+    assert!(started.elapsed() < Duration::from_secs(5), "agents must not wait for it");
+    assert_eq!(*asked.lock().unwrap(), 3, "only what was on its way already");
+    let (_, text) = client.usage.lock().unwrap().last_problem.clone().unwrap();
+    assert_eq!(text, "It has too many requests (status 429). Hive asks it again in 10 minutes.");
+    // A new connection starts afresh, so that an admin does not have to wait.
+    client.set(client.settings());
+    assert!(client.ask("s", "p", llm::Look::Quick, true, "fits").await.is_err());
+    assert_eq!(*asked.lock().unwrap(), 4);
+}

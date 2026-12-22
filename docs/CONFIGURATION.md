@@ -41,7 +41,9 @@ What is set here wins over the dashboard, which then shows it but cannot change 
 | 40 | 20 | 130 to 152 seconds, so most agents will have finished without it |
 | 40 | 60 | 44 to 55 seconds |
 
-If your model can take more requests, raise it for a large team.
+If your model can take more requests, raise it for a large team. If it takes fewer, lower it.
+
+**When the model has too many requests** (status 429), Hive leaves it alone for the time it asks for in `Retry-After`, at most 10 minutes. A search waits up to 15 seconds for it. If it takes longer, the agents hear at once that there is no search right now, and work on by themselves.
 
 ### Does your model do the job?
 
