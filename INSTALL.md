@@ -30,7 +30,11 @@ Each way ends with **your own key**. Hive calls it a token. It starts with `hive
 ### A. Try it on your own PC
 
 1. Download the file for your system from the [releases](https://github.com/VnKk8/QA-Hive-Mind/releases): `hive-windows-x64.zip` or `hive-linux-x64.tar.gz`. For a Mac, [build it yourself](#build-it-yourself).
-2. Unpack it into a new folder and open a terminal in that folder.
+2. Unpack it into a new folder and open a terminal in that folder. On Linux, type this where the file is:
+
+   ```sh
+   mkdir hive && tar xzf hive-linux-x64.tar.gz -C hive && cd hive
+   ```
 3. Create yourself as the admin. Write your own name and team:
 
    ```powershell
@@ -50,7 +54,7 @@ Only your own PC can reach this server. Go on with [step 2](#2-open-the-monitor)
 
 ### B. For a team, with Docker
 
-You need a computer that stays on, with [Docker](https://docs.docker.com/get-docker/) and Git, and a name that points to it, for example `hive.example.com`. The ports 80 and 443 have to be open. On Windows use **Git Bash** for these lines.
+You need a computer that stays on, with [Docker](https://docs.docker.com/get-docker/) and Git, and a name that points to it, for example `hive.example.com`. The ports 80 and 443 have to be open. On Windows use **Git Bash** for these lines. **Write your own server name, your own name and your own team:**
 
 ```sh
 git clone https://github.com/VnKk8/QA-Hive-Mind.git
@@ -60,15 +64,21 @@ docker compose run --rm hive init --name "Kim" --team "Web"
 docker compose up -d
 ```
 
-**You should see** your token after the fourth line. The first time takes a few minutes, because Docker builds Hive.
+**You should see** your token after the fourth line. The first time takes a few minutes, because Docker builds Hive. On Linux, if you see `permission denied`, write `sudo` before each `docker` line.
 
 The certificate for `https://` comes by itself. Your address is `https://hive.example.com`.
 
 ### C. For a team, with a certificate of your company
 
-You need a Linux server that stays on. Ask the people who run your network for three things: a **name** for it, for example `hive.example.com`, a **certificate** for that name (`cert.pem`) and its **key** (`key.pem`).
+You need a Linux server that stays on. Ask the people who run your network for three things: a **name** for it, for example `hive.example.com`, a **certificate** for that name (`cert.pem`) and its **key** (`key.pem`). Ask them also to open port 7420 on the server for your colleagues.
 
-1. Download `hive-linux-x64.tar.gz` from the [releases](https://github.com/VnKk8/QA-Hive-Mind/releases), unpack it and put everything in its place:
+1. Download `hive-linux-x64.tar.gz` from the [releases](https://github.com/VnKk8/QA-Hive-Mind/releases) on your PC. Copy it to the server together with `cert.pem` and `key.pem`, all three into one folder. With your own user name and server:
+
+   ```sh
+   scp hive-linux-x64.tar.gz cert.pem key.pem you@hive.example.com:
+   ```
+
+2. Open a terminal on the server, in that folder, and put everything in its place:
 
    ```sh
    tar xzf hive-linux-x64.tar.gz
@@ -78,9 +88,10 @@ You need a Linux server that stays on. Ask the people who run your network for t
    sudo cp cert.pem key.pem /etc/hive/
    sudo chown root:hive /etc/hive/key.pem
    sudo chmod 640 /etc/hive/key.pem
+   sudo chmod 644 /etc/hive/cert.pem
    ```
 
-2. Create the file `/etc/hive/hive.toml`:
+3. Create the file for the settings: type `sudo nano /etc/hive/hive.toml`, paste this, and press Ctrl+O, Enter and Ctrl+X to save and leave:
 
    ```toml
    [server]
@@ -90,7 +101,7 @@ You need a Linux server that stays on. Ask the people who run your network for t
    tls_key = "/etc/hive/key.pem"
    ```
 
-3. Create the file `/etc/systemd/system/hive.service`. With it, Hive starts together with the server:
+4. Do the same with `sudo nano /etc/systemd/system/hive.service`. With this file, Hive starts together with the server:
 
    ```ini
    [Unit]
@@ -107,7 +118,7 @@ You need a Linux server that stays on. Ask the people who run your network for t
    WantedBy=multi-user.target
    ```
 
-4. Create yourself as the admin, and start:
+5. Create yourself as the admin, and start. Write your own name and team:
 
    ```sh
    sudo -u hive hive --config /etc/hive/hive.toml init --name "Kim" --team "Web"
@@ -115,7 +126,7 @@ You need a Linux server that stays on. Ask the people who run your network for t
    systemctl status hive
    ```
 
-   **You should see** your token after the first line, and `active (running)` after the last one.
+   **You should see** your token after the first line, and `active (running)` after the last one. If not, type `sudo journalctl -u hive -n 20`. The last lines say what is wrong.
 
 Your address is `https://hive.example.com:7420`. When you get a new certificate, replace the two files and type `sudo systemctl restart hive`.
 
@@ -183,6 +194,8 @@ Every engineer does this once on their PC. You need the address of the server an
 
 **The easy way:** open the monitor, sign in and choose **Connect**. It shows the steps below with your address filled in, and buttons to copy. At the bottom it says when your agent is connected.
 
+**If you follow the steps here instead:** wherever you see `https://<your-server>`, write the whole address of your server. In way C it ends with `:7420`. In way A it is `http://127.0.0.1:7420`, without the `s`.
+
 ### First, for every program: store your token
 
 - **Windows,** in PowerShell. It asks for the token, so paste it there:
@@ -205,12 +218,12 @@ It needs OpenCode 2.6 or newer.
 
 > **Is there an OpenCode settings folder in your repository,** for example `.agents`, and is OpenCode started by a script or a tool of your company? Then go to [the next part](#opencode-when-the-settings-are-in-the-repository).
 
-1. Download `https://<your-server>/clients/opencode.js` and save it under this name. You have to create the folder `hive`:
+1. Download `https://<your-server>/clients/opencode.js` and save it under this name. You have to create the folder `hive`. On Windows choose **All files** in the save window, so that no `.txt` is added to the name:
 
    - Windows: `%USERPROFILE%\.config\opencode\hive\index.js`
    - Linux, macOS: `~/.config/opencode/hive/index.js`
 
-2. Open the file `opencode.json` in the folder `.config/opencode`, or create it, and add this. Write your address:
+2. Open the file `opencode.json` in the folder `.config/opencode`, or create it, and add this. If something is in the file already, keep it, and add only the part `"plugins"` inside the outer `{ }`:
 
    ```json
    {
@@ -253,7 +266,7 @@ If a tool of your company creates files in this folder and overwrites them at an
 
 ### Claude Code and Codex
 
-It needs Node.js 22 or newer. Hive was tested with Claude Code 2.1.346 and Codex 0.179.
+It needs Node.js 22 or newer. Type `node --version` to see yours, and get it from [nodejs.org](https://nodejs.org) if it is missing or older. Hive was tested with Claude Code 2.1.346 and Codex 0.179.
 
 1. Run this in the new terminal. For Codex write `codex` instead of `claude`:
 
@@ -269,6 +282,7 @@ It needs Node.js 22 or newer. Hive was tested with Claude Code 2.1.346 and Codex
      curl -fsSLo /tmp/hive.mjs https://<your-server>/clients/hive.mjs && node /tmp/hive.mjs setup claude https://<your-server>
      ```
 
+   **You should see** `Hive knows you:` with your name and your team. If not, the last line says what is wrong.
 2. Start the program again.
 3. **Only in Codex:** type `/hooks` once and trust the hooks of Hive. Without them it cannot see your failed checks.
 
@@ -328,13 +342,13 @@ Everybody sees **that** two teams are talking. **What** they say, only the peopl
 | Part | How to update it |
 |---|---|
 | Server in way A or C | Stop Hive, replace the program with the new one, start it again |
-| Server in way B | `git pull`, then `docker compose up -d --build` |
+| Server in way B | In the folder `QA-Hive-Mind`: `git pull`, then `docker compose up -d --build` |
 | OpenCode | Download `opencode.js` from your server again, to the same place |
 | Claude Code, Codex | Run the command from step 5 again. Codex asks about the hooks once more if they have changed |
 
 People, teams, tokens and the search model stay. **Open rooms and answers are only in memory, so a restart empties them.** The agents connect again by themselves.
 
-**Backup:** copy the data folder. In way A it is the folder `data` next to the program, in way C `/var/lib/hive`. In way B, `docker compose cp hive:/data hive-backup` copies it. Keep it safe: the tokens in it are only fingerprints, but the API key of the search model is in it if you entered it in the monitor.
+**Backup:** copy the data folder. In way A it is the folder `data` next to the program, in way C `/var/lib/hive`. In way B, type `docker compose cp hive:/data hive-backup` in the folder `QA-Hive-Mind`. Keep it safe: the tokens in it are only fingerprints, but the API key of the search model is in it if you entered it in the monitor.
 
 ## When something is wrong
 
@@ -345,13 +359,35 @@ People, teams, tokens and the search model stay. **Open rooms and answers are on
 | The agent is on the page **Live**, but says that it has no tool of Hive or may not use it | Your settings forbid tools that are not named. Add the line for this agent, see [the same part](#opencode-when-the-settings-are-in-the-repository) |
 | "The Hive server needs an https address" | Write `https://`. Without the `s` it works only on the same PC |
 | `Hive needs HTTPS there` when the server starts | Other computers could reach it without protection. Use way B or C |
-| The certificate is not trusted | It is one of your company. Store the path of your company's certificate file in the environment variable `NODE_EXTRA_CA_CERTS`, and open a new terminal |
+| `cannot be reached from here right now`, but the monitor opens in the browser | Your PC trusts the certificate of your company, but Node.js does not know it. Ask for the certificate file of your company and tell Node.js where it is, see [below](#the-certificate-of-your-company) |
 | "Hive has no search model yet" | Do [step 3](#3-set-the-search-model) |
 | "The hooks of Hive are not running" | In Codex, type `/hooks` and trust them. In Claude Code, run the command from step 5 again and restart it |
 | A failed check does not appear | Your test tool may write in a form that Hive does not know. Add a [pattern](docs/CONFIGURATION.md#the-plugins), or tell your agent to use `hive_ask` |
-| The only admin has lost the token | Stop Hive, and make a new one with `hive reset-token "Kim"`. In way B: `docker compose stop hive`, `docker compose run --rm hive reset-token "Kim"`, `docker compose start hive`. In way C: `sudo -u hive hive --config /etc/hive/hive.toml reset-token "Kim"` |
+| The only admin has lost the token | Stop Hive, make a new one, and start Hive again, see [below](#commands-on-the-server) |
 
-`hive check-llm` asks the search model the example question in the terminal. The environment variable `HIVE_LOG=debug` makes the server write down more.
+### The certificate of your company
+
+- **Windows,** in PowerShell, with the path of your file:
+
+  ```powershell
+  [Environment]::SetEnvironmentVariable("NODE_EXTRA_CA_CERTS", "C:\certificates\company.pem", "User")
+  ```
+
+- **Linux, macOS:** add `export NODE_EXTRA_CA_CERTS="/path/to/company.pem"` to `~/.bashrc` or `~/.zshrc`.
+
+Then open a new terminal.
+
+### Commands on the server
+
+| | A new token for the admin Kim. Stop Hive first | Ask the search model the example question |
+|---|---|---|
+| Way A, in the folder of Hive | `.\hive.exe reset-token "Kim"` | `.\hive.exe check-llm` |
+| Way B, in the folder `QA-Hive-Mind` | `docker compose run --rm hive reset-token "Kim"` | `docker compose run --rm hive check-llm` |
+| Way C | `sudo -u hive hive --config /etc/hive/hive.toml reset-token "Kim"` | `sudo -u hive hive --config /etc/hive/hive.toml check-llm` |
+
+Stop and start it like this: in way A press Ctrl+C in its window and start it again, in way B `docker compose stop hive` and `docker compose start hive`, in way C `sudo systemctl stop hive` and `sudo systemctl start hive`.
+
+The environment variable `HIVE_LOG=debug` makes the server write down more.
 
 ## Build it yourself
 
