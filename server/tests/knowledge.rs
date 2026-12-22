@@ -828,6 +828,33 @@ async fn what_only_some_may_read_is_not_contradicted_in_public() {
 }
 
 #[tokio::test]
+async fn an_answer_for_the_own_team_does_not_contradict_what_everybody_reads() {
+    let l = lab(Script { against: Some("from 50"), ..Script::default() }).await;
+    l.knows(vec![entry(1, "b", "shipping rule: secret 60", json!({ "visible_to": ["a"] })), entry(9, "b", "shipping, free from 50", json!({}))]);
+    let a = l.join("A", &["own"]);
+    l.settle(&a, "shipping is free", "It is the secret 60.").await;
+    let saved = &l.saved()[0].1;
+    assert_eq!((&saved["visible_to"], saved.get("overrides")), (&json!([]), None));
+}
+
+#[tokio::test]
+async fn a_limited_link_that_comes_later_limits_the_answer_too() {
+    let l = lab(Script::default()).await;
+    l.knows(vec![entry(1, "b", "shipping maybe: secret 60", json!({ "visible_to": ["a"] }))]);
+    let (a, _b) = (l.join("A", &["own"]), l.join("B", &["shipping maybe slow"]));
+    l.base.lock().unwrap().fails = Some(503);
+    l.fail(&a, "shipping is free", "x").await;
+    has_not(&l.inbox(&a), &["secret"]);
+    l.base.lock().unwrap().fails = None;
+    l.no_rest();
+    l.hive.clone().catch_up().await;
+    has(&l.inbox(&a), &["Another possible link", "secret 60"]);
+    l.tool(&a, "hive_solved", json!({ "room": "r1", "answer": "It is the secret 60." }));
+    l.kept().await;
+    assert_eq!(l.saved()[0].1["visible_to"], json!([]));
+}
+
+#[tokio::test]
 async fn an_entry_that_not_every_reader_may_see_does_not_stand_for_the_answer() {
     let l = lab(Script { same: Some("known long"), ..Script::default() }).await;
     l.hive.people.write().unwrap().set_meets("A", Some(["B".to_string()].into())).unwrap();
