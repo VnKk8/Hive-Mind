@@ -1,5 +1,6 @@
 //! Searching, talking and waiting around the rules in `swarm`.
 use crate::{
+    knowledge,
     llm::Look,
     people::People,
     search::{Hits, Search, Trouble},
@@ -24,6 +25,8 @@ pub struct Hive {
     swarm: Mutex<Swarm>,
     pub people: Arc<RwLock<People>>,
     search: Arc<dyn Search>,
+    /// Not set unless somebody connects one.
+    pub knowledge: knowledge::Client,
     streams: Mutex<Streams>,
     streams_opened: std::sync::atomic::AtomicU64,
     changed: Notify,
@@ -59,6 +62,7 @@ impl Hive {
             swarm: Mutex::new(Swarm::new(people.clone(), keep_profiles)),
             people,
             search,
+            knowledge: knowledge::Client::new(None),
             streams: Mutex::default(),
             streams_opened: 0.into(),
             changed: Notify::new(),
@@ -112,13 +116,27 @@ impl Hive {
 
     // ---- searching
 
+    /// What the knowledge base has about each of these problems. Without one, or if it is away, that is nothing.
+    async fn known(&self, me: &str, keys: &[String]) -> Vec<(String, Vec<u64>)> {
+        let Some(asker) = self.knowledge.settings().and_then(|k| Some((k, self.with(|s| s.asker(me, keys))?))) else { return vec![] };
+        let (settings, asker) = asker;
+        let names: Vec<_> = self.people.read().unwrap().teams().iter().filter_map(|t| Some((t.name.clone(), settings.team(&t.name)?))).collect();
+        let ask = asker.troubles.iter().map(|t| async {
+            let found = self.knowledge.search(&asker.team, &t.text).await.unwrap_or_default();
+            (t.key.clone(), self.with(|s| s.learn(&asker.team, found, &names)))
+        });
+        futures::future::join_all(ask).await
+    }
+
     /// A failing check or a question: against everybody. First a quick look, a few profiles per question. Then a thorough one, only for what is still unexplained.
     pub async fn look(self: Arc<Self>, me: String, keys: Vec<String>, run: Running) {
         let _run = run;
+        let known = self.known(&me, &keys).await;
+        let ids: Vec<u64> = known.iter().flat_map(|k| k.1.clone()).collect();
         let mut hints: HashMap<String, Vec<crate::search::Hit>> = HashMap::new();
         for (size, look) in [(QUICK, Look::Quick), (THOROUGH, Look::Thorough)] {
             let left: Vec<String> = self.with(|s| keys.iter().filter(|k| !s.has_help(&me, k)).cloned().collect());
-            let (asker, cards) = self.with(|s| (s.asker(&me, &left), s.cards(&me)));
+            let (asker, cards) = self.with(|s| (s.asker(&me, &left), [s.cards(&me), s.known_cards(&ids)].concat()));
             let Some(asker) = asker else { return };
             if cards.is_empty() {
                 break;
@@ -129,7 +147,13 @@ impl Hive {
             let asked = std::slice::from_ref(&asker);
             let answers = futures::future::join_all(groups.iter().map(|g| self.search.fits(asked, g, look, look == Look::Quick))).await;
             if answers.iter().all(Result::is_err) {
-                return self.with(|s| s.no_search(&me));
+                return self.with(|s| {
+                    for (key, ids) in &known {
+                        let possible = s.unjudged(ids);
+                        s.hint(&me, key, &possible, Instant::now())
+                    }
+                    s.no_search(&me)
+                });
             }
             let mut found = Hits::new();
             for (key, hits) in answers.into_iter().flatten().flatten() {
@@ -138,7 +162,7 @@ impl Hive {
             let found = self.search.judge(&asker, &cards, found).await;
             self.with(|s| {
                 for ((_, key), hits) in found {
-                    let (sure, maybe): (Vec<_>, Vec<_>) = hits.into_iter().partition(|h| h.sure);
+                    let (sure, maybe): (Vec<_>, Vec<_>) = hits.into_iter().partition(|h| s.is_sure(h));
                     if !sure.is_empty() {
                         s.gather(&me, &key, &sure, Instant::now())
                     }

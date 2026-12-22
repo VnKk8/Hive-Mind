@@ -32,7 +32,7 @@ pub struct Entry {
     pub check_again: bool,
     /// The day on which somebody saw it last.
     pub confirmed: String,
-    /// The only teams that may read it, besides its own.
+    /// Not everybody may read it, only its own team and these.
     pub limited: Option<Vec<String>>,
 }
 
@@ -88,28 +88,29 @@ impl Usage {
 }
 
 struct Connection {
+    http: reqwest::Client,
     settings: Knowledge,
     rests_until: Mutex<Option<Instant>>,
 }
 
 pub struct Client {
-    http: reqwest::Client,
     connection: RwLock<Option<Arc<Connection>>>,
     pub usage: Mutex<Usage>,
 }
 
 impl Client {
     pub fn new(settings: Option<Knowledge>) -> Self {
-        // A redirect could carry the key to another address.
-        let http =
-            reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).connect_timeout(Duration::from_secs(3)).build().expect("http client");
-        let client = Self { http, connection: RwLock::new(None), usage: Mutex::default() };
+        let client = Self { connection: RwLock::new(None), usage: Mutex::default() };
         client.set(settings);
         client
     }
 
     pub fn set(&self, settings: Option<Knowledge>) {
-        *self.connection.write().unwrap() = settings.map(|settings| Arc::new(Connection { settings, rests_until: Mutex::default() }));
+        *self.connection.write().unwrap() = settings.map(|settings| {
+            // A redirect could carry the key to another address.
+            let http = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).connect_timeout(Duration::from_secs(3));
+            Arc::new(Connection { http: http.build().expect("http client"), settings, rests_until: Mutex::default() })
+        });
         self.usage.lock().unwrap().problems.clear();
     }
 
@@ -146,7 +147,9 @@ impl Client {
             body["overrides"] = json!(new.overrides)
         }
         let answer = self.call(Method::POST, "/v1/entries", team, Some(body), SAVE).await?;
-        let id = answer["id"].as_u64().ok_or_else(|| self.note("", Fault::Denied("The knowledge base did not say under which number it saved the answer.".into())))?;
+        let id = answer["id"]
+            .as_u64()
+            .ok_or_else(|| self.note("", Fault::Denied("The knowledge base did not say under which number it saved the answer.".into())))?;
         self.usage.lock().unwrap().saved += 1;
         Ok((id, answer["wording"].as_str().unwrap_or_default().into()))
     }
@@ -187,7 +190,7 @@ impl Client {
             self.note("", Fault::Away(text))
         };
         let slow = || format!("The knowledge base took longer than {} seconds.", limit.as_secs());
-        let mut request = self
+        let mut request = connection
             .http
             .request(method, format!("{}{path}", connection.settings.address()))
             .timeout(limit)
@@ -241,9 +244,11 @@ fn read(e: &Value) -> Option<Entry> {
         team: text(&e["team"], 60),
         wording: e["wording"].as_str().unwrap_or_default().into(),
         doubtful: e["state"] == "doubtful",
-        objection: e["objection"]["quote"].as_str().map(|q| clean(q, 200)).filter(|q| !q.is_empty()),
+        objection: ["quote", "link"].iter().map(|k| text(&e["objection"][k], 200)).find(|t| !t.is_empty()),
         check_again: e["check_again"] == true,
         confirmed: text(&e["confirmed_at"], 10),
-        limited: e["visible_to"].as_array().map(|v| v.iter().filter_map(|t| t.as_str().map(Into::into)).collect()),
+        // If it does not say who may read it, only those who found it.
+        limited: (e.get("visible_to") != Some(&Value::Null))
+            .then(|| e["visible_to"].as_array().into_iter().flatten().filter_map(|t| t.as_str().map(Into::into)).collect()),
     })
 }

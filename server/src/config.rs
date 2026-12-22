@@ -161,7 +161,9 @@ fn pairs(text: &str) -> Result<BTreeMap<String, String>, String> {
     text.split(',')
         .filter(|p| !p.trim().is_empty())
         .map(|p| {
-            let (name, there) = p.split_once('=').ok_or(format!("HIVE_KNOWLEDGE_TEAMS has to look like this: Team A=payments, Team B=orders. This part does not: {}", p.trim()))?;
+            let (name, there) = p
+                .split_once('=')
+                .ok_or(format!("HIVE_KNOWLEDGE_TEAMS has to look like this: Team A=payments, Team B=orders. This part does not: {}", p.trim()))?;
             Ok((name.trim().to_string(), there.trim().to_string()))
         })
         .collect()

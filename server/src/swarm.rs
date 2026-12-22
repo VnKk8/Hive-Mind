@@ -1,5 +1,6 @@
 //! Agents, rooms and what they found out. Only rules and state: no network, no model, no waiting.
 use crate::{
+    knowledge::Entry,
     people::People,
     search::{Asker, Card, Hit, Kind, Trouble, team},
     text::clean,
@@ -19,6 +20,10 @@ const LINE: usize = 400;
 const OPEN_TROUBLES: usize = 10;
 const POSTS_PER_HOUR: usize = 30;
 const REMEMBERED: usize = 200;
+/// Entries of the knowledge base that were found lately.
+const FOUND: usize = 500;
+/// Nobody has judged whether they fit, so only the best ones.
+const UNJUDGED: usize = 3;
 const PER_CARD: usize = 10;
 const LAST_POSTS: usize = 6;
 const LAST_LINES: usize = 8;
@@ -157,6 +162,7 @@ struct Line {
 enum Source {
     Session(String),
     Memory(u64),
+    Known(u64),
 }
 
 #[derive(Debug)]
@@ -206,6 +212,16 @@ struct Answer {
     used: u32,
 }
 
+/// Something that the knowledge base has shown.
+#[derive(Debug)]
+struct Known {
+    entry: Entry,
+    /// What its team is called here, if it is one of ours.
+    by: Option<String>,
+    /// The teams that have found it. The knowledge base decides who may, so a limited one is shown to nobody else.
+    teams: BTreeSet<String>,
+}
+
 /// What became of a problem. For the dashboard, so it holds no words.
 #[derive(Debug)]
 struct Case {
@@ -239,6 +255,7 @@ pub struct Swarm {
     sessions: BTreeMap<String, Session>,
     rooms: Vec<Room>,
     memory: VecDeque<Answer>,
+    known: VecDeque<Known>,
     counter: u64,
     out: Vec<(String, String, Push)>,
     events: VecDeque<Event>,
@@ -258,6 +275,7 @@ impl Swarm {
             sessions: BTreeMap::new(),
             rooms: vec![],
             memory: VecDeque::new(),
+            known: VecDeque::new(),
             counter: 0,
             out: vec![],
             events: VecDeque::new(),
@@ -683,6 +701,54 @@ impl Swarm {
         cards
     }
 
+    /// Keeps what the knowledge base has shown to a team. `names`: what the teams of Hive are called there.
+    pub fn learn(&mut self, team: &str, entries: Vec<Entry>, names: &[(String, String)]) -> Vec<u64> {
+        let mut ids = vec![];
+        for entry in entries {
+            ids.push(entry.id);
+            let teams = match self.known.iter().position(|k| k.entry.id == entry.id) {
+                Some(at) => self.known.remove(at).expect("there").teams,
+                None => BTreeSet::new(),
+            };
+            let by = names.iter().find(|(_, there)| *there == entry.team).map(|(here, _)| here.clone());
+            self.known.push_back(Known { entry, by, teams: teams.into_iter().chain([team.to_string()]).collect() })
+        }
+        while self.known.len() > FOUND {
+            self.known.pop_front();
+        }
+        ids
+    }
+
+    fn known(&self, id: u64) -> Option<&Known> {
+        self.known.iter().find(|k| k.entry.id == id)
+    }
+
+    pub fn known_cards(&self, ids: &[u64]) -> Vec<Card> {
+        let found: Vec<&Known> = self.known.iter().filter(|k| ids.contains(&k.entry.id)).collect();
+        let card = |(i, part): (usize, &[&Known])| Card {
+            id: format!("k{}", i + 1),
+            team: "Knowledge base".into(),
+            project: "what was written down for good".into(),
+            working_on: "what was found out earlier".into(),
+            learned: part.iter().map(|k| k.entry.text.clone()).collect(),
+            stuck: vec![],
+        };
+        found.chunks(PER_CARD).enumerate().map(card).collect()
+    }
+
+    /// The same as possible links, without anybody's judgement.
+    pub fn unjudged(&self, ids: &[u64]) -> Vec<Hit> {
+        let text = |id: &u64| self.known(*id).map(|k| k.entry.text.clone());
+        ids.iter().take(UNJUDGED).filter_map(text).map(|text| Hit { card: "k1".into(), kind: Kind::Knows, text, sure: false }).collect()
+    }
+
+    /// Clearly fits, and nobody has objected to it.
+    pub fn is_sure(&self, h: &Hit) -> bool {
+        h.sure
+            && !(h.card.starts_with('k')
+                && self.line(h).is_some_and(|l| matches!(l.from, Source::Known(id) if self.known(id).is_some_and(|k| k.entry.doubtful))))
+    }
+
     /// `only`: a few lines of the profile and nothing else.
     pub fn card(&self, id: &str, only: Option<&[String]>) -> Option<Card> {
         let s = self.sessions.get(id)?;
@@ -741,18 +807,42 @@ impl Swarm {
     fn source(&self, l: &Line) -> String {
         match &l.from {
             Source::Memory(_) => "Hive remembers from an earlier room".into(),
+            Source::Known(id) => self.known(*id).map_or("The knowledge base".into(), |k| {
+                let mut notes = vec![k.by.as_ref().map_or(k.entry.team.clone(), |t| team(t))];
+                if !k.entry.confirmed.is_empty() {
+                    notes.push(format!("last confirmed on {}", k.entry.confirmed))
+                }
+                if k.entry.check_again {
+                    notes.push("to be checked again".into())
+                }
+                if k.entry.doubtful {
+                    notes.push(format!("doubtful, because somebody objects: {}", k.entry.objection.as_deref().unwrap_or("no reason is given")))
+                }
+                format!("The knowledge base ({})", notes.join(", "))
+            }),
             Source::Session(id) => self.sessions.get(id).map_or("A colleague".into(), |s| format!("{} ({})", team(&s.team), s.project)),
         }
     }
-    fn list(&self, lines: &[Line], but: &str) -> String {
+    /// An entry of the knowledge base that not everybody may read is only for the teams that found it there.
+    fn reads(&self, team: &str, l: &Line) -> bool {
+        match l.from {
+            Source::Known(id) => self.known(id).is_some_and(|k| k.entry.limited.is_none() || k.teams.contains(team)),
+            _ => true,
+        }
+    }
+    /// For this agent: what others know.
+    fn list(&self, lines: &[Line], me: &str) -> String {
+        let reads = |l: &Line| self.sessions.get(me).is_some_and(|s| self.reads(&s.team, l));
         // What clearly fits comes first.
-        let (sure, maybe): (Vec<&Line>, Vec<&Line>) = lines.iter().filter(|l| l.from != Source::Session(but.into())).partition(|l| l.sure);
+        let (sure, maybe): (Vec<&Line>, Vec<&Line>) = lines.iter().filter(|l| l.from != Source::Session(me.into()) && reads(l)).partition(|l| l.sure);
         sure.into_iter().chain(maybe).take(LAST_LINES).map(|l| format!("- {}: \"{}\"", self.source(l), l.text)).collect::<Vec<_>>().join("\n")
     }
     fn teams_of(&self, l: &Line) -> BTreeSet<String> {
         match &l.from {
             Source::Memory(id) => self.memory.iter().find(|a| a.id == *id).map(|a| a.teams.clone()).unwrap_or_default(),
             Source::Session(id) => self.sessions.get(id).map(|s| BTreeSet::from([s.team.clone()])).unwrap_or_default(),
+            // Has rules of its own, see `reads`.
+            Source::Known(_) => BTreeSet::new(),
         }
     }
     fn how(room: &str) -> String {
@@ -762,6 +852,8 @@ impl Swarm {
     fn line(&self, h: &Hit) -> Option<Line> {
         let from = if h.card.starts_with('m') {
             Source::Memory(self.memory.iter().find(|a| a.text == h.text)?.id)
+        } else if h.card.starts_with('k') {
+            Source::Known(self.known.iter().rev().find(|k| k.entry.text == h.text)?.entry.id)
         } else {
             Source::Session(self.sessions.contains_key(&h.card).then(|| h.card.clone())?)
         };
@@ -803,7 +895,7 @@ impl Swarm {
             .filter(|h| h.kind == Kind::Knows)
             .filter_map(|h| self.line(h))
             .map(|l| Line { sure: false, ..l })
-            .filter(|l| self.may_all(&my_team, &self.teams_of(l)))
+            .filter(|l| self.may_all(&my_team, &self.teams_of(l)) && self.reads(&my_team, l))
             .collect();
         let hint = self.room_of(me, key).filter(|r| !self.rooms[*r].closed);
         if let Some(r) = hint {
@@ -823,13 +915,26 @@ impl Swarm {
         let r = self.new_room(trouble.full(), now);
         let teams: BTreeSet<String> = lines.iter().flat_map(|l| self.teams_of(l)).chain([my_team.clone()]).collect();
         let list = self.list(&lines, me);
+        let somebody = lines.iter().any(|l| matches!(l.from, Source::Session(_)));
         let room = &mut self.rooms[r];
         // The teams of the lines do not count yet: they may even be separated from each other.
         (room.members, room.askers, room.maybe, room.teams) = (vec![me.into()], vec![me.into()], lines, BTreeSet::from([my_team]));
         let id = room.id.clone();
         self.sessions.get_mut(me).expect("checked").rooms.insert(key.into(), id.clone());
         self.note("hint", Some(r), teams.iter().cloned().collect());
-        self.tell(me, Some(id.clone()), format!("[Hive] Nobody's knowledge clearly explains {}. Only possible links, judge them yourself:\n{list}\nIf one of them seems worth a question, ask with hive_say, room \"{id}\". That brings them in.", trouble.title()), teams);
+        let next = if somebody {
+            format!("If one of them seems worth a question, ask with hive_say, room \"{id}\". That brings them in.")
+        } else {
+            format!(
+                "They were written down earlier. If they do not settle it, describe with hive_ask what you see. When it is settled, say so with hive_solved, room \"{id}\"."
+            )
+        };
+        self.tell(
+            me,
+            Some(id.clone()),
+            format!("[Hive] Nobody's knowledge clearly explains {}. Only possible links, judge them yourself:\n{list}\n{next}", trouble.title()),
+            teams,
+        );
     }
 
     pub fn no_search(&mut self, me: &str) {
@@ -870,7 +975,7 @@ impl Swarm {
                 Kind::Stuck(k) => {
                     self.sessions.get(&h.card).is_some_and(|s| s.online && self.may(&my_team, &s.team)) && self.trouble(&h.card, k).is_some_and(|t| !t.solved)
                 }
-                Kind::Knows => self.line(h).is_some_and(|l| self.may_all(&my_team, &self.teams_of(&l))),
+                Kind::Knows => self.line(h).is_some_and(|l| self.may_all(&my_team, &self.teams_of(&l)) && self.reads(&my_team, &l)),
             })
             .cloned()
             .collect();
@@ -884,7 +989,9 @@ impl Swarm {
         let mut by: BTreeSet<String> =
             knows.iter().filter_map(|l| if let Source::Session(id) = &l.from { self.sessions.get(id).map(|s| s.team.clone()) } else { None }).collect();
         by.extend(self.memory.iter().filter(|a| kept.contains(&a.id)).map(|a| a.team.clone()));
-        let only_kept = !knows.is_empty() && kept.len() == knows.len();
+        let written: Vec<&Known> = knows.iter().filter_map(|l| if let Source::Known(id) = l.from { self.known(id) } else { None }).collect();
+        by.extend(written.iter().filter_map(|k| k.by.clone()));
+        let only_kept = !knows.is_empty() && kept.len() + written.len() == knows.len();
         for a in self.memory.iter_mut().filter(|a| kept.contains(&a.id)) {
             a.used += 1
         }
@@ -1238,7 +1345,7 @@ impl Swarm {
                     self.tell(&m, Some(id.clone()), line.clone(), [team.clone()])
                 }
             }
-            self.rooms[r].maybe.retain(|l| matches!(l.from, Source::Memory(_)));
+            self.rooms[r].maybe.retain(|l| !matches!(l.from, Source::Session(_)));
             if self.rooms[r].members.len() < 2 {
                 self.rooms[r].posts.pop();
                 return Err("NOT SENT: nobody else is in that room. Use hive_ask to ask everybody.".into());
@@ -1283,7 +1390,7 @@ impl Swarm {
             .iter()
             .map(|l| match &l.from {
                 Source::Session(id) => format!("{}: {}", self.sessions.get(id).map_or("a colleague".into(), |s| team(&s.team)), l.text),
-                Source::Memory(_) => String::new(),
+                Source::Memory(_) | Source::Known(_) => String::new(),
             })
             .collect();
         let rests = if rests_on.is_empty() { String::new() } else { format!(" It rests on: {}", rests_on.join(" / ")) };
@@ -1553,7 +1660,7 @@ impl Swarm {
                 "problems": s.troubles.iter().rev().map(|t| json!({ "name": t.name, "text": t.text, "question": t.question, "seconds": t.since.elapsed().as_secs(), "state": self.stands(id, s, t), "room": s.rooms.get(&t.key) })).collect::<Vec<_>>(),
                 "rooms": rooms.into_iter().take(10).map(|r| json!({
                     "id": r.id, "teams": self.seats(r), "state": Self::state(r), "about": r.text, "opened": unix(r.opened), "asked": r.askers.contains(id), "work": r.work,
-                    "knows": r.lines.iter().chain(r.maybe.iter().filter(|l| self.may_all(&s.team, &self.teams_of(l)))).map(|l| json!({ "from": self.whose(l), "text": l.text, "sure": l.sure, "mine": l.from == Source::Session(id.clone()) })).collect::<Vec<_>>(),
+                    "knows": r.lines.iter().chain(r.maybe.iter().filter(|l| self.may_all(&s.team, &self.teams_of(l)))).filter(|l| self.reads(&s.team, l)).map(|l| json!({ "from": self.whose(l), "text": l.text, "sure": l.sure, "mine": l.from == Source::Session(id.clone()) })).collect::<Vec<_>>(),
                     "said": r.posts.iter().map(|p| json!({ "mine": p.from == *id, "from": self.sessions.get(&p.from).map_or("", |s| &s.team), "text": p.text })).collect::<Vec<_>>(),
                 })).collect::<Vec<_>>(),
             })
@@ -1565,6 +1672,7 @@ impl Swarm {
         match &l.from {
             Source::Session(id) => self.sessions.get(id).map_or("somebody who left".into(), |s| s.team.clone()),
             Source::Memory(_) => "Hive's memory".into(),
+            Source::Known(_) => "Knowledge base".into(),
         }
     }
 
