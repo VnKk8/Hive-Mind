@@ -48,23 +48,27 @@ headers = { "api-key" = "..." }
 
 **How much it uses.** For each failed check or question Hive asks about a few open profiles at a time, so the number of requests grows with the number of agents online and with the sessions closed in the last 24 hours (`keep_profiles_hours`), whose knowledge still counts. The dashboard shows requests and tokens.
 
-## The OpenCode plugin
+## The plugins
 
-The options stand next to the plugin in `opencode.json`:
+For OpenCode the options stand next to the plugin in `opencode.json`. For Claude Code and Codex they stand in `hive.json`, in the folder `~/.claude/skills/hive` or `~/.codex/hive`; `HIVE_URL` and `HIVE_TOKEN` win over the file.
 
 | Option | Meaning |
 |---|---|
 | `url` | Address of your Hive server |
-| `token` | Your personal token, best as `"{env:HIVE_TOKEN}"` |
+| `token` | Your personal token. In OpenCode best as `"{env:HIVE_TOKEN}"`; for the others leave it out and use the variable `HIVE_TOKEN` |
 | `projects` | Hive is only active in these projects, by folder name or path. Without it: in all |
 | `patterns` | Regular expressions for failed checks that Hive does not recognise |
-| `reportTools` | Before these tools the agent looks once more whether help has arrived. Without it: tools that create issues, bugs, tickets or defects |
+| `reportTools` | Before these tools the agent looks once more whether help has arrived. Without it: tools that create issues, bugs, tickets or defects. Commands like `gh issue create` always count |
 | `allowHttp` | Allow an address without HTTPS. Only inside a network you trust |
 
-**Your own test output.** Hive recognises Playwright, Jest, Vitest, Mocha, Cypress, pytest, unittest, Cucumber, Robot Framework, Maven, Gradle, .NET and Go. The rules for Cypress, Robot Framework, Maven, Gradle, .NET and Go were written from their documented formats and not yet tried on real projects. For everything else, add a pattern. The group `name` is the check, `text` is what happened:
+**Your own test output.** Hive recognises Playwright, Jest, Vitest, Mocha, Cypress, pytest, unittest, Cucumber, Robot Framework, Maven, Gradle, .NET and Go. The rules were tested on real output of these tools, also in a terminal with colours and with `go test -json`. Gradle only shows the reason of a failure with `exceptionFormat = "full"`. For everything else, add a pattern. The group `name` is the check, `text` is what happened:
 
 ```json
 "patterns": ["^FAILED CHECK (?<name>\\S+): (?<text>.+)$"]
 ```
 
 **The last look.** When an agent wants to finish and help is still on the way, it waits for it, 45 seconds at most.
+
+**A bug report.** Before an agent files a bug, Hive looks once more for news. If the agent found the bug without a failed check, Hive looks for somebody who knows about it now, with the title of the report.
+
+**Very long output.** Claude Code and Codex shorten the output of a command to about 10,000 characters and leave out the middle. Most test tools repeat their failures at the end, so Hive still sees them. If yours does not, let it print less.

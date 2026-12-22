@@ -27,6 +27,11 @@ export class Agent {
   #seen = new Set<number>()
   #steps = 0
   #tested = false
+  /** Failed checks that no bug report was written for yet. */
+  #unreported = 0
+  /** Bug reports Hive has looked for already, and whether it has just held one back: the next one is that one again. */
+  readonly #reports = new Set<string>()
+  #held = false
   #asked = false
   #reminded = false
   #doubted = false
@@ -151,16 +156,33 @@ export class Agent {
     // A long run should not keep every failure it ever had.
     for (const name of this.#problems.keys()) if (this.#problems.size > 20) this.#problems.delete(name)
     this.#waiting = true
+    this.#unreported += fresh.length
     this.#later(this.#call("/problems", { problems: fresh }))
     return fresh
   }
 
-  /** A new step begins. `read`: messages can be handed over now. */
+  /** The agent is about to file a bug. If it found it without a failed check, Hive has not looked for anybody yet: it does so now, with the title of the report. */
+  async report(title: string): Promise<string[]> {
+    const name = redact(title).replace(/\s+/g, " ").trim().slice(0, 300), again = this.#held || this.#reports.has(name)
+    this.#reports.add(name)
+    if (!again && this.#unreported > 0) this.#unreported--
+    else if (!again && name && !this.#problems.has(name)) {
+      const problem = { name, text: "about to be filed as a bug" }
+      this.#problems.set(name, problem)
+      this.#waiting = true
+      await this.#call("/problems", { problems: [problem] }).catch((error) => this.#options.log?.(String(error?.message ?? error)))
+    }
+    const news = await this.lastLook()
+    this.#held = news.length > 0
+    return news
+  }
+
+  /** A new step begins. `read`: messages can be handed over now. Without a profile the agent is told once, at the latest when it has tested something. */
   step(read = true): string[] {
     this.#steps++
     this.#idle = false
     const texts = read ? this.#take() : []
-    if (read && !this.#profile && !this.#reminded && this.#steps >= REMIND_AFTER) {
+    if (read && this.#session && !this.#profile && !this.#reminded && (this.#tested || this.#steps >= REMIND_AFTER)) {
       this.#reminded = true
       texts.push("[Hive] You have no profile yet, so nobody can find you. If you have read your material, write it now with hive_profile.")
     }
@@ -217,6 +239,7 @@ export class Agent {
   close() {
     if (this.#closed) return
     this.#closed = true
-    if (this.#session) void this.#hive.call("DELETE", `/v1/sessions/${this.#session}`, undefined, 3).catch(() => {})
+    // Also when it is only just joining: otherwise the server would keep somebody who is gone.
+    void this.#joining?.then((session) => this.#hive.call("DELETE", `/v1/sessions/${session}`, undefined, 3)).catch(() => {})
   }
 }

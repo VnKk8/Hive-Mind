@@ -4,33 +4,10 @@ import path from "node:path"
 import guide from "../../shared/guide.md"
 import type { Agent } from "../core/agent.ts"
 import { Hive } from "../core/hive.ts"
+import { included, LOOKS, type Options, readPatterns, reports } from "../core/options.ts"
 import { tools } from "../core/tools.ts"
 
-type Options = {
-  url?: string
-  token?: string
-  /** Only for these projects, by folder name or path. Without it: wherever this plugin is loaded. */
-  projects?: string[]
-  /** Regular expressions for tests of your own that Hive does not recognise. */
-  patterns?: string[]
-  /** Before these tools the agent looks once more whether help has arrived. `*` stands for anything. */
-  reportTools?: string[]
-  allowHttp?: boolean
-}
-
-const REPORT_TOOLS = ["*create*issue*", "*create*bug*", "*create*ticket*", "*create*defect*"]
-const LOOKS = 3
-
 type State = { hive: Hive; roots: Map<string, string>; voices: Map<string, string>; looks: Map<string, number> }
-
-const wildcard = (pattern: string) => new RegExp(`^${pattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replaceAll("*", ".*")}$`, "i")
-
-function included(directory: string, projects?: string[]) {
-  if (!projects?.length) return true
-  const plain = (p: string) => path.resolve(p).replaceAll("\\", "/").toLowerCase()
-  const at = plain(directory)
-  return projects.some((p) => (/[\\/]/.test(p) ? at === plain(p) || at.startsWith(`${plain(p)}/`) : at.split("/").includes(p.toLowerCase())))
-}
 
 function plain(content: unknown): string {
   if (typeof content === "string") return content
@@ -54,14 +31,7 @@ const plugin: Plugin.Plugin = {
       return log(`Not active: ${(error as Error).message}`)
     }
     const { hive, roots, voices, looks } = shared[key]
-    const patterns = (options.patterns ?? []).flatMap((p) => {
-      try {
-        return [new RegExp(p, "gm")]
-      } catch {
-        log(`This pattern is not a valid regular expression: ${p}`)
-        return []
-      }
-    })
+    const patterns = readPatterns(options.patterns, log)
     const project = path.basename(ctx.location.project.directory && ctx.location.project.directory !== "/" ? ctx.location.project.directory : ctx.location.directory)
 
     /** A subagent speaks for the agent that started it. */
@@ -114,13 +84,12 @@ const plugin: Plugin.Plugin = {
       if (agent.output(text).length) voices.set(id, event.sessionID)
     }))
 
-    const before = (options.reportTools ?? REPORT_TOOLS).map(wildcard)
+    const reported = reports(options.reportTools)
     await ctx.tool.hook("execute.before", async (event) => {
       let news: string[] = []
       await safely(async () => {
-        if (event.tool.startsWith("hive_") || !before.some((p) => p.test(event.tool))) return
-        const { id } = await agentOf(event.sessionID)
-        news = (await hive.known(id)?.lastLook()) ?? []
+        const report = reported(event.tool, event.input)
+        if (report) news = await (await agentOf(event.sessionID)).agent.report(report.title)
       })(undefined)
       if (news.length) throw new Error(`Not run yet. Hive has news that may matter for this report. Read it first; if the report is still right, run the same call again.\n\n${news.join("\n\n")}`)
     })

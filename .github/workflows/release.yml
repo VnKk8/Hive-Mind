@@ -18,6 +18,10 @@ on:
         description: Or an exact version instead, e.g. 1.0.0 (leave empty to use the bump above)
         type: string
         required: false
+      dry_run:
+        description: Only test and build, release nothing
+        type: boolean
+        default: false
   push:
     branches: [main]
 
@@ -117,6 +121,7 @@ jobs:
   release:
     name: Release
     needs: [plan, test, build]
+    if: ${{ !inputs.dry_run }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     # Only here, so that a merge without a label never pushes a waiting release out of the queue.
@@ -164,5 +169,6 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           cp clients/dist/opencode.js files/hive-opencode.js
+          cp clients/dist/hive.mjs files/hive.mjs
           cd files && sha256sum * > SHA256SUMS.txt && ls -la
           gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --title "v$VERSION" --generate-notes ./*

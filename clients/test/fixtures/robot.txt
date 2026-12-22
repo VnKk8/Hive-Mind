@@ -1,0 +1,55 @@
+Installed 1 package in 111ms
+==============================================================================
+Suite                                                                         
+==============================================================================
+Suite.Checkout :: Paying in the shop                                          
+==============================================================================
+Pays With An Expired Card                                             | FAIL |
+402 != 200
+------------------------------------------------------------------------------
+Shows The Cart Total :: Total includes shipping                       | FAIL |
+The total of the cart: 41.90 EUR != 39.90 EUR
+------------------------------------------------------------------------------
+Keeps The Address                                                     | PASS |
+------------------------------------------------------------------------------
+Sends A Mail                                                          | SKIP |
+not now
+------------------------------------------------------------------------------
+Creates The Order                                                     | FAIL |
+inventory service answered 503
+------------------------------------------------------------------------------
+Sums The Invoice                                                      | FAIL |
+Several failures occurred:
+
+1) 12 != 10
+
+2) draft != sent
+------------------------------------------------------------------------------
+A Test With A Very Long Name That Does Not Fit Into The Line Of Th... | FAIL |
+too long
+------------------------------------------------------------------------------
+Suite.Checkout :: Paying in the shop                                  | FAIL |
+7 tests, 1 passed, 5 failed, 1 skipped
+==============================================================================
+Suite.Orders                                                                  
+==============================================================================
+Loads Orders                                                          | FAIL |
+Parent suite setup failed:
+database refused connection on port 5432
+------------------------------------------------------------------------------
+Deletes Orders                                                        | FAIL |
+Parent suite setup failed:
+database refused connection on port 5432
+------------------------------------------------------------------------------
+Suite.Orders                                                          | FAIL |
+Suite setup failed:
+database refused connection on port 5432
+
+2 tests, 0 passed, 2 failed
+==============================================================================
+Suite                                                                 | FAIL |
+9 tests, 1 passed, 7 failed, 1 skipped
+==============================================================================
+Output:  C:\work\shop\out\output.xml
+Log:     C:\work\shop\out\log.html
+Report:  C:\work\shop\out\report.html

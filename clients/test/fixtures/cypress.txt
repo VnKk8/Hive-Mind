@@ -1,0 +1,152 @@
+It looks like this is your first time using Cypress: 16.6.0
+
+[33m❯[39m  Verifying Cypress can run C:\work\shop-cache\16.6.0\Cypress
+[32m✔[39m  Verified Cypress!       C:\work\shop-cache\16.6.0\Cypress
+
+Opening Cypress...
+
+
+================================================================================
+
+  (Run Starting)
+
+  ┌────────────────────────────────────────────────────────────────────────────────────────────────┐
+  │ Cypress:        16.6.0                                                                         │
+  │ Browser:        Electron 150 (headless) (deprecated)                                           │
+  │ Node Version:   v24.11.1 (C:\Program Files\nodejs\node.exe)                                    │
+  │ Specs:          2 found (checkout.cy.js, setup.cy.js)                                          │
+  │ Searched:       cypress/e2e/**/*.cy.{js,jsx,ts,tsx}                                            │
+  └────────────────────────────────────────────────────────────────────────────────────────────────┘
+
+Warning: The Electron browser is deprecated as a test browser and will be removed in a future version of Cypress.
+
+Switch to Chrome or another installed browser to avoid a breaking change when you upgrade.
+
+Read more about supported browsers: https://on.cypress.io/launching-browsers
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                                                                    
+  Running:  checkout.cy.js                                                                  (1 of 2)
+
+
+  checkout
+    1) pays with an expired card
+    √ keeps the address (29ms)
+    - sends a mail
+    2) shows the pay button
+    3) creates the order
+    coupons
+      4) applies SAVE10
+
+
+  1 passing (3s)
+  1 pending
+  4 failing
+
+  1) checkout
+       pays with an expired card:
+
+      AssertionError: expected 402 to equal 200
+      + expected - actual
+
+      -402
+      +200
+      
+      at Context.eval (webpack://cy/./cypress/e2e/checkout.cy.js:3:90)
+      at getRet (http://localhost:63507/__cypress/runner/cypress_runner.js:100839:22)
+      at tryCatcher (http://localhost:63507/__cypress/runner/cypress_runner.js:1364:23)
+
+  2) checkout
+       shows the pay button:
+     AssertionError: Timed out retrying after 1500ms: Expected to find element: `[data-test=pay]`, but never found it.
+      at Context.eval (webpack://cy/./cypress/e2e/checkout.cy.js:6:40)
+
+  3) checkout
+       creates the order:
+     Error: inventory service answered 503
+      at Context.eval (webpack://cy/./cypress/e2e/checkout.cy.js:7:40)
+      at runnable.fn (http://localhost:63507/__cypress/runner/cypress_runner.js:134514:19)
+      at callFn (http://localhost:63507/__cypress/runner/cypress_runner.js:154152:21)
+
+  4) checkout
+       coupons
+         applies SAVE10:
+
+      Timed out retrying after 1500ms
+      + expected - actual
+
+      -'90.00'
+      +'80.00'
+      
+      at Context.eval (webpack://cy/./cypress/e2e/checkout.cy.js:8:75)
+
+
+
+
+  (Results)
+
+  ┌────────────────────────────────────────────────────────────────────────────────────────────────┐
+  │ Tests:        6                                                                                │
+  │ Passing:      1                                                                                │
+  │ Failing:      4                                                                                │
+  │ Pending:      1                                                                                │
+  │ Skipped:      0                                                                                │
+  │ Screenshots:  0                                                                                │
+  │ Video:        false                                                                            │
+  │ Duration:     3 seconds                                                                        │
+  │ Spec Ran:     checkout.cy.js                                                                   │
+  └────────────────────────────────────────────────────────────────────────────────────────────────┘
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                                                                    
+  Running:  setup.cy.js                                                                     (2 of 2)
+
+
+  orders
+    1) "before all" hook for "loads orders"
+
+
+  0 passing (72ms)
+  1 failing
+
+  1) orders
+       "before all" hook for "loads orders":
+     Error: database refused connection on port 5432
+
+Because this error occurred during a `before all` hook we are skipping the remaining tests in the current suite: `orders`
+      at Context.eval (webpack://cy/./cypress/e2e/setup.cy.js:2:23)
+      at runnable.fn (http://localhost:63507/__cypress/runner/cypress_runner.js:134514:19)
+      at callFn (http://localhost:63507/__cypress/runner/cypress_runner.js:154152:21)
+
+
+
+
+  (Results)
+
+  ┌────────────────────────────────────────────────────────────────────────────────────────────────┐
+  │ Tests:        2                                                                                │
+  │ Passing:      0                                                                                │
+  │ Failing:      1                                                                                │
+  │ Pending:      0                                                                                │
+  │ Skipped:      1                                                                                │
+  │ Screenshots:  0                                                                                │
+  │ Video:        false                                                                            │
+  │ Duration:     0 seconds                                                                        │
+  │ Spec Ran:     setup.cy.js                                                                      │
+  └────────────────────────────────────────────────────────────────────────────────────────────────┘
+
+
+================================================================================
+
+  (Run Finished)
+
+
+       Spec                                              Tests  Passing  Failing  Pending  Skipped  
+  ┌────────────────────────────────────────────────────────────────────────────────────────────────┐
+  │ ✖  checkout.cy.js                           00:03        6        1        4        1        - │
+  ├────────────────────────────────────────────────────────────────────────────────────────────────┤
+  │ ✖  setup.cy.js                               73ms        2        -        1        -        1 │
+  └────────────────────────────────────────────────────────────────────────────────────────────────┘
+    ✖  2 of 2 failed (100%)                     00:03        8        1        5        1        1  

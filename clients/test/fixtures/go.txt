@@ -1,0 +1,58 @@
+--- FAIL: TestCheckout (0.00s)
+    --- FAIL: TestCheckout/pays_with_an_expired_card (0.00s)
+        checkout_test.go:13: status = 402, want 200
+    --- FAIL: TestCheckout/shows_the_cart_total (0.00s)
+        checkout_test.go:16: 
+            	Error Trace:	/work/shop/checkout_test.go:16
+            	Error:      	Not equal: 
+            	            	expected: "39.90 EUR"
+            	            	actual  : "41.90 EUR"
+            	            	
+            	            	Diff:
+            	            	--- Expected
+            	            	+++ Actual
+            	            	@@ -1 +1 @@
+            	            	-39.90 EUR
+            	            	+41.90 EUR
+            	Test:       	TestCheckout/shows_the_cart_total
+            	Messages:   	the total of the cart
+    --- FAIL: TestCheckout/coupons (0.00s)
+        --- FAIL: TestCheckout/coupons/applies_SAVE10 (0.00s)
+            checkout_test.go:20: 
+                	Error Trace:	/work/shop/checkout_test.go:20
+                	Error:      	Not equal: 
+                	            	expected: map[string]int{"total":80}
+                	            	actual  : map[string]int{"total":90}
+                	            	
+                	            	Diff:
+                	            	--- Expected
+                	            	+++ Actual
+                	            	@@ -1,3 +1,3 @@
+                	            	 (map[string]int) (len=1) {
+                	            	- (string) (len=5) "total": (int) 80
+                	            	+ (string) (len=5) "total": (int) 90
+                	            	 }
+                	Test:       	TestCheckout/coupons/applies_SAVE10
+--- FAIL: TestChargesVat (0.00s)
+    --- FAIL: TestChargesVat/DE (0.00s)
+        checkout_test.go:33: vat = 18, want 19
+    --- FAIL: TestChargesVat/FR (0.00s)
+        checkout_test.go:33: vat = 18, want 20
+--- FAIL: TestCreatesTheOrder (0.00s)
+panic: inventory service answered 503 [recovered, repanicked]
+
+goroutine 16 [running]:
+testing.tRunner.func1.2({0x82c630, 0x6338a0})
+	/opt/go/src/testing/testing.go:2125 +0x232
+testing.tRunner.func1()
+	/opt/go/src/testing/testing.go:2128 +0x329
+panic({0x82c630?, 0x6338a0?})
+	/opt/go/src/runtime/panic.go:859 +0x125
+example.com/shop.TestCreatesTheOrder(0x359fdb34c008?)
+	/work/shop/checkout_test.go:41 +0x25
+testing.tRunner(0x359fdb34c008, 0x85e520)
+	/opt/go/src/testing/testing.go:2195 +0xea
+created by testing.(*T).Run in goroutine 1
+	/opt/go/src/testing/testing.go:2260 +0x4d4
+FAIL	example.com/shop	0.022s
+FAIL

@@ -1,0 +1,50 @@
+[?1h=  Determining projects to restore...
+  All projects are up-to-date for restore.
+  Shop.xunit -> /work/shop/bin/Debug/net10.0/Shop.xunit.dll
+Test run for /work/shop/bin/Debug/net10.0/Shop.xunit.dll (.NETCoreApp,Version=v10.0)
+[?1h=A total of 1 test files matched the specified pattern.
+[39;49m[91m[xUnit.net 00:00:00.13]     Shop.Tests.CheckoutTests.CreatesTheOrder [FAIL]
+[39;49m[39;49m[91m[xUnit.net 00:00:00.14]     Shop.Tests.CheckoutTests.ChargesVat(country: "DE", vat: 19) [FAIL]
+[39;49m[39;49m[93m[xUnit.net 00:00:00.14]     Shop.Tests.CheckoutTests.SendsAMail [SKIP]
+[39;49m[39;49m[91m[xUnit.net 00:00:00.14]     Shop.Tests.CheckoutTests.PaysWithAnExpiredCard [FAIL]
+[39;49m[39;49m[91m[xUnit.net 00:00:00.14]     Shop.Tests.CheckoutTests.ShowsTheCartTotal [FAIL]
+[39;49m[?1h=[39;49m[91m  Failed [39;49mShop.Tests.CheckoutTests.CreatesTheOrder [< 1 ms]
+[39;49m[91m  Error Message:
+[39;49m[39;49m[91m   System.InvalidOperationException : inventory service answered 503
+[39;49m[39;49m[91m  Stack Trace:
+[39;49m[39;49m[91m     at Shop.Tests.CheckoutTests.CreatesTheOrder() in /work/shop/T.cs:line 8
+   at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+   at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)
+[39;49m[39;49m[91m  Failed [39;49mShop.Tests.CheckoutTests.ChargesVat(country: "DE", vat: 19) [< 1 ms]
+[39;49m[91m  Error Message:
+[39;49m[39;49m[91m   Assert.Equal() Failure: Values differ
+Expected: 19
+Actual:   18
+[39;49m[39;49m[91m  Stack Trace:
+[39;49m[39;49m[91m     at Shop.Tests.CheckoutTests.ChargesVat(String country, Int32 vat) in /work/shop/T.cs:line 9
+   at InvokeStub_CheckoutTests.ChargesVat(Object, Span`1)
+   at System.Reflection.MethodBaseInvoker.InvokeWithFewArgs(Object obj, BindingFlags invokeAttr, Binder binder, Object[] parameters, CultureInfo culture)
+[39;49m[39;49m[93m  Skipped [39;49mShop.Tests.CheckoutTests.SendsAMail [1 ms]
+[39;49m[91m  Failed [39;49mShop.Tests.CheckoutTests.PaysWithAnExpiredCard [< 1 ms]
+[39;49m[91m  Error Message:
+[39;49m[39;49m[91m   Assert.Equal() Failure: Values differ
+Expected: 200
+Actual:   402
+[39;49m[39;49m[91m  Stack Trace:
+[39;49m[39;49m[91m     at Shop.Tests.CheckoutTests.PaysWithAnExpiredCard() in /work/shop/T.cs:line 4
+   at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+   at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)
+[39;49m[39;49m[91m  Failed [39;49mShop.Tests.CheckoutTests.ShowsTheCartTotal [< 1 ms]
+[39;49m[91m  Error Message:
+[39;49m[39;49m[91m   Assert.Equal() Failure: Strings differ
+           ↓ (pos 0)
+Expected: "39.90 EUR"
+Actual:   "41.90 EUR"
+           ↑ (pos 0)
+[39;49m[39;49m[91m  Stack Trace:
+[39;49m[39;49m[91m     at Shop.Tests.CheckoutTests.ShowsTheCartTotal() in /work/shop/T.cs:line 5
+   at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+   at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)
+[39;49m
+[39;49m[91mFailed!  - Failed:     4, Passed:     3, Skipped:     1, Total:     8, Duration: 25 ms[39;49m[39;49m - Shop.xunit.dll (net10.0)
+[39;49m[?1h=

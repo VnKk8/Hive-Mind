@@ -1,0 +1,491 @@
+[INFO] Scanning for projects...
+[INFO] 
+[INFO] ---------------------------< com.shop:shop >----------------------------
+[INFO] Building shop 1
+[INFO]   from pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- resources:3.4.0:resources (default-resources) @ shop ---
+[INFO] skip non existing resourceDirectory /work/shop/src/main/resources
+[INFO] 
+[INFO] --- compiler:3.15.0:compile (default-compile) @ shop ---
+[INFO] No sources to compile
+[INFO] 
+[INFO] --- resources:3.4.0:testResources (default-testResources) @ shop ---
+[INFO] skip non existing resourceDirectory /work/shop/src/test/resources
+[INFO] 
+[INFO] --- compiler:3.15.0:testCompile (default-testCompile) @ shop ---
+[INFO] Recompiling the module because of changed source code.
+[INFO] Compiling 2 source files with javac [debug release 21] to target/test-classes
+[INFO] 
+[INFO] --- surefire:3.5.3:test (default-test) @ shop ---
+[INFO] Using auto detected provider org.apache.maven.surefire.junitplatform.JUnitPlatformProvider
+Downloading from central: https://repo.maven.apache.org/maven2/org/apache/maven/surefire/surefire-junit-platform/3.5.3/surefire-junit-platform-3.5.3.pom
+Progress (1): 833 B
+Progress (1): 893 B
+Progress (1): 4.2 kB
+Progress (1): 5.2 kB
+                    
+Downloaded from central: https://repo.maven.apache.org/maven2/org/apache/maven/surefire/surefire-junit-platform/3.5.3/surefire-junit-platform-3.5.3.pom (5.2 kB at 22 kB/s)
+Downloading from central: https://repo.maven.apache.org/maven2/org/apache/maven/surefire/surefire-providers/3.5.3/surefire-providers-3.5.3.pom
+Progress (1): 861 B
+Progress (1): 911 B
+Progress (1): 2.5 kB
+                    
+Downloaded from central: https://repo.maven.apache.org/maven2/org/apache/maven/surefire/surefire-providers/3.5.3/surefire-providers-3.5.3.pom (2.5 kB at 169 kB/s)
+Downloading from central: https://repo.maven.apache.org/maven2/org/apache/maven/surefire/common-java5/3.5.3/common-java5-3.5.3.pom
+Progress (1): 839 B
+Progress (1): 897 B
+Progress (1): 2.9 kB
+Progress (1): 3.1 kB
+                    
+Downloaded from central: https://repo.maven.apache.org/maven2/org/apache/maven/surefire/common-java5/3.5.3/common-java5-3.5.3.pom (3.1 kB at 180 kB/s)
+Downloading from central: https://repo.maven.apache.org/maven2/org/junit/platform/junit-platform-engine/1.12.1/junit-platform-engine-1.12.1.pom
+Progress (1): 960 B
+Progress (1): 1.0 kB
+Progress (1): 3.2 kB
+                    
+Downloaded from central: https://repo.maven.apache.org/maven2/org/junit/platform/junit-platform-engine/1.12.1/junit-platform-engine-1.12.1.pom (3.2 kB at 229 kB/s)
+Downloading from central: https://repo.maven.apache.org/maven2/org/junit/platform/junit-platform-commons/1.12.1/junit-platform-commons-1.12.1.pom
+Progress (1): 973 B
+Progress (1): 1.0 kB
+Progress (1): 2.8 kB
+                    
+Downloaded from central: https://repo.maven.apache.org/maven2/org/junit/platform/junit-platform-commons/1.12.1/junit-platform-commons-1.12.1.pom (2.8 kB at 202 kB/s)
+Downloading from central: https://repo.maven.apache.org/maven2/org/junit/platform/junit-platform-launcher/1.12.1/junit-platform-launcher-1.12.1.pom
+Progress (1): 977 B
+Progress (1): 1.0 kB
+Progress (1): 3.0 kB
+                    
+Downloaded from central: https://repo.maven.apache.org/maven2/org/junit/platform/junit-platform-launcher/1.12.1/junit-platform-launcher-1.12.1.pom (3.0 kB at 144 kB/s)
+Downloading from central: https://repo.maven.apache.org/maven2/org/apache/maven/surefire/surefire-junit-platform/3.5.3/surefire-junit-platform-3.5.3.jar
+Progress (1): 0.5/27 kB
+Progress (1): 1.9/27 kB
+Progress (1): 3.3/27 kB
+Progress (1): 4.7/27 kB
+Progress (1): 6.0/27 kB
+Progress (1): 7.4/27 kB
+Progress (1): 8.8/27 kB
+Progress (1): 10/27 kB 
+Progress (1): 11/27 kB
+Progress (1): 13/27 kB
+Progress (1): 14/27 kB
+Progress (1): 16/27 kB
+Progress (1): 17/27 kB
+Progress (1): 18/27 kB
+Progress (1): 20/27 kB
+Progress (1): 21/27 kB
+Progress (1): 22/27 kB
+Progress (1): 24/27 kB
+Progress (1): 25/27 kB
+Progress (1): 26/27 kB
+Progress (1): 27 kB   
+                   
+Downloaded from central: https://repo.maven.apache.org/maven2/org/apache/maven/surefire/surefire-junit-platform/3.5.3/surefire-junit-platform-3.5.3.jar (27 kB at 1.3 MB/s)
+Downloading from central: https://repo.maven.apache.org/maven2/org/apache/maven/surefire/common-java5/3.5.3/common-java5-3.5.3.jar
+Downloading from central: https://repo.maven.apache.org/maven2/org/junit/platform/junit-platform-engine/1.12.1/junit-platform-engine-1.12.1.jar
+Downloading from central: https://repo.maven.apache.org/maven2/org/junit/platform/junit-platform-commons/1.12.1/junit-platform-commons-1.12.1.jar
+Downloading from central: https://repo.maven.apache.org/maven2/org/junit/platform/junit-platform-launcher/1.12.1/junit-platform-launcher-1.12.1.jar
+Progress (1): 0.9/256 kB
+Progress (1): 2.3/256 kB
+Progress (1): 6.5/256 kB
+Progress (1): 8.2/256 kB
+Progress (1): 12/256 kB 
+Progress (1): 17/256 kB
+Progress (1): 21/256 kB
+Progress (1): 25/256 kB
+Progress (1): 29/256 kB
+Progress (1): 33/256 kB
+Progress (1): 37/256 kB
+Progress (1): 41/256 kB
+Progress (1): 46/256 kB
+Progress (1): 50/256 kB
+Progress (1): 54/256 kB
+Progress (1): 58/256 kB
+Progress (1): 63/256 kB
+Progress (1): 67/256 kB
+Progress (1): 71/256 kB
+Progress (1): 75/256 kB
+Progress (1): 80/256 kB
+Progress (1): 84/256 kB
+Progress (1): 88/256 kB
+Progress (1): 92/256 kB
+Progress (1): 96/256 kB
+Progress (1): 98/256 kB
+Progress (1): 103/256 kB
+Progress (1): 107/256 kB
+Progress (1): 111/256 kB
+Progress (1): 115/256 kB
+Progress (1): 119/256 kB
+Progress (1): 124/256 kB
+Progress (1): 128/256 kB
+Progress (1): 131/256 kB
+Progress (1): 135/256 kB
+Progress (1): 140/256 kB
+Progress (1): 144/256 kB
+Progress (1): 147/256 kB
+Progress (1): 152/256 kB
+Progress (1): 156/256 kB
+Progress (1): 160/256 kB
+Progress (1): 164/256 kB
+Progress (2): 164/256 kB | 0.9/152 kB
+Progress (3): 164/256 kB | 0.9/152 kB | 0.9/18 kB
+Progress (3): 164/256 kB | 2.3/152 kB | 0.9/18 kB
+Progress (3): 164/256 kB | 2.3/152 kB | 2.3/18 kB
+Progress (3): 164/256 kB | 3.6/152 kB | 2.3/18 kB
+Progress (3): 164/256 kB | 3.6/152 kB | 3.6/18 kB
+Progress (3): 164/256 kB | 4.1/152 kB | 3.6/18 kB
+Progress (3): 164/256 kB | 5.5/152 kB | 3.6/18 kB
+Progress (3): 164/256 kB | 5.5/152 kB | 5.0/18 kB
+Progress (3): 164/256 kB | 5.5/152 kB | 6.4/18 kB
+Progress (3): 181/256 kB | 5.5/152 kB | 6.4/18 kB
+Progress (3): 181/256 kB | 6.8/152 kB | 6.4/18 kB
+Progress (3): 181/256 kB | 8.2/152 kB | 6.4/18 kB
+Progress (3): 181/256 kB | 9.6/152 kB | 6.4/18 kB
+Progress (3): 181/256 kB | 11/152 kB | 6.4/18 kB 
+Progress (3): 181/256 kB | 12/152 kB | 6.4/18 kB
+Progress (3): 181/256 kB | 12/152 kB | 7.7/18 kB
+Progress (3): 181/256 kB | 14/152 kB | 7.7/18 kB
+Progress (3): 197/256 kB | 14/152 kB | 7.7/18 kB
+Progress (3): 197/256 kB | 15/152 kB | 7.7/18 kB
+Progress (3): 197/256 kB | 15/152 kB | 9.1/18 kB
+Progress (3): 197/256 kB | 16/152 kB | 9.1/18 kB
+Progress (3): 197/256 kB | 16/152 kB | 10/18 kB 
+Progress (3): 197/256 kB | 18/152 kB | 10/18 kB
+Progress (3): 197/256 kB | 18/152 kB | 12/18 kB
+Progress (3): 197/256 kB | 19/152 kB | 12/18 kB
+Progress (3): 213/256 kB | 19/152 kB | 12/18 kB
+Progress (3): 213/256 kB | 21/152 kB | 12/18 kB
+Progress (3): 213/256 kB | 21/152 kB | 13/18 kB
+Progress (3): 213/256 kB | 22/152 kB | 13/18 kB
+Progress (3): 221/256 kB | 22/152 kB | 13/18 kB
+Progress (3): 221/256 kB | 23/152 kB | 13/18 kB
+Progress (3): 221/256 kB | 23/152 kB | 15/18 kB
+Progress (3): 221/256 kB | 25/152 kB | 15/18 kB
+Progress (3): 221/256 kB | 25/152 kB | 16/18 kB
+Progress (3): 221/256 kB | 26/152 kB | 16/18 kB
+Progress (3): 221/256 kB | 26/152 kB | 17/18 kB
+Progress (3): 221/256 kB | 27/152 kB | 17/18 kB
+Progress (3): 221/256 kB | 27/152 kB | 18 kB   
+Progress (3): 221/256 kB | 29/152 kB | 18 kB
+Progress (3): 221/256 kB | 30/152 kB | 18 kB
+Progress (3): 221/256 kB | 31/152 kB | 18 kB
+                                            
+Downloaded from central: https://repo.maven.apache.org/maven2/org/apache/maven/surefire/common-java5/3.5.3/common-java5-3.5.3.jar (18 kB at 289 kB/s)
+Progress (2): 221/256 kB | 33/152 kB
+Progress (2): 238/256 kB | 33/152 kB
+Progress (2): 238/256 kB | 34/152 kB
+Progress (2): 238/256 kB | 36/152 kB
+Progress (2): 238/256 kB | 37/152 kB
+Progress (2): 238/256 kB | 38/152 kB
+Progress (2): 238/256 kB | 40/152 kB
+Progress (2): 238/256 kB | 41/152 kB
+Progress (2): 254/256 kB | 41/152 kB
+Progress (2): 254/256 kB | 42/152 kB
+Progress (3): 254/256 kB | 42/152 kB | 0.9/208 kB
+Progress (3): 254/256 kB | 44/152 kB | 0.9/208 kB
+Progress (3): 254/256 kB | 44/152 kB | 2.3/208 kB
+Progress (3): 256 kB | 44/152 kB | 2.3/208 kB    
+Progress (3): 256 kB | 45/152 kB | 2.3/208 kB
+Progress (3): 256 kB | 45/152 kB | 3.6/208 kB
+Progress (3): 256 kB | 46/152 kB | 3.6/208 kB
+Progress (3): 256 kB | 48/152 kB | 3.6/208 kB
+Progress (3): 256 kB | 48/152 kB | 5.0/208 kB
+Progress (3): 256 kB | 48/152 kB | 6.4/208 kB
+Progress (3): 256 kB | 48/152 kB | 7.7/208 kB
+Progress (3): 256 kB | 48/152 kB | 8.2/208 kB
+Progress (3): 256 kB | 48/152 kB | 9.6/208 kB
+Progress (3): 256 kB | 48/152 kB | 11/208 kB 
+Progress (3): 256 kB | 48/152 kB | 12/208 kB
+                                            
+Downloaded from central: https://repo.maven.apache.org/maven2/org/junit/platform/junit-platform-engine/1.12.1/junit-platform-engine-1.12.1.jar (256 kB at 3.6 MB/s)
+Progress (2): 49/152 kB | 12/208 kB
+Progress (2): 49/152 kB | 14/208 kB
+Progress (2): 51/152 kB | 14/208 kB
+Progress (2): 51/152 kB | 15/208 kB
+Progress (2): 52/152 kB | 15/208 kB
+Progress (2): 52/152 kB | 16/208 kB
+Progress (2): 52/152 kB | 18/208 kB
+Progress (2): 53/152 kB | 18/208 kB
+Progress (2): 53/152 kB | 19/208 kB
+Progress (2): 55/152 kB | 19/208 kB
+Progress (2): 55/152 kB | 21/208 kB
+Progress (2): 55/152 kB | 22/208 kB
+Progress (2): 59/152 kB | 22/208 kB
+Progress (2): 59/152 kB | 23/208 kB
+Progress (2): 59/152 kB | 25/208 kB
+Progress (2): 59/152 kB | 26/208 kB
+Progress (2): 63/152 kB | 26/208 kB
+Progress (2): 63/152 kB | 27/208 kB
+Progress (2): 66/152 kB | 27/208 kB
+Progress (2): 66/152 kB | 29/208 kB
+Progress (2): 70/152 kB | 29/208 kB
+Progress (2): 74/152 kB | 29/208 kB
+Progress (2): 74/152 kB | 30/208 kB
+Progress (2): 74/152 kB | 31/208 kB
+Progress (2): 78/152 kB | 31/208 kB
+Progress (2): 78/152 kB | 33/208 kB
+Progress (2): 78/152 kB | 34/208 kB
+Progress (2): 82/152 kB | 34/208 kB
+Progress (2): 82/152 kB | 36/208 kB
+Progress (2): 82/152 kB | 37/208 kB
+Progress (2): 82/152 kB | 38/208 kB
+Progress (2): 87/152 kB | 38/208 kB
+Progress (2): 87/152 kB | 40/208 kB
+Progress (2): 87/152 kB | 41/208 kB
+Progress (2): 87/152 kB | 42/208 kB
+Progress (2): 91/152 kB | 42/208 kB
+Progress (2): 91/152 kB | 44/208 kB
+Progress (2): 95/152 kB | 44/208 kB
+Progress (2): 95/152 kB | 45/208 kB
+Progress (2): 95/152 kB | 46/208 kB
+Progress (2): 95/152 kB | 48/208 kB
+Progress (2): 99/152 kB | 48/208 kB
+Progress (2): 99/152 kB | 49/208 kB
+Progress (2): 99/152 kB | 51/208 kB
+Progress (2): 104/152 kB | 51/208 kB
+Progress (2): 108/152 kB | 51/208 kB
+Progress (2): 108/152 kB | 52/208 kB
+Progress (2): 108/152 kB | 53/208 kB
+Progress (2): 112/152 kB | 53/208 kB
+Progress (2): 112/152 kB | 55/208 kB
+Progress (2): 115/152 kB | 55/208 kB
+Progress (2): 115/152 kB | 59/208 kB
+Progress (2): 119/152 kB | 59/208 kB
+Progress (2): 119/152 kB | 63/208 kB
+Progress (2): 119/152 kB | 67/208 kB
+Progress (2): 123/152 kB | 67/208 kB
+Progress (2): 123/152 kB | 72/208 kB
+Progress (2): 123/152 kB | 76/208 kB
+Progress (2): 123/152 kB | 80/208 kB
+Progress (2): 127/152 kB | 80/208 kB
+Progress (2): 132/152 kB | 80/208 kB
+Progress (2): 132/152 kB | 84/208 kB
+Progress (2): 136/152 kB | 84/208 kB
+Progress (2): 140/152 kB | 84/208 kB
+Progress (2): 140/152 kB | 89/208 kB
+Progress (2): 144/152 kB | 89/208 kB
+Progress (2): 144/152 kB | 90/208 kB
+Progress (2): 149/152 kB | 90/208 kB
+Progress (2): 149/152 kB | 94/208 kB
+Progress (2): 152 kB | 94/208 kB    
+Progress (2): 152 kB | 99/208 kB
+Progress (2): 152 kB | 103/208 kB
+Progress (2): 152 kB | 107/208 kB
+                                 
+Downloaded from central: https://repo.maven.apache.org/maven2/org/junit/platform/junit-platform-commons/1.12.1/junit-platform-commons-1.12.1.jar (152 kB at 1.5 MB/s)
+Progress (1): 111/208 kB
+Progress (1): 115/208 kB
+Progress (1): 120/208 kB
+Progress (1): 124/208 kB
+Progress (1): 128/208 kB
+Progress (1): 131/208 kB
+Progress (1): 135/208 kB
+Progress (1): 140/208 kB
+Progress (1): 144/208 kB
+Progress (1): 148/208 kB
+Progress (1): 152/208 kB
+Progress (1): 156/208 kB
+Progress (1): 161/208 kB
+Progress (1): 164/208 kB
+Progress (1): 168/208 kB
+Progress (1): 172/208 kB
+Progress (1): 176/208 kB
+Progress (1): 180/208 kB
+Progress (1): 184/208 kB
+Progress (1): 189/208 kB
+Progress (1): 193/208 kB
+Progress (1): 197/208 kB
+Progress (1): 201/208 kB
+Progress (1): 206/208 kB
+Progress (1): 208 kB    
+                    
+Downloaded from central: https://repo.maven.apache.org/maven2/org/junit/platform/junit-platform-launcher/1.12.1/junit-platform-launcher-1.12.1.jar (208 kB at 1.8 MB/s)
+Downloading from central: https://repo.maven.apache.org/maven2/org/junit/platform/junit-platform-launcher/1.13.4/junit-platform-launcher-1.13.4.pom
+Progress (1): 975 B
+Progress (1): 3.0 kB
+                    
+Downloaded from central: https://repo.maven.apache.org/maven2/org/junit/platform/junit-platform-launcher/1.13.4/junit-platform-launcher-1.13.4.pom (3.0 kB at 203 kB/s)
+Downloading from central: https://repo.maven.apache.org/maven2/org/junit/platform/junit-platform-launcher/1.13.4/junit-platform-launcher-1.13.4.jar
+Progress (1): 3.2/223 kB
+Progress (1): 20/223 kB 
+Progress (1): 28/223 kB
+Progress (1): 44/223 kB
+Progress (1): 61/223 kB
+Progress (1): 77/223 kB
+Progress (1): 93/223 kB
+Progress (1): 110/223 kB
+Progress (1): 126/223 kB
+Progress (1): 142/223 kB
+Progress (1): 159/223 kB
+Progress (1): 175/223 kB
+Progress (1): 192/223 kB
+Progress (1): 208/223 kB
+Progress (1): 223 kB    
+                    
+Downloaded from central: https://repo.maven.apache.org/maven2/org/junit/platform/junit-platform-launcher/1.13.4/junit-platform-launcher-1.13.4.jar (223 kB at 12 MB/s)
+[INFO] 
+[INFO] -------------------------------------------------------
+[INFO]  T E S T S
+[INFO] -------------------------------------------------------
+[INFO] Running com.shop.ApiTest
+[ERROR] Tests run: 2, Failures: 2, Errors: 0, Skipped: 0, Time elapsed: 1.274 s <<< FAILURE! -- in com.shop.ApiTest
+[ERROR] com.shop.ApiTest.paysOverTheApi -- Time elapsed: 0.934 s <<< FAILURE!
+java.lang.AssertionError: 
+1 expectation failed.
+Expected status code <200> but was <402>.
+
+	at java.base/jdk.internal.reflect.DirectConstructorHandleAccessor.newInstance(DirectConstructorHandleAccessor.java:62)
+	at java.base/java.lang.reflect.Constructor.newInstanceWithCaller(Constructor.java:502)
+	at java.base/java.lang.reflect.Constructor.newInstance(Constructor.java:486)
+
+[ERROR] com.shop.ApiTest.returnsTheTotal -- Time elapsed: 0.304 s <<< FAILURE!
+java.lang.AssertionError: 
+1 expectation failed.
+JSON path total doesn't match.
+Expected: <80>
+  Actual: <90>
+
+	at java.base/jdk.internal.reflect.DirectConstructorHandleAccessor.newInstance(DirectConstructorHandleAccessor.java:62)
+	at java.base/java.lang.reflect.Constructor.newInstanceWithCaller(Constructor.java:502)
+	at java.base/java.lang.reflect.Constructor.newInstance(Constructor.java:486)
+
+[INFO] Running com.shop.CheckoutTest
+[INFO] Running com.shop.CheckoutTest$Coupons
+[ERROR] Tests run: 1, Failures: 1, Errors: 0, Skipped: 0, Time elapsed: 0.002 s <<< FAILURE! -- in com.shop.CheckoutTest$Coupons
+[ERROR] com.shop.CheckoutTest$Coupons.appliesSave10 -- Time elapsed: 0.002 s <<< FAILURE!
+org.opentest4j.AssertionFailedError: total with coupon ==> expected: <80> but was: <90>
+	at org.junit.jupiter.api.AssertionFailureBuilder.build(AssertionFailureBuilder.java:151)
+	at org.junit.jupiter.api.AssertionFailureBuilder.buildAndThrow(AssertionFailureBuilder.java:132)
+	at org.junit.jupiter.api.AssertEquals.failNotEqual(AssertEquals.java:197)
+
+[ERROR] Tests run: 12, Failures: 7, Errors: 2, Skipped: 1, Time elapsed: 0.095 s <<< FAILURE! -- in com.shop.CheckoutTest
+[ERROR] com.shop.CheckoutTest.listsProducts -- Time elapsed: 0.036 s <<< FAILURE!
+java.lang.AssertionError: 
+
+Expected size: 5 but was: 2 in:
+["tea", "cup"]
+	at com.shop.CheckoutTest.listsProducts(CheckoutTest.java:15)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:580)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+
+[ERROR] com.shop.CheckoutTest.checksEverything -- Time elapsed: 0.004 s <<< FAILURE!
+org.opentest4j.MultipleFailuresError: 
+invoice (2 failures)
+	org.opentest4j.AssertionFailedError: sum ==> expected: <10> but was: <12>
+	org.opentest4j.AssertionFailedError: state ==> expected: <sent> but was: <draft>
+	at org.junit.jupiter.api.AssertAll.assertAll(AssertAll.java:80)
+	at org.junit.jupiter.api.AssertAll.assertAll(AssertAll.java:44)
+	at org.junit.jupiter.api.Assertions.assertAll(Assertions.java:2961)
+	Suppressed: org.opentest4j.AssertionFailedError: sum ==> expected: <10> but was: <12>
+		at org.junit.jupiter.api.AssertionFailureBuilder.build(AssertionFailureBuilder.java:151)
+		at org.junit.jupiter.api.AssertionFailureBuilder.buildAndThrow(AssertionFailureBuilder.java:132)
+		at org.junit.jupiter.api.AssertEquals.failNotEqual(AssertEquals.java:197)
+		... 6 more
+	Suppressed: org.opentest4j.AssertionFailedError: state ==> expected: <sent> but was: <draft>
+		at org.junit.jupiter.api.AssertionFailureBuilder.build(AssertionFailureBuilder.java:151)
+		at org.junit.jupiter.api.AssertionFailureBuilder.buildAndThrow(AssertionFailureBuilder.java:132)
+		at org.junit.jupiter.api.AssertEquals.failNotEqual(AssertEquals.java:197)
+		... 6 more
+
+[ERROR] com.shop.CheckoutTest.describesTheTotal -- Time elapsed: 0.002 s <<< FAILURE!
+org.opentest4j.AssertionFailedError: 
+[the total of the cart] 
+expected: "39.90 EUR"
+ but was: "41.90 EUR"
+	at com.shop.CheckoutTest.describesTheTotal(CheckoutTest.java:14)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:580)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+
+[ERROR] com.shop.CheckoutTest.showsTheCartTotal -- Time elapsed: 0.001 s <<< FAILURE!
+org.opentest4j.AssertionFailedError: 
+
+expected: "39.90 EUR"
+ but was: "41.90 EUR"
+	at com.shop.CheckoutTest.showsTheCartTotal(CheckoutTest.java:13)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:580)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+
+[ERROR] com.shop.CheckoutTest.createsTheOrder -- Time elapsed: 0.001 s <<< ERROR!
+java.lang.IllegalStateException: inventory service answered 503
+	at com.shop.CheckoutTest.createsTheOrder(CheckoutTest.java:18)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:580)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+
+[ERROR] com.shop.CheckoutTest.chargesVat(String, int)[1] -- Time elapsed: 0.009 s <<< FAILURE!
+org.opentest4j.AssertionFailedError: expected: <19> but was: <18>
+	at org.junit.jupiter.api.AssertionFailureBuilder.build(AssertionFailureBuilder.java:151)
+	at org.junit.jupiter.api.AssertionFailureBuilder.buildAndThrow(AssertionFailureBuilder.java:132)
+	at org.junit.jupiter.api.AssertEquals.failNotEqual(AssertEquals.java:197)
+
+[ERROR] com.shop.CheckoutTest.chargesVat(String, int)[2] -- Time elapsed: 0.001 s <<< FAILURE!
+org.opentest4j.AssertionFailedError: expected: <20> but was: <18>
+	at org.junit.jupiter.api.AssertionFailureBuilder.build(AssertionFailureBuilder.java:151)
+	at org.junit.jupiter.api.AssertionFailureBuilder.buildAndThrow(AssertionFailureBuilder.java:132)
+	at org.junit.jupiter.api.AssertEquals.failNotEqual(AssertEquals.java:197)
+
+[ERROR] com.shop.CheckoutTest.paysWithAnExpiredCard -- Time elapsed: 0.001 s <<< FAILURE!
+org.opentest4j.AssertionFailedError: expected: <200> but was: <402>
+	at org.junit.jupiter.api.AssertionFailureBuilder.build(AssertionFailureBuilder.java:151)
+	at org.junit.jupiter.api.AssertionFailureBuilder.buildAndThrow(AssertionFailureBuilder.java:132)
+	at org.junit.jupiter.api.AssertEquals.failNotEqual(AssertEquals.java:197)
+
+[ERROR] com.shop.CheckoutTest.wrapsTheCause -- Time elapsed: 0.001 s <<< ERROR!
+java.lang.RuntimeException: order failed
+	at com.shop.CheckoutTest.wrapsTheCause(CheckoutTest.java:19)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:580)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.IllegalStateException: inventory service answered 503
+	... 4 more
+
+[INFO] 
+[INFO] Results:
+[INFO] 
+[ERROR] Failures: 
+[ERROR]   ApiTest.paysOverTheApi:18 1 expectation failed.
+Expected status code <200> but was <402>.
+
+[ERROR]   ApiTest.returnsTheTotal:19 1 expectation failed.
+JSON path total doesn't match.
+Expected: <80>
+  Actual: <90>
+
+[ERROR]   CheckoutTest$Coupons.appliesSave10:23 total with coupon ==> expected: <80> but was: <90>
+[ERROR]   CheckoutTest.chargesVat:21 expected: <19> but was: <18>
+[ERROR]   CheckoutTest.chargesVat:21 expected: <20> but was: <18>
+[ERROR]   CheckoutTest.checksEverything:20 invoice (2 failures)
+	org.opentest4j.AssertionFailedError: sum ==> expected: <10> but was: <12>
+	org.opentest4j.AssertionFailedError: state ==> expected: <sent> but was: <draft>
+[ERROR]   CheckoutTest.describesTheTotal:14 [the total of the cart] 
+expected: "39.90 EUR"
+ but was: "41.90 EUR"
+[ERROR]   CheckoutTest.listsProducts:15 
+Expected size: 5 but was: 2 in:
+["tea", "cup"]
+[ERROR]   CheckoutTest.paysWithAnExpiredCard:12 expected: <200> but was: <402>
+[ERROR]   CheckoutTest.showsTheCartTotal:13 
+expected: "39.90 EUR"
+ but was: "41.90 EUR"
+[ERROR] Errors: 
+[ERROR]   CheckoutTest.createsTheOrder:18 IllegalState inventory service answered 503
+[ERROR]   CheckoutTest.wrapsTheCause:19 Runtime order failed
+[INFO] 
+[ERROR] Tests run: 15, Failures: 10, Errors: 2, Skipped: 1
+[INFO] 
+[INFO] ------------------------------------------------------------------------
+[INFO] BUILD FAILURE
+[INFO] ------------------------------------------------------------------------
+[INFO] Total time:  3.874 s
+[INFO] Finished at: 2026-12-22T03:22:43Z
+[INFO] ------------------------------------------------------------------------
+[ERROR] Failed to execute goal org.apache.maven.plugins:maven-surefire-plugin:3.5.3:test (default-test) on project shop: There are test failures.
+[ERROR] 
+[ERROR] See /work/shop/target/surefire-reports for the individual test results.
+[ERROR] See dump files (if any exist) [date].dump, [date]-jvmRun[N].dump and [date].dumpstream.
+[ERROR] -> [Help 1]
+[ERROR] 
+[ERROR] To see the full stack trace of the errors, re-run Maven with the -e switch.
+[ERROR] Re-run Maven using the -X switch to enable full debug logging.
+[ERROR] 
+[ERROR] For more information about the errors and possible solutions, please read the following articles:
+[ERROR] [Help 1] http://cwiki.apache.org/confluence/display/MAVEN/MojoFailureException

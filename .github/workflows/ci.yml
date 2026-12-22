@@ -35,8 +35,8 @@ jobs:
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
 
-  opencode:
-    name: OpenCode plugin
+  plugins:
+    name: Plugins
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -56,15 +56,15 @@ jobs:
         working-directory: clients
       - run: npm run check && npm test && npm run build
         working-directory: clients
-      - name: Check that the committed plugin matches its source
+      - name: Check that the committed files match their source
         run: git diff --exit-code -- clients/dist
       - run: rustup update stable --no-self-update && rustup default stable
       - run: cargo build --locked
         working-directory: server
-      # The version the plugin is tested with. Raise it on purpose.
-      - run: npm install -g @opencode/cli@2.6.6
-      - name: Real OpenCode against the real server
-        run: node --test tests/e2e/opencode.test.mjs
+      # The versions the plugins are tested with. Raise them on purpose.
+      - run: npm install -g @opencode/cli@2.6.6 @anthropic-ai/claude-code@2.1.346 @openai/codex@0.179.0
+      - name: The real programs against the real server
+        run: node --test tests/e2e/opencode.test.mjs tests/e2e/hooks.test.mjs
 
   container:
     name: Container

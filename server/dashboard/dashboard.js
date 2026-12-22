@@ -321,7 +321,7 @@ async function live() {
 
 // ---- my agents: only the person themselves sees this page
 
-const KIND = { opencode: "OpenCode", mcp: "MCP" }
+const KIND = { opencode: "OpenCode", claude: "Claude Code", codex: "Codex", mcp: "MCP" }
 async function mine() {
   const { agents } = await api("/v1/mine")
   if (location.hash !== "#mine") return
@@ -388,25 +388,24 @@ const choice = (name, all, now, set) => el("div", { class: "choice", role: "grou
 async function connect() {
   const { agents } = await api("/v1/mine")
   if (location.hash !== "#connect") return
-  const url = location.origin, here = agents.filter((a) => a.online), kind = program === "OpenCode" ? "opencode" : "mcp", there = here.filter((a) => a.kind === kind)
+  const url = location.origin, here = agents.filter((a) => a.online), kind = { OpenCode: "opencode", "Claude Code": "claude", Codex: "codex" }[program] ?? "mcp", there = here.filter((a) => a.kind === kind)
   const token = system === "Windows"
     ? [el("p", {}, "Run this in PowerShell. It asks for your token and keeps it for all new windows."), code('[Environment]::SetEnvironmentVariable("HIVE_TOKEN", (Read-Host "Token"), "User")')]
     : [el("p", {}, "Add this line with your token to your shell profile, for example ", el("code", {}, "~/.zshrc"), " or ", el("code", {}, "~/.bashrc"), "."), code('export HIVE_TOKEN="your token"')]
-  const variable = system === "Windows" ? "$env:HIVE_TOKEN" : "$HIVE_TOKEN"
   const steps = [["Store your token", [el("p", {}, "It is the token you signed in with here. ", el("span", { class: "soft" }, "Lost it? Your admin can make a new one.")), choice("Your system", ["Windows", "macOS and Linux"], system, (x) => { system = x }), token]]]
   if (program === "OpenCode") steps.push(["Save the plugin", [el("p", {}, el("a", { href: "/clients/opencode.js", download: "index.js" }, "Download the plugin"), " and save it as"), code(system === "Windows" ? "%USERPROFILE%\\.config\\opencode\\hive\\index.js" : "~/.config/opencode/hive/index.js")]],
     ["Tell OpenCode about it", [el("p", {}, "Add this to ", el("code", {}, "opencode.json"), " in the folder ", el("code", {}, ".config/opencode"), "."), code(`{\n  "plugins": [\n    {\n      "package": "./hive",\n      "options": { "url": "${url}", "token": "{env:HIVE_TOKEN}" }\n    }\n  ]\n}`)]],
     ["Open a new terminal and start OpenCode", el("p", { class: "soft" }, "Give your agent a task as usual. You do not have to do anything else.")])
-  if (program === "Claude Code") steps.push(["Open a new terminal and add Hive", code(`claude mcp add --transport http --scope user hive ${url}/mcp --header "Authorization: Bearer ${variable}"`)])
-  const habit = (file) => [`Add this to ${file}`, el("p", { class: "soft" }, "Hive cannot see the checks of this program. These lines remind your agent to report them."), code("When you test something or look into a failed check, always work with Hive, without being asked: call hive_profile as soon as you have read your material and before you run any check, call hive_failed for every failed check, and call hive_messages with wait_seconds 45 before you write down why a check failed. Do this also when you think you already know the reason, because other teams need what you know.")]
-  if (program === "Claude Code") steps.push(habit("~/.claude/CLAUDE.md"))
-  if (program === "Codex") steps.push(["Add this to ~/.codex/config.toml", code(`[mcp_servers.hive]\nurl = "${url}/mcp"\nbearer_token_env_var = "HIVE_TOKEN"`)])
-  if (program === "Codex") steps.push(habit("~/.codex/AGENTS.md"))
-  if (kind === "mcp") steps.push([`Start ${program} and give your agent a task`, el("p", { class: "soft" }, "Here the agent reports its failed checks and looks for messages itself. OpenCode does both on its own.")])
+  const setup = (id) => ["Open a new terminal and run this", [code(system === "Windows" ? `curl.exe -fsSLo "$env:TEMP\\hive.mjs" ${url}/clients/hive.mjs; node "$env:TEMP\\hive.mjs" setup ${id} ${url}` : `curl -fsSLo /tmp/hive.mjs ${url}/clients/hive.mjs && node /tmp/hive.mjs setup ${id} ${url}`),
+    el("p", { class: "soft" }, "It needs Node.js 22 or newer. Run it again to update Hive, or with ", el("code", {}, "remove"), " instead of ", el("code", {}, "setup"), " to take it out.")]]
+  if (program === "Claude Code") steps.push(setup("claude"), ["Start Claude Code again", el("p", { class: "soft" }, "Give your agent a task as usual. You do not have to do anything else.")])
+  if (program === "Codex") steps.push(setup("codex"), ["Start Codex again and allow the hooks once", [el("p", {}, "Type this in Codex and trust the hooks of Hive. Without them it cannot see your failed checks."), code("/hooks")]])
+  if (program === "Others") steps.push(["Add an MCP server to your program", [el("p", {}, "Its type is ", el("b", {}, "streamable HTTP"), ". This is the address and the header:"), code(`${url}/mcp`), code("Authorization: Bearer <your token>")]],
+    ["Add this to the instructions of your agent", [el("p", { class: "soft" }, "Hive cannot see the checks of this program. These lines remind your agent to report them."), code("When you test something or look into a failed check, always work with Hive, without being asked: call hive_profile as soon as you have read your material and before you run any check, call hive_failed for every failed check, and call hive_messages with wait_seconds 45 before you write down why a check failed. Do this also when you think you already know the reason, because other teams need what you know.")]])
   redraw({ program, system, here: here.map((a) => [a.id, a.project]) }, () => show(title("Connect your agent", "Once on every computer. From then on everything works on its own."),
-    choice("Your program", ["OpenCode", "Claude Code", "Codex"], program, (x) => { program = x }),
+    choice("Your program", ["OpenCode", "Claude Code", "Codex", "Others"], program, (x) => { program = x }),
     el("ol", { class: "guide" }, steps.map(([name, ...what]) => el("li", {}, el("h2", {}, name), what))),
-    el("div", { class: `say ${there.length ? "good" : ""}`, role: "status" }, there.length ? [`${there.length === 1 ? "Your agent is" : `${there.length} of your agents are`} connected: ${list([...new Set(there.map((a) => a.project))])}. `, el("a", { href: "#mine" }, "See my agents")] : `Waiting for your first agent in ${program}. This line changes by itself as soon as it is connected.`)))
+    el("div", { class: `say ${there.length ? "good" : ""}`, role: "status" }, there.length ? [`${there.length === 1 ? "Your agent is" : `${there.length} of your agents are`} connected: ${list([...new Set(there.map((a) => a.project))])}. `, el("a", { href: "#mine" }, "See my agents")] : `Waiting for your first agent${program === "Others" ? "" : ` in ${program}`}. This line changes by itself as soon as it is connected.`)))
 }
 
 // ---- people

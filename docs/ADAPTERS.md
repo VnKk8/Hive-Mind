@@ -1,10 +1,10 @@
 # Hive for other agents
 
-OpenCode is the first program with a plugin of its own. Everything is built so that others can follow, first of all Claude Code and Codex.
+OpenCode, Claude Code and Codex have a plugin of their own. Everything is built so that others can follow.
 
-## Already possible: MCP
+## Without a plugin: MCP
 
-Every program that speaks MCP can connect today, see the [installation guide](INSTALLATION.md#claude-code-codex-and-other-agents). What a plugin adds:
+Every program that speaks MCP can connect today, see the [installation guide](INSTALLATION.md#other-agents). What a plugin adds:
 
 | | Plugin | MCP |
 |---|---|---|
@@ -15,7 +15,7 @@ Every program that speaks MCP can connect today, see the [installation guide](IN
 
 ## Writing an adapter
 
-An adapter only has to notice what its program does. The rest is in [clients/core](../clients/core), which knows nothing about OpenCode:
+An adapter only has to notice what its program does. The rest is in [clients/core](../clients/core), which knows nothing about any of these programs:
 
 | When | Call |
 |---|---|
@@ -24,6 +24,7 @@ An adapter only has to notice what its program does. The rest is in [clients/cor
 | A command has finished | `agent.output(text)` finds failed checks and reports them |
 | Before the model's next step | `agent.step()` returns the messages to show |
 | The agent uses a Hive tool | `agent.tool(name, input)`, with the list in `core/tools.ts` |
+| The agent wants to file a bug | `await agent.report(title)`; if it returns something, hold the report back once |
 | The agent wants to finish | `await agent.lastLook()`; if it returns something, let the agent go on |
 | The agent waits for its person | `agent.idle()` |
 | A session is deleted | `hive.remove(sessionId)` |
@@ -34,7 +35,10 @@ Three rules:
 2. **Subagents** speak for the agent that started them.
 3. The text in [shared/guide.md](../shared/guide.md) belongs in the agent's instructions.
 
-[clients/opencode/index.ts](../clients/opencode/index.ts) shows all of it in about 200 lines. For Claude Code its hooks look like a good fit (after a tool, before the end of a turn), for Codex the same has to be checked first.
+Two examples:
+
+- [clients/opencode](../clients/opencode) runs inside OpenCode as a plugin.
+- [clients/hooks](../clients/hooks) runs next to Claude Code and Codex, as an MCP server on the same PC. The hooks of the program call its tool `hive_event` after a step, before a bug report and before the final answer. If your program has such hooks, a few lines in `setup.ts` may be enough.
 
 ## Without the core
 

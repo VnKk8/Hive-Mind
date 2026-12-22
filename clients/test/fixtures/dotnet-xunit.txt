@@ -1,0 +1,51 @@
+  Determining projects to restore...
+  All projects are up-to-date for restore.
+/work/shop/T.cs(9,86): warning xUnit1026: Theory method 'ChargesVat' on test class 'CheckoutTests' does not use parameter 'country'. Use the parameter, or remove the parameter and associated data. (https://xunit.net/xunit.analyzers/rules/xUnit1026) [/work/shop/Shop.xunit.csproj]
+/work/shop/T.cs(9,107): warning xUnit2000: The literal or constant value 18 should be passed as the 'expected' argument in the call to 'Assert.Equal(expected, actual)' in method 'ChargesVat' on type 'CheckoutTests'. Swap the parameter values. (https://xunit.net/xunit.analyzers/rules/xUnit2000) [/work/shop/Shop.xunit.csproj]
+  Shop.xunit -> /work/shop/bin/Debug/net10.0/Shop.xunit.dll
+Test run for /work/shop/bin/Debug/net10.0/Shop.xunit.dll (.NETCoreApp,Version=v10.0)
+A total of 1 test files matched the specified pattern.
+[xUnit.net 00:00:00.14]     Shop.Tests.CheckoutTests.CreatesTheOrder [FAIL]
+[xUnit.net 00:00:00.14]     Shop.Tests.CheckoutTests.ChargesVat(country: "DE", vat: 19) [FAIL]
+[xUnit.net 00:00:00.14]     Shop.Tests.CheckoutTests.SendsAMail [SKIP]
+[xUnit.net 00:00:00.14]     Shop.Tests.CheckoutTests.PaysWithAnExpiredCard [FAIL]
+[xUnit.net 00:00:00.14]     Shop.Tests.CheckoutTests.ShowsTheCartTotal [FAIL]
+  Failed Shop.Tests.CheckoutTests.CreatesTheOrder [< 1 ms]
+  Error Message:
+   System.InvalidOperationException : inventory service answered 503
+  Stack Trace:
+     at Shop.Tests.CheckoutTests.CreatesTheOrder() in /work/shop/T.cs:line 8
+   at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+   at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)
+  Failed Shop.Tests.CheckoutTests.ChargesVat(country: "DE", vat: 19) [< 1 ms]
+  Error Message:
+   Assert.Equal() Failure: Values differ
+Expected: 19
+Actual:   18
+  Stack Trace:
+     at Shop.Tests.CheckoutTests.ChargesVat(String country, Int32 vat) in /work/shop/T.cs:line 9
+   at InvokeStub_CheckoutTests.ChargesVat(Object, Span`1)
+   at System.Reflection.MethodBaseInvoker.InvokeWithFewArgs(Object obj, BindingFlags invokeAttr, Binder binder, Object[] parameters, CultureInfo culture)
+  Skipped Shop.Tests.CheckoutTests.SendsAMail [1 ms]
+  Failed Shop.Tests.CheckoutTests.PaysWithAnExpiredCard [< 1 ms]
+  Error Message:
+   Assert.Equal() Failure: Values differ
+Expected: 200
+Actual:   402
+  Stack Trace:
+     at Shop.Tests.CheckoutTests.PaysWithAnExpiredCard() in /work/shop/T.cs:line 4
+   at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+   at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)
+  Failed Shop.Tests.CheckoutTests.ShowsTheCartTotal [1 ms]
+  Error Message:
+   Assert.Equal() Failure: Strings differ
+           ↓ (pos 0)
+Expected: "39.90 EUR"
+Actual:   "41.90 EUR"
+           ↑ (pos 0)
+  Stack Trace:
+     at Shop.Tests.CheckoutTests.ShowsTheCartTotal() in /work/shop/T.cs:line 5
+   at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+   at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)
+
+Failed!  - Failed:     4, Passed:     3, Skipped:     1, Total:     8, Duration: 24 ms - Shop.xunit.dll (net10.0)

@@ -1,0 +1,67 @@
+
+Welcome to Gradle 9.9.4!
+
+Here are the highlights of this release:
+ - Performance improvements for Kotlin DSL compilation
+ - Test filtering for non-method JUnit Platform tests
+ - Wrapper settings preserved on upgrade
+ - Predefined groups in the Problems API
+
+For more details see https://docs.gradle.org/9.9.4/release-notes.html
+
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/9.9.4/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+> Task :compileJava NO-SOURCE
+> Task :processResources NO-SOURCE
+> Task :classes UP-TO-DATE
+> Task :compileTestJava
+> Task :processTestResources NO-SOURCE
+> Task :testClasses
+
+> Task :test FAILED
+
+CheckoutTest > listsProducts() FAILED
+    java.lang.AssertionError at CheckoutTest.java:15
+
+CheckoutTest > checksEverything() FAILED
+    org.gradle.internal.exceptions.DefaultMultiCauseException at CheckoutTest.java:20
+        Caused by: org.opentest4j.AssertionFailedError at CheckoutTest.java:20
+
+CheckoutTest > describesTheTotal() FAILED
+    org.opentest4j.AssertionFailedError at CheckoutTest.java:14
+
+CheckoutTest > showsTheCartTotal() FAILED
+    org.opentest4j.AssertionFailedError at CheckoutTest.java:13
+
+CheckoutTest > createsTheOrder() FAILED
+    java.lang.IllegalStateException at CheckoutTest.java:18
+
+CheckoutTest > chargesVat(String, int) > [1] DE, 19 FAILED
+    org.opentest4j.AssertionFailedError at CheckoutTest.java:21
+
+CheckoutTest > chargesVat(String, int) > [2] FR, 20 FAILED
+    org.opentest4j.AssertionFailedError at CheckoutTest.java:21
+
+CheckoutTest > paysWithAnExpiredCard() FAILED
+    org.opentest4j.AssertionFailedError at CheckoutTest.java:12
+
+CheckoutTest > wrapsTheCause() FAILED
+    java.lang.RuntimeException at CheckoutTest.java:19
+        Caused by: java.lang.IllegalStateException at CheckoutTest.java:19
+
+CheckoutTest > Coupons > applies SAVE10 FAILED
+    org.opentest4j.AssertionFailedError at CheckoutTest.java:23
+
+13 tests completed, 10 failed, 1 skipped
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':test'.
+> There were failing tests. See the report at: file:///work/shop/build/reports/tests/test/index.html
+
+* Try:
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+
+BUILD FAILED in 12s
+2 actionable tasks: 2 executed

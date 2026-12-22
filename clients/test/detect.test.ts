@@ -16,6 +16,30 @@ const order: Expected[number] = ["checkout > creates the order", "inventory serv
 const vatDE: Expected[number] = ["checkout > charges VAT for DE", "19", "18"]
 const vatFR: Expected[number] = ["checkout > charges VAT for FR", "20", "18"]
 
+const go: Expected = [
+  ["TestCheckout > pays with an expired card", "402", "200"],
+  ["TestCheckout > shows the cart total", "39.90 EUR", "41.90 EUR", "the total of the cart"],
+  ["TestCheckout > coupons > applies SAVE10", "80", "90"],
+  ["TestChargesVat > DE", "18", "19"],
+  ["TestChargesVat > FR", "18", "20"],
+  ["TestCreatesTheOrder", "inventory service answered 503"],
+]
+const xunit: Expected = [
+  ["CheckoutTests > CreatesTheOrder", "inventory service answered 503"],
+  ['CheckoutTests > ChargesVat(country: "DE", vat: 19)', "Expected: 19", "Actual: 18"],
+  ["CheckoutTests > PaysWithAnExpiredCard", "Expected: 200", "Actual: 402"],
+  ["CheckoutTests > ShowsTheCartTotal", "39.90 EUR", "41.90 EUR"],
+]
+const robot = (long: string): Expected => [
+  ["Pays With An Expired Card", "402", "200"],
+  ["Shows The Cart Total", "39.90 EUR", "41.90 EUR"],
+  ["Creates The Order", "inventory service answered 503"],
+  ["Sums The Invoice", "12", "10", "draft", "sent"],
+  [long, "too long"],
+  ["Loads Orders", "Parent suite setup failed", "port 5432"],
+  ["Deletes Orders", "Parent suite setup failed", "port 5432"],
+]
+
 const cases: Record<string, Expected> = {
   "playwright-list.txt": [card, ["checkout > reserves stock", "Test timeout of 300ms exceeded"], ["lists products", "> 5", "3"]],
   "playwright-line.txt": [cartTotal, coupon, order, ["checkout > sums the invoice", "10", "12", "sent", "draft"]],
@@ -44,9 +68,12 @@ const cases: Record<string, Expected> = {
     coupon,
   ],
   "mocha-retry.txt": [order, vatDE, vatFR, ["checkout > confirms by mail", "mail was queued", "3 !== 9"]],
-  "cypress-documented.txt": [
-    ["checkout > pays with an expired card", "200", "402"],
+  "cypress.txt": [
+    card,
+    ["checkout > shows the pay button", "[data-test=pay]"],
+    order,
     ["checkout > coupons > applies SAVE10", "80.00", "90.00"],
+    ['orders > "before all" hook for "loads orders"', "database refused connection on port 5432"],
   ],
   "cucumber.txt": [
     ["pays with an expired card", "200", "402"],
@@ -77,31 +104,74 @@ const cases: Record<string, Expected> = {
     ["CheckoutTest > test_pays_with_an_expired_card", "402 != 200"],
     ["CheckoutTest > test_shows_the_cart_total", "39.90 EUR", "41.90 EUR"],
   ],
-  "maven-documented.txt": [
+  // AssertJ and REST-assured start their message with an empty line
+  "maven.txt": [
+    ["ApiTest > paysOverTheApi", "<200>", "<402>"],
+    ["ApiTest > returnsTheTotal", "JSON path total", "<80>", "<90>"],
+    ["CheckoutTest > Coupons > appliesSave10", "<80>", "<90>"],
+    ["CheckoutTest > listsProducts", "size: 5 but was: 2", '["tea", "cup"]'],
+    ["CheckoutTest > checksEverything", "<10>", "<12>", "<sent>", "<draft>"],
+    ["CheckoutTest > describesTheTotal", "[the total of the cart]", "39.90 EUR", "41.90 EUR"],
+    ["CheckoutTest > showsTheCartTotal", "39.90 EUR", "41.90 EUR"],
+    ["CheckoutTest > createsTheOrder", "inventory service answered 503"],
+    ["CheckoutTest > chargesVat[1]", "<19>", "<18>"],
+    ["CheckoutTest > chargesVat[2]", "<20>", "<18>"],
+    ["CheckoutTest > paysWithAnExpiredCard", "<200>", "<402>"],
+    ["CheckoutTest > wrapsTheCause", "order failed", "(caused by java.lang.IllegalStateException: inventory service answered 503)"],
+  ],
+  // Surefire 2, written from its source: it needs an old Maven
+  "maven-legacy.txt": [
     ["CheckoutTest > paysWithAnExpiredCard", "<200>", "<402>"],
     ["CheckoutTest > createsTheOrder", "inventory service answered 503"],
     ["LegacyCartTest > showsTheCartTotal", "[39].90", "[41].90"],
   ],
-  "gradle-documented.txt": [
-    ["CheckoutTest > paysWithAnExpiredCard", "<200>", "<402>"],
-    ["CheckoutTest > Coupons > applies SAVE10", "<80>", "<90>"],
-    // Gradle's default format has no message
+  // Gradle's default format has no message
+  "gradle.txt": [
+    ["CheckoutTest > listsProducts", "java.lang.AssertionError"],
+    ["CheckoutTest > checksEverything", "MultiCause"],
+    ["CheckoutTest > describesTheTotal"],
+    ["CheckoutTest > showsTheCartTotal"],
     ["CheckoutTest > createsTheOrder", "java.lang.IllegalStateException"],
+    ["CheckoutTest > chargesVat(String, int) > [1] DE, 19"],
+    ["CheckoutTest > chargesVat(String, int) > [2] FR, 20"],
+    ["CheckoutTest > paysWithAnExpiredCard"],
+    ["CheckoutTest > wrapsTheCause", "java.lang.RuntimeException (caused by java.lang.IllegalStateException)"],
+    ["CheckoutTest > Coupons > applies SAVE10"],
   ],
-  "dotnet-documented.txt": [
-    ["CheckoutTests > PaysWithAnExpiredCard", "Expected: 200", "Actual: 402"],
-    ['CheckoutTests > ChargesVat(country: "DE", vat: 19)', "Expected: 19", "Actual: 18"],
+  // exceptionFormat = 'full'
+  "gradle-full.txt": [
+    ["CheckoutTest > listsProducts", "size: 5 but was: 2", '["tea", "cup"]'],
+    ["CheckoutTest > checksEverything", "<10>", "<12>", "<sent>", "<draft>"],
+    ["CheckoutTest > describesTheTotal", "[the total of the cart]", "39.90 EUR", "41.90 EUR"],
+    ["CheckoutTest > showsTheCartTotal", "39.90 EUR", "41.90 EUR"],
+    ["CheckoutTest > createsTheOrder", "inventory service answered 503"],
+    ["CheckoutTest > chargesVat(String, int) > [1] DE, 19", "<19>", "<18>"],
+    ["CheckoutTest > chargesVat(String, int) > [2] FR, 20", "<20>", "<18>"],
+    ["CheckoutTest > paysWithAnExpiredCard", "<200>", "<402>"],
+    ["CheckoutTest > wrapsTheCause", "order failed", "(caused by java.lang.IllegalStateException: inventory service answered 503)"],
+    ["CheckoutTest > Coupons > applies SAVE10", "<80>", "<90>"],
   ],
-  "go-documented.txt": [
-    ["TestCheckout > pays with an expired card", "402", "200"],
-    ["TestCheckout > shows the cart total", "39.90 EUR", "41.90 EUR"],
-    ["TestCreatesTheOrder", "inventory service answered 503"],
+  "dotnet-xunit.txt": xunit,
+  "dotnet-terminal.txt": xunit,
+  "dotnet-nunit.txt": [
+    ['ChargesVat("DE",19)', "Expected: 19", "But was: 18"],
+    ["CreatesTheOrder", "inventory service answered 503"],
+    ["PaysWithAnExpiredCard", "Expected: 200", "But was: 402"],
+    ["ShowsTheCartTotal", "the total of the cart", "39.90 EUR", "41.90 EUR"],
+    ["SumsTheInvoice", "10", "12", "sent", "draft"],
   ],
-  "go-verbose-documented.txt": [["TestCartTotal", "39.90", "41.90"]],
-  "robot-documented.txt": [
-    ["Pays With An Expired Card", "402", "200"],
-    ["Shows The Cart Total", "39.90 EUR", "41.90 EUR"],
+  "dotnet-mstest.txt": [
+    ["CreatesTheOrder", "inventory service answered 503"],
+    ["PaysWithAnExpiredCard", "<200>", "<402>"],
+    ['ChargesVat ("DE",19)', "<19>", "<18>"],
+    ["ShowsTheCartTotal", "the total of the cart", "39.90 EUR", "41.90 EUR"],
   ],
+  "go.txt": go,
+  "go-verbose.txt": go,
+  "go-json.txt": go,
+  // the console cuts long names
+  "robot.txt": robot("A Test With A Very Long Name That Does Not Fit Into The Line Of Th..."),
+  "robot-dotted.txt": robot("A Test With A Very Long Name That Does Not Fit Into The Line Of The Console Output"),
 }
 
 for (const [file, expected] of Object.entries(cases)) {
@@ -192,6 +262,11 @@ test("5 MB in under a second", () => {
     const took = performance.now() - start
     assert.ok(took < 1000, `${Math.round(took)} ms for ${unit.slice(0, 40)}`)
   }
+})
+
+test("the class of an exception alone does not make two failures one problem", () => {
+  const failures = findFailures(fixture("gradle.txt"))
+  assert.deepEqual(groupFailures(failures, 20), failures)
 })
 
 test("groups failures with the same cause", () => {

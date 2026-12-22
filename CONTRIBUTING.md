@@ -11,14 +11,14 @@ cd server && cargo test && cargo clippy --all-targets -- -D warnings && cargo fm
 cd ../clients && npm ci && npm run check && npm test && npm run build
 ```
 
-`npm run build` writes `clients/dist/opencode.js`. The server hands out this file, so it belongs in the commit.
+`npm run build` writes the files in `clients/dist`. The server hands them out, so they belong in the commit.
 
-With real OpenCode programs and a scripted model:
+With the real programs and a scripted model. No account is needed:
 
 ```sh
-npm install -g @opencode/cli@2.6.6
+npm install -g @opencode/cli@2.6.6 @anthropic-ai/claude-code@2.1.346 @openai/codex@0.179.0
 cd server && cargo build && cd ..
-node --test tests/e2e/opencode.test.mjs
+node --test tests/e2e/*.test.mjs
 ```
 
 ## Good to know

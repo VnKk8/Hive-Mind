@@ -1,0 +1,86 @@
+  Determining projects to restore...
+  All projects are up-to-date for restore.
+/work/shop/T.cs(4,61): warning NUnit2007: The actual value should not be a constant - perhaps the actual value and the expected value have switched places (https://github.com/nunit/nunit.analyzers/tree/master/documentation/NUnit2007.md) [/work/shop/Shop.nunit.csproj]
+/work/shop/T.cs(5,57): warning NUnit2007: The actual value should not be a constant - perhaps the actual value and the expected value have switched places (https://github.com/nunit/nunit.analyzers/tree/master/documentation/NUnit2007.md) [/work/shop/Shop.nunit.csproj]
+/work/shop/T.cs(9,78): warning NUnit2007: The actual value should not be a constant - perhaps the actual value and the expected value have switched places (https://github.com/nunit/nunit.analyzers/tree/master/documentation/NUnit2007.md) [/work/shop/Shop.nunit.csproj]
+/work/shop/T.cs(9,111): warning NUnit2007: The actual value should not be a constant - perhaps the actual value and the expected value have switched places (https://github.com/nunit/nunit.analyzers/tree/master/documentation/NUnit2007.md) [/work/shop/Shop.nunit.csproj]
+/work/shop/T.cs(10,107): warning NUnit2007: The actual value should not be a constant - perhaps the actual value and the expected value have switched places (https://github.com/nunit/nunit.analyzers/tree/master/documentation/NUnit2007.md) [/work/shop/Shop.nunit.csproj]
+  Shop.nunit -> /work/shop/bin/Debug/net10.0/Shop.nunit.dll
+Test run for /work/shop/bin/Debug/net10.0/Shop.nunit.dll (.NETCoreApp,Version=v10.0)
+A total of 1 test files matched the specified pattern.
+  Failed ChargesVat("DE",19) [16 ms]
+  Error Message:
+     Assert.That(18, Is.EqualTo(vat))
+  Expected: 19
+  But was:  18
+
+  Stack Trace:
+     at Shop.Tests.CheckoutTests.ChargesVat(String country, Int32 vat) in /work/shop/T.cs:line 10
+
+1)    at Shop.Tests.CheckoutTests.ChargesVat(String country, Int32 vat) in /work/shop/T.cs:line 10
+
+
+  Failed CreatesTheOrder [1 ms]
+  Error Message:
+   System.InvalidOperationException : inventory service answered 503
+  Stack Trace:
+     at Shop.Tests.CheckoutTests.CreatesTheOrder() in /work/shop/T.cs:line 8
+   at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+   at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)
+
+  Failed PaysWithAnExpiredCard [< 1 ms]
+  Error Message:
+     Assert.That(402, Is.EqualTo(200))
+  Expected: 200
+  But was:  402
+
+  Stack Trace:
+     at Shop.Tests.CheckoutTests.PaysWithAnExpiredCard() in /work/shop/T.cs:line 4
+
+1)    at Shop.Tests.CheckoutTests.PaysWithAnExpiredCard() in /work/shop/T.cs:line 4
+
+
+  Skipped SendsAMail [< 1 ms]
+  Failed ShowsTheCartTotal [1 ms]
+  Error Message:
+     the total of the cart
+Assert.That("41.90 EUR", Is.EqualTo("39.90 EUR"))
+  String lengths are both 9. Strings differ at index 0.
+  Expected: "39.90 EUR"
+  But was:  "41.90 EUR"
+  -----------^
+
+  Stack Trace:
+     at Shop.Tests.CheckoutTests.ShowsTheCartTotal() in /work/shop/T.cs:line 5
+
+1)    at Shop.Tests.CheckoutTests.ShowsTheCartTotal() in /work/shop/T.cs:line 5
+
+
+  Failed SumsTheInvoice [1 ms]
+  Error Message:
+   Multiple failures or warnings in test:
+  1)   Assert.That(12, Is.EqualTo(10))
+  Expected: 10
+  But was:  12
+
+  2)   Assert.That("draft", Is.EqualTo("sent"))
+  Expected string length 4 but was 5. Strings differ at index 0.
+  Expected: "sent"
+  But was:  "draft"
+  -----------^
+
+
+  Stack Trace:
+     at Shop.Tests.CheckoutTests.SumsTheInvoice() in /work/shop/T.cs:line 9
+
+1)    at Shop.Tests.CheckoutTests.<>c.<SumsTheInvoice>b__5_0() in /work/shop/T.cs:line 9
+   at NUnit.Framework.Assert.Multiple(TestDelegate testDelegate)
+   at Shop.Tests.CheckoutTests.SumsTheInvoice() in /work/shop/T.cs:line 9
+
+2)    at Shop.Tests.CheckoutTests.<>c.<SumsTheInvoice>b__5_0() in /work/shop/T.cs:line 9
+   at NUnit.Framework.Assert.Multiple(TestDelegate testDelegate)
+   at Shop.Tests.CheckoutTests.SumsTheInvoice() in /work/shop/T.cs:line 9
+
+
+
+Failed!  - Failed:     5, Passed:     3, Skipped:     1, Total:     9, Duration: 24 ms - Shop.nunit.dll (net10.0)

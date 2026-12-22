@@ -98,6 +98,12 @@ export async function startHive(modelUrl, people, llm = "") {
   return { url, api, tokens, output: run.output, stop: async () => (await run.stop(), await until(() => (fs.rmSync(dir, { recursive: true, force: true }), true), 10_000, "removing the server folder")) }
 }
 
+/** The package names its program itself: it is called opencode.exe on Linux and macOS too. */
+function installedOpenCode() {
+  const dir = path.join(execSync("npm root -g", { encoding: "utf8" }).trim(), "@opencode", "cli")
+  return path.join(dir, JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8")).bin.opencode)
+}
+
 export async function startOpenCode({ hive, token, model, models = { scripted: { name: "Scripted", limit: { context: 200000, output: 8000 } } }, options = {}, plugins = {}, permissions = [{ action: "*", resource: "*", effect: "allow" }] }) {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "hive-opencode-"))), home = path.join(dir, "home"), config = path.join(dir, "config", "opencode")
   for (const d of [home, path.join(config, "hive")]) fs.mkdirSync(d, { recursive: true })
@@ -111,7 +117,7 @@ export async function startOpenCode({ hive, token, model, models = { scripted: {
     permissions,
   }, null, 2))
   const port = await freePort(), password = randomBytes(18).toString("base64url")
-  const bin = process.env.OPENCODE_BIN ?? path.join(execSync("npm root -g", { encoding: "utf8" }).trim(), "@opencode", "cli", "bin", process.platform === "win32" ? "opencode.exe" : "opencode")
+  const bin = process.env.OPENCODE_BIN ?? installedOpenCode()
   const clean = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(OPENCODE|XDG|HIVE)_/i.test(k)))
   const at = (name) => path.join(dir, name)
   const run = program(bin, ["serve", "--hostname", "127.0.0.1", "--port", String(port)], {

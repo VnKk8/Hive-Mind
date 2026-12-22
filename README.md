@@ -34,7 +34,8 @@ There is no boss agent, no shared notes file, and nothing extra to do for the en
 | Agent | Connection | State |
 |---|---|---|
 | OpenCode 2.6 | Plugin | Failed checks and messages are handled on their own |
-| Claude Code, Codex and others | MCP | Works; the agent reports failed checks and fetches messages itself. Plugins are planned |
+| Claude Code, Codex | Plugin | Failed checks and messages are handled on their own |
+| Others | MCP | The agent has to report failed checks and fetch messages itself |
 
 ## Try it on one PC
 
@@ -51,7 +52,7 @@ Open <http://127.0.0.1:7420>, sign in with the token, enter your search model, a
 
 Hive is young. The design was tested with up to 51 agent sessions, 6 to 13 of them working, on made-up tasks and with one model. [Test results and limits](docs/RESEARCH.md) says what that shows and what it does not.
 
-Planned next: knowledge that survives a restart (PostgreSQL), and plugins for Claude Code and Codex.
+Planned next: knowledge that survives a restart (PostgreSQL).
 
 ## Taking part
 

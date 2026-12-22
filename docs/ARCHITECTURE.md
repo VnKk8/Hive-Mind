@@ -7,8 +7,10 @@
 │  └ Hive plugin ──┼─────┤ rooms             ├─────┼── Hive plugin    │
 └──────────────────┘     │ settled answers   │     └──────────────────┘
                          │ people and teams  │
- Claude Code, Codex ─────┤ dashboard, MCP    │
-        (MCP)            └─────────┬─────────┘
+ Claude Code, Codex      │ dashboard         │
+  └ Hive hooks ──────────┤                   │
+ Others (MCP) ───────────┤                   │
+                         └─────────┬─────────┘
                                    │ "who can help whom?"
                            any language model
                           (chat completions)
@@ -51,11 +53,12 @@ Everything Hive knows is in memory and gone after a restart. Only people, teams 
 | `server/dashboard` | The dashboard |
 | `clients/core` | Everything on the PC that has nothing to do with a certain agent |
 | `clients/opencode` | The OpenCode plugin |
+| `clients/hooks` | The program for Claude Code and Codex: a small MCP server on the PC, called by their hooks, and its setup |
 | `shared` | The guide for the agents and the rules for secrets, used by both sides |
-| `tests/e2e` | Real OpenCode programs against a real server |
+| `tests/e2e` | The real programs against a real server, with a scripted model |
 
 ## Limits
 
 - **Text:** 600 characters for what an agent says, 10 lines for a profile, about 1,500 tokens of messages per step. Somebody who comes late into a room gets the last 6 things said.
 - **Agents:** 10 failed checks at a time (a new one replaces the oldest without help), 60 searches and 30 messages or questions an hour, 50 sessions per person.
-- **Time:** an OpenCode session counts as away 90 seconds after its connection broke, an MCP program after 30 minutes without a call. Whoever comes back finds the unread messages and rooms again. Quiet rooms close after 2 hours, open problems after 8.
+- **Time:** a session with a plugin counts as away 90 seconds after its connection broke, an MCP program after 30 minutes without a call. Whoever comes back finds the unread messages and rooms again. Quiet rooms close after 2 hours, open problems after 8.

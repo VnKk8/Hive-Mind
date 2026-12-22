@@ -1,9 +1,0 @@
-=== RUN   TestCartTotal
-    cart_test.go:8: total = 41.90, want 39.90
---- FAIL: TestCartTotal (0.00s)
-=== RUN   TestKeepsAddress
-    cart_test.go:15: address saved
---- PASS: TestKeepsAddress (0.00s)
-FAIL
-exit status 1
-FAIL	example.com/shop	0.198s

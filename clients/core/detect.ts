@@ -12,7 +12,7 @@ const MAX_LINE = 4000
 const MAX_BLOCK = 80
 const MAX_TEXT = 400
 
-const ANSI = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])/g
+const ANSI = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[=>@-Z\\-_])/g
 const STACK = /^\s*at .*(?::\d+:\d+\)?|:\d+\)|\(<anonymous>\)|\(native\))$/
 const CODE_FRAME = /^\s*(?:>\s*)?(?:\d+\s*)?\|/
 
@@ -209,6 +209,19 @@ function unittest(lines: Line[]): Hit[] {
   return hits
 }
 
+/** Java: a wrapped exception names the real reason in its last `Caused by:`, below the stack trace. */
+function withCause(body: string[], lines: Line[], from: number, ends: (s: string) => boolean): string {
+  const text = message(body)
+  let last = -1
+  for (let i = from; i < lines.length && i < from + 300 && !ends(lines[i].s); i++) if (/^\s*Caused by:/.test(lines[i].s)) last = i
+  if (last < 0) return text
+  const found = block(lines, last, (l) => l.trim() === "" || /^\s+(?:at |\.\.\. \d+ )/.test(l) || ends(l))
+  const cause = message(found.map((l) => l.replace(/^\s*Caused by:/, "").replace(JAVA_SOURCE, ""))).slice(0, 200)
+  return cause && !text.includes(cause) ? `${text.slice(0, MAX_TEXT - cause.length - 13)} (caused by ${cause})` : text
+}
+
+const JAVA_SOURCE = / at [\w$]+\.(?:java|kt|groovy):\d+$/
+
 /** Maven Surefire: `[ERROR] a.b.Class.method -- Time elapsed: 1 s <<< FAILURE!`, before 3.x `method(a.b.Class)`. */
 function surefire(lines: Line[]): Hit[] {
   const hits: Hit[] = []
@@ -218,8 +231,10 @@ function surefire(lines: Line[]): Hit[] {
     if (!m || m[1].startsWith("Tests run:")) continue
     const old = /^([^()]+)\(([\w.$]+)\)$/.exec(m[1])
     const path = (old ? `${old[2]}.${old[1]}` : m[1].replace(/\([^)]*\)/, "")).split(".")
-    const body = block(lines, i + 1, (l) => l === "" || l.startsWith("[") || STACK.test(l) || /^\s+at /.test(l))
-    hits.push({ name: path.slice(-2).join(" > "), text: message(body), at: lines[i].at })
+    // AssertJ starts its message with an empty line and "[description]", so neither ends the block
+    const ends = (l: string) => /^\[(?:DEBUG|INFO|WARNING|ERROR)\]|^(?:Results ?:|Tests run:)|<<< (?:FAILURE|ERROR)!/.test(l)
+    const body = block(lines, i + 1, (l) => ends(l) || STACK.test(l) || /^\s+at |^\s*(?:Caused by|Suppressed):/.test(l))
+    hits.push({ name: path.slice(-2).join(" > ").replaceAll("$", " > "), text: withCause(body, lines, i + 1, ends), at: lines[i].at })
   }
   return hits
 }
@@ -231,8 +246,10 @@ function gradle(lines: Line[]): Hit[] {
     const s = lines[i].s
     if (!s.endsWith(" FAILED") || !s.includes(" > ") || /^[\s>]/.test(s)) continue
     if (!/^ {4}(?:[a-z][\w$]*\.)+[A-Z][\w$]*(?::| at |$)/.test(lines[i + 1]?.s ?? "")) continue
-    const body = block(lines, i + 1, (l) => !l.startsWith("    ") || /^\s+(?:at |Caused by:)/.test(l))
-    const text = message(body.map((l) => l.replace(/ at [\w$]+\.(?:java|kt|groovy):\d+$/, "")))
+    // an empty line inside belongs to the message, or stands before "Caused by:" on a line of its own
+    const ends = (l: string) => l !== "" && !l.startsWith("    ")
+    const body = block(lines, i + 1, (l) => ends(l) || /^\s+(?:at |Caused by:)/.test(l))
+    const text = withCause(body.map((l) => l.replace(JAVA_SOURCE, "")), lines, i + 1, ends)
     hits.push({ name: s.slice(0, -" FAILED".length).replace(/\(\)/g, ""), text, at: lines[i].at })
   }
   return hits
@@ -253,8 +270,26 @@ function dotnet(lines: Line[]): Hit[] {
   return hits
 }
 
+/** `go test -json`: the same lines as with -v, each in an event. Packages run side by side, so their lines are put together again. */
+function goEvents(lines: Line[]): Line[] {
+  const packages = new Map<string, Line[]>()
+  for (const { s, at } of lines) {
+    if (!s.startsWith('{"') || !s.includes('"Action":"output"')) continue
+    try {
+      const { Package = "", Output = "" } = JSON.parse(s)
+      if (!packages.has(Package)) packages.set(Package, [])
+      packages.get(Package)!.push({ s: String(Output).replace(/\n$/, ""), at })
+    } catch {
+      // cut off, or something else
+    }
+  }
+  return [...packages.values()].flat()
+}
+
 /** Go: `--- FAIL: TestX/sub_case`; the log lines follow it, or with -v precede it below `=== RUN`. */
-function golang(lines: Line[]): Hit[] {
+function golang(plain: Line[]): Hit[] {
+  const events = goEvents(plain)
+  const lines = events.length ? events : plain
   const log = /^\s+[\w.-]+\.go:\d+: ?(.*)$/
   const marker = /^\s*(?:=== [A-Z]+|--- (?:FAIL|PASS|SKIP):)|^(?:FAIL|PASS|ok)\b/
   const logs = new Map<string, string[]>()
@@ -311,6 +346,13 @@ function robot(lines: Line[]): Hit[] {
     if (body.some((l) => /^\d+ (?:critical )?tests?, \d+ /.test(l))) continue
     const name = s.slice(0, -" | FAIL |".length).split(" :: ")[0].trim()
     hits.push({ name, text: message(body), at: lines[i].at })
+  }
+  // --console dotted: `FAIL: Suite.Test Name` between two lines of dashes, only at the end
+  for (let i = 1; i < lines.length; i++) {
+    const m = /^FAIL: (.+)$/.exec(lines[i].s)
+    if (!m || !/^-{70,}$/.test(lines[i - 1].s)) continue
+    const body = block(lines, i + 1, (l) => /^[=-]{70,}$/.test(l))
+    hits.push({ name: m[1].split(/\.(?=[^\d\s])/).at(-1)!, text: message(body), at: lines[i].at })
   }
   return hits
 }
@@ -392,8 +434,8 @@ function cause(text: string): string {
 export function groupFailures(failures: Failure[], limit = 5): Failure[] {
   const groups = new Map<string, Failure[]>()
   for (const failure of failures) {
-    // without a message there is nothing that says two failures are the same problem
-    const key = failure.text ? `text ${cause(failure.text)}` : `name ${failure.name}`
+    // no message, or only the class of an exception: nothing says that two failures are the same problem
+    const key = /^[\w.$]*(?: \(caused by [\w.$]+\))?$/.test(failure.text) ? `name ${failure.name}` : `text ${cause(failure.text)}`
     const group = groups.get(key)
     if (group) group.push(failure)
     else groups.set(key, [failure])

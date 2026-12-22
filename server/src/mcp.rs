@@ -1,4 +1,4 @@
-//! The same tools for every other program: Claude Code, Codex and whatever speaks MCP.
+//! The same tools for every program without a client of its own, as long as it speaks MCP.
 //! MCP cannot push a message into a running agent, so waiting messages come with the next answer of a tool.
 use crate::{
     engine::Hive,
@@ -174,7 +174,11 @@ impl ServerHandler for Tools {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new("hive", env!("CARGO_PKG_VERSION")))
-            .with_instructions(concat!(include_str!("../../shared/guide.md"), "\nIn this program messages cannot arrive on their own. They come with the answer of the next Hive tool, or when you call hive_messages. Hive also cannot see your checks here. So the order of work is: read your material, write your profile with hive_profile, run the checks, report every failed one with hive_failed, look into them, call hive_messages with wait_seconds 45, and only then decide and write your report."))
+            .with_instructions(concat!(
+                // First, because some programs cut long instructions.
+                "Always work with Hive when you test something or look into a failed check, without being asked. The order of work is: read your material, write your profile with hive_profile, run the checks, report every failed one with hive_failed, look into them, call hive_messages with wait_seconds 45, and only then decide and write your report. In this program Hive cannot see your checks, and messages cannot arrive on their own: they come with the answer of the next Hive tool, or when you call hive_messages.\n\n",
+                include_str!("../../shared/guide.md")
+            ))
     }
 }
 

@@ -1,0 +1,39 @@
+Running suite 'Suite' with 9 tests.
+==============================================================================
+FF.sFFFFF
+------------------------------------------------------------------------------
+FAIL: Suite.Checkout.Pays With An Expired Card
+402 != 200
+------------------------------------------------------------------------------
+FAIL: Suite.Checkout.Shows The Cart Total
+The total of the cart: 41.90 EUR != 39.90 EUR
+------------------------------------------------------------------------------
+FAIL: Suite.Checkout.Creates The Order
+inventory service answered 503
+------------------------------------------------------------------------------
+FAIL: Suite.Checkout.Sums The Invoice
+Several failures occurred:
+
+1) 12 != 10
+
+2) draft != sent
+------------------------------------------------------------------------------
+FAIL: Suite.Checkout.A Test With A Very Long Name That Does Not Fit Into The Line Of The Console Output
+too long
+------------------------------------------------------------------------------
+FAIL: Suite.Orders.Loads Orders
+Parent suite setup failed:
+database refused connection on port 5432
+------------------------------------------------------------------------------
+FAIL: Suite.Orders.Deletes Orders
+Parent suite setup failed:
+database refused connection on port 5432
+==============================================================================
+Run suite 'Suite' with 9 tests in 81 milliseconds.
+
+FAILED
+9 tests, 1 passed, 7 failed, 1 skipped
+
+Output:  C:\work\shop\out\output.xml
+Log:     C:\work\shop\out\log.html
+Report:  C:\work\shop\out\report.html
