@@ -92,8 +92,9 @@ jobs:
       - name: Start it as the installation guide says
         run: |
           docker compose run --rm -T hive init --name Kim --team Web | grep -q '^hive_'
-          # On some of GitHub's machines port 443 was still taken: show by whom, and try once more.
-          docker compose up -d || { sudo ss -ltnp; sleep 10; docker compose up -d; }
+          # On some of GitHub's machines a program of theirs holds port 443 of 127.0.0.2, so only 127.0.0.1 is free for sure.
+          printf 'services:\n  https:\n    ports: !override ["127.0.0.1:443:443"]\n' > docker-compose.override.yml
+          docker compose up -d || { sudo ss -ltnp; exit 1; }
           for i in $(seq 1 30); do curl -fsSk https://localhost/healthz && break; sleep 1; done
           curl -fsSk https://localhost/clients/hive.mjs | head -1 | grep 'updates itself' || { docker compose logs; exit 1; }
       # What was tested here is what gets released.
