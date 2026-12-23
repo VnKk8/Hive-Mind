@@ -3,7 +3,7 @@ use crate::{
     knowledge::Entry,
     people::People,
     search::{Asker, Card, Hit, Hits, Kind, Trouble, team},
-    text::clean,
+    text::{clean, lines},
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -181,7 +181,10 @@ enum Source {
 #[derive(Debug)]
 struct Post {
     from: String,
+    /// With its line breaks, because only people read it here.
     text: String,
+    at: SystemTime,
+    settled: bool,
 }
 
 #[derive(Debug)]
@@ -223,7 +226,7 @@ struct Answer {
     about: String,
     text: String,
     teams: BTreeSet<String>,
-    /// For people: the same without the words around it.
+    /// For people: the same without the words around it, and with its line breaks.
     answer: String,
     rests_on: Vec<String>,
     project: String,
@@ -1524,13 +1527,14 @@ impl Swarm {
     }
 
     fn post(&mut self, me: &str, r: usize, text: &str, settled: bool, now: Instant) -> Result<(), String> {
-        let text = clean(text, TEXT);
+        let (shown, text) = (lines(text, TEXT), clean(text, TEXT));
         let team = self.sessions[me].team.clone();
         let hearing = self.rooms[r].members.clone();
         let id = self.rooms[r].id.clone();
         // The answer may quote what only this team may read.
-        let public = if settled && self.rooms[r].own { "The answer rests on something that only its own team may read." } else { &text };
-        self.rooms[r].posts.push(Post { from: me.into(), text: public.into() });
+        let hidden = (settled && self.rooms[r].own).then_some("The answer rests on something that only its own team may read.");
+        let public = hidden.unwrap_or(&text);
+        self.rooms[r].posts.push(Post { from: me.into(), text: hidden.map_or(shown, String::from), at: SystemTime::now(), settled });
         self.rooms[r].active = now;
         let line =
             |text: &str| format!("[Hive, room {id}] {}{}: {text}", self.label(me).replace(", away right now", ""), if settled { " settled it" } else { "" });
@@ -1574,12 +1578,12 @@ impl Swarm {
     /// The answer stays with Hive for the next one who runs into it.
     pub fn solved(&mut self, me: &str, room: &str, answer: &str, now: Instant) -> Result<(), String> {
         let r = self.member(me, room)?;
-        let answer = clean(answer, TEXT);
+        let (shown_answer, answer) = (lines(answer, TEXT), clean(answer, TEXT));
         if answer.is_empty() {
             return Err("NOT SENT: no answer.".into());
         }
         self.count_post(me, now)?;
-        self.post(me, r, &answer, true, now)?;
+        self.post(me, r, &shown_answer, true, now)?;
         // Somebody who only helps may be wrong about the case of another one.
         let mine = self.rooms[r].askers.iter().any(|a| a == me);
         self.rooms[r].solved |= mine || self.rooms[r].work;
@@ -1635,7 +1639,7 @@ impl Swarm {
             about,
             text,
             teams,
-            answer,
+            answer: shown_answer,
             rests_on,
             project,
             at,
@@ -2031,7 +2035,7 @@ impl Swarm {
                 "rooms": rooms.into_iter().take(10).map(|r| json!({
                     "id": r.id, "teams": self.seats(r), "state": Self::state(r), "about": r.text, "opened": unix(r.opened), "asked": r.askers.contains(id), "work": r.work,
                     "knows": r.lines.iter().chain(r.maybe.iter().filter(|l| self.may_all(&s.team, &self.teams_of(l)))).filter(|l| self.reads(&s.team, l)).map(|l| json!({ "from": self.whose(l), "text": l.text, "sure": l.sure, "mine": l.from == Source::Session(id.clone()) })).collect::<Vec<_>>(),
-                    "said": r.posts.iter().map(|p| json!({ "mine": p.from == *id, "from": self.sessions.get(&p.from).map_or("", |s| &s.team), "text": p.text })).collect::<Vec<_>>(),
+                    "said": r.posts.iter().map(|p| json!({ "mine": p.from == *id, "from": self.sessions.get(&p.from).map_or("", |s| &s.team), "text": p.text, "at": unix(p.at), "settled": p.settled })).collect::<Vec<_>>(),
                 })).collect::<Vec<_>>(),
             })
         }).collect();

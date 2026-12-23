@@ -248,7 +248,7 @@ async fn the_key_of_the_model_never_comes_back_and_never_moves() {
 #[tokio::test]
 async fn pages_are_there_and_locked_down() {
     let l = lab(true).await;
-    for p in ["/", "/dashboard.js", "/dashboard.css", "/clients/opencode.js"] {
+    for p in ["/", "/dashboard.js", "/words.js", "/dashboard.css", "/clients/opencode.js"] {
         let r = l.http.get(format!("{}{p}", l.at)).send().await.unwrap();
         assert_eq!(r.status(), StatusCode::OK, "{p}");
         assert!(r.headers()["content-security-policy"].to_str().unwrap().contains("default-src 'none'"));
