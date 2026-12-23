@@ -6,6 +6,8 @@ Every pull request that changes something for them adds a line under **Unrelease
 
 ## Unreleased
 
+## 0.2.0 (2026-12-23)
+
 - **Answers can stay for good.** Connect a knowledge base, and Hive asks it when a check fails and saves there what was settled. So an answer is still known after a restart, and other programs can use it too. See [KNOWLEDGE.md](docs/KNOWLEDGE.md).
 - **Only the admin does something:** enter the address and the key on the new page **Knowledge base**. Engineers do nothing. You do not need one: Hive works without it as before.
 - **If the knowledge base is away,** Hive goes on without it and saves the answers later.

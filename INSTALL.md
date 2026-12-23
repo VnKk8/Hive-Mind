@@ -67,7 +67,7 @@ You need a computer with an Intel or AMD processor that stays on, with [Docker](
 3. Open a terminal in the folder `hive` and type these lines. **Write your own server name, your own name and your own team.** The number is the version of Hive, **without the `v`**. The newest one is on the page of the releases:
 
    ```sh
-   echo "HIVE_VERSION=0.1.1" > .env
+   echo "HIVE_VERSION=0.2.0" > .env
    echo "HIVE_HOST=hive.example.com" >> .env
    docker compose run --rm hive init --name "Kim" --team "Web"
    docker compose up -d
@@ -366,7 +366,7 @@ Everybody sees **that** two teams are talking. **What** they say, only the peopl
 | Part | How to update it |
 |---|---|
 | Server in way A or C | Stop Hive, replace the program with the new one, start it again |
-| Server in way B | In the folder `hive`, write the new number into the file `.env`, without the `v`, for example `HIVE_VERSION=0.1.1`. Then type `docker compose up -d` |
+| Server in way B | In the folder `hive`, write the new number into the file `.env`, without the `v`, for example `HIVE_VERSION=0.2.0`. Then type `docker compose up -d` |
 | Monitor | Nothing to do, it is a part of the server |
 | OpenCode, Claude Code, Codex | **Nothing to do.** They get the new version from your server at their next start |
 
