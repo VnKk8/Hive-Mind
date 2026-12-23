@@ -1463,3 +1463,25 @@ async fn questions_about_an_open_problem_reach_no_separated_team() {
         assert!(to_c.contains("Who changed the door?") && !to_c.contains("Only for A") && !to_c.contains("lock rule"), "{to_c}");
     }
 }
+
+#[tokio::test]
+async fn separated_teams_keep_nothing_of_the_rooms_they_shared() {
+    // While the room is open, and after it was settled.
+    for settled in [false, true] {
+        let l = lab(Script { rules: vec![("lock", "lock rule", true)], ..Script::default() });
+        let (a, b, _c) = (l.join("A", &["own"]), l.join("B", &["the lock rule"]), l.join("C", &["another lock rule"]));
+        l.fail(&a, "closing time", "lock about:closing");
+        l.quiet(&[&a]).await;
+        l.ask(&b, "Since when? about:closing").await;
+        l.read(&b, 3);
+        // These are the words of A, but they tell what C said.
+        l.tool(&a, "hive_say", json!({ "room": "r1", "text": "The C team says 20" }));
+        if settled {
+            l.tool(&a, "hive_solved", json!({ "room": "r1", "answer": "20, says the C team" }));
+        }
+        has(&l.inbox(&b), &["The C team says 20"]);
+        l.hive.people.write().unwrap().set_meets("B", Some(["A".to_string()].into())).unwrap();
+        l.hive.rights_changed();
+        assert_eq!(l.inbox(&b), "", "settled: {settled}");
+    }
+}

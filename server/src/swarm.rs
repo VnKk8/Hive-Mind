@@ -2069,12 +2069,18 @@ impl Swarm {
             self.close(&id, now);
             self.forget(&id)
         }
+        let mut split = vec![];
         for r in 0..self.rooms.len() {
             let teams = self.rooms[r].teams.clone();
-            if !self.rooms[r].closed && !teams.iter().all(|t| self.may_all(t, &teams)) {
-                self.shut(r)
+            if !teams.iter().all(|t| self.may_all(t, &teams)) {
+                split.push(self.rooms[r].id.clone());
+                if !self.rooms[r].closed {
+                    self.shut(r)
+                }
             }
         }
+        // Somebody may have repeated there what another team said.
+        self.drop_messages(|_, m| m.room.as_ref().is_some_and(|r| split.contains(r)));
         let people = self.people.clone();
         let stop: Vec<u64> = self
             .sessions
