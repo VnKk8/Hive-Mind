@@ -57,14 +57,7 @@ Only your own PC can reach this server. Go on with [step 2](#2-open-the-monitor)
 You need a computer with an Intel or AMD processor that stays on, with [Docker](https://docs.docker.com/get-docker/), and a name that points to it, for example `hive.example.com`. The ports 80 and 443 have to be open. On Windows use **Git Bash** for these lines, it comes with [Git](https://git-scm.com).
 
 1. Make a new folder named `hive` on the server. Download `docker-compose.yml` from the newest [release](https://github.com/VnKk8/Hive-Mind/releases) and put it there. If the server has no browser, download it on your PC and copy it with `scp docker-compose.yml you@hive.example.com:hive/`.
-2. **Only as long as this repository is private:** Docker has to sign in to fetch Hive. On GitHub, open [a new token](https://github.com/settings/tokens/new?scopes=read:packages&description=Hive%20server), leave only `read:packages` selected and press **Generate token**. The account must be able to see this repository. Then type this with your own GitHub name. Docker asks for a password: paste the token. You see nothing while you paste, that is normal.
-
-   ```sh
-   docker login ghcr.io -u your-github-name
-   ```
-
-   **You should see** `Login Succeeded`.
-3. Open a terminal in the folder `hive` and type these lines. **Write your own server name, your own name and your own team.** The number is the version of Hive, **without the `v`**. The newest one is on the page of the releases:
+2. Open a terminal in the folder `hive` and type these lines. Docker fetches Hive by itself, you need no account for that. **Write your own server name, your own name and your own team.** The number is the version of Hive, **without the `v`**. The newest one is on the page of the releases:
 
    ```sh
    echo "HIVE_VERSION=0.2.0" > .env
@@ -73,7 +66,7 @@ You need a computer with an Intel or AMD processor that stays on, with [Docker](
    docker compose up -d
    ```
 
-   **You should see** your token after the third line. On Linux, if you see `permission denied`, write `sudo` before each `docker` line, also before the one in step 2.
+   **You should see** your token after the third line. On Linux, if you see `permission denied`, write `sudo` before each `docker` line.
 
 The certificate for `https://` comes by itself. Your address is `https://hive.example.com`.
 
@@ -394,7 +387,7 @@ People, teams, tokens and settings stay. **Open rooms and answers are only in me
 | OpenCode says nothing about Hive, and the agent is not on the page **Live** | OpenCode reads its settings from another folder. See [settings in the repository](#opencode-when-the-settings-are-in-the-repository) |
 | The agent is on the page **Live**, but says that it has no tool of Hive or may not use it | Your settings forbid tools that are not named. Add the line for this agent, see [the same part](#opencode-when-the-settings-are-in-the-repository) |
 | "The Hive server needs an https address" | Write `https://`. Without the `s` it works only on the same PC |
-| `denied` or `unauthorized` when Docker fetches Hive | Docker is not signed in, or the token has expired. Do [way B](#b-for-a-team-with-docker), number 2 again |
+| `denied` or `unauthorized` when Docker fetches Hive | An old sign-in of Docker is in the way. Type `docker logout ghcr.io` and try it again |
 | `not found` or `manifest unknown` when Docker fetches Hive | There is no such version. In the file `.env` the number stands without the `v`: for the release `v0.1.0` write `0.1.0` |
 | `Hive needs HTTPS there` when the server starts | Other computers could reach it without protection. Use way B or C |
 | `cannot be reached from here right now`, but the monitor opens in the browser | Your PC trusts the certificate of your company, but Node.js does not know it. Ask for the certificate file of your company and tell Node.js where it is, see [below](#the-certificate-of-your-company) |
@@ -438,7 +431,7 @@ cd Hive-Mind/server
 cargo build --release
 ```
 
-With Docker you need none of these programs. Do way B in the folder `Hive-Mind` instead of `hive`, leave out number 2, and type this line before the others in number 3 that start with `docker`:
+With Docker you need none of these programs. Do way B in the folder `Hive-Mind` instead of `hive`, and type this line before the others in number 2 that start with `docker`:
 
 ```sh
 docker compose -f docker-compose.yml -f docker-compose.build.yml build
