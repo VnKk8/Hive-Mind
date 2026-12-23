@@ -1734,7 +1734,7 @@ impl Swarm {
                 self.tell(&m, Some(id.clone()), text, teams);
             } else if !before.contains(&m) {
                 self.invite(&m, r);
-            } else if asks || !mine.is_empty() {
+            } else if !mine.is_empty() {
                 let news = self.list(fresh, &m);
                 if !news.is_empty() {
                     self.tell(&m, Some(id.clone()), format!("[Hive, room {id}] More that may explain {titles}:\n{news}"), teams)

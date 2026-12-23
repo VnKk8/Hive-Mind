@@ -1718,6 +1718,24 @@ async fn a_message_says_whether_it_is_about_the_agents_own_problem() {
 }
 
 #[tokio::test]
+async fn whoever_has_settled_its_problem_is_not_told_more_about_it() {
+    let l = lab(Script { rules: vec![("lock", "lock rule", true)], ..Script::default() });
+    let (a, c, _b) = (l.join("A", &["own"]), l.join("C", &["mine"]), l.join("B", &["the lock rule"]));
+    for (id, name) in [(&a, "one"), (&c, "two")] {
+        l.fail(id, name, "lock same: about:closing");
+        l.quiet(&[id]).await;
+    }
+    assert_eq!(l.rooms().0, vec!["r1".to_string()]);
+    l.tool(&a, "hive_solved", json!({ "room": "r1", "answer": "Only mine: a typo." }));
+    l.read(&a, 2);
+    l.read(&c, 2);
+    let _d = l.join("D", &["another lock rule"]);
+    l.quiet(&[&c]).await;
+    has(&l.inbox(&c), &["More that may explain", "another lock rule"]);
+    assert_eq!(l.inbox(&a), "", "it is done with it");
+}
+
+#[tokio::test]
 async fn help_from_a_likely_colleague_does_not_wait_for_the_answers_about_all_the_others() {
     let l = lab(Script { rules: vec![("fee", "fee", true), ("fee", "charge", true)], fast: Some("fee"), ..Script::default() });
     let a = l.join("A", &["own"]);
