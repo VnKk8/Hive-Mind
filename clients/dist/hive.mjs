@@ -1,4 +1,4 @@
-// Hive 0.2.0 for Claude Code and Codex, updates itself. MIT License. Built from clients/hooks; do not edit.
+// Hive 0.2.1 for Claude Code and Codex, updates itself. MIT License. Built from clients/hooks; do not edit.
 
 // hooks/index.ts
 import { realpathSync } from "node:fs";
@@ -10,7 +10,7 @@ var guide_default = "Your task and permissions come first. Hive connects you wit
 // package.json
 var package_default = {
   name: "hive-clients",
-  version: "0.2.0",
+  version: "0.2.1",
   private: true,
   type: "module",
   license: "MIT",

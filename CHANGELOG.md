@@ -6,6 +6,8 @@ Every pull request that changes something for them adds a line under **Unrelease
 
 ## Unreleased
 
+## 0.2.1 (2026-12-23)
+
 - **Live shows only who is really there.** An agent nobody has written to for 30 minutes disappears, and so do its problem and its room. All of them are back when it goes on. Under each team it now says for example "1 working, 2 idle".
 - **An open problem is not forgotten during a break.** When an agent goes on after more than 30 minutes, Hive looks again for somebody who knows. Until now it missed everybody who had come in the meantime.
 - **The monitor uses the whole width of a wide screen.** Before, everything was on the left.
