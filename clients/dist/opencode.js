@@ -696,7 +696,7 @@ var Agent = class {
       return;
     }
     this.#seen.add(push.id);
-    this.#inbox.push({ id: push.id, room: push.room, text: push.text });
+    this.#inbox.push({ id: push.id, room: push.room, text: push.text, note: push.note });
   }
   // ---- what the agent does
   /** The answer of a Hive tool. Never throws: without Hive the agent goes on alone. */
@@ -768,7 +768,7 @@ var Agent = class {
   /** The agent wants to finish or to report a bug: what is new, and is help still on the way? Waits at most 45 seconds, and only if it is worth it. */
   async lastLook() {
     await this.#look();
-    return this.#take();
+    return this.#inbox.every((m) => m.note) ? [] : this.#take();
   }
   async #look() {
     if (!this.#waiting) return;
@@ -931,6 +931,7 @@ async function start({ url = "", name, update = true, log: log2, seconds = 3 }, 
 // core/options.ts
 import path2 from "node:path";
 var LOOKS = 3;
+var ANSWERED = "[Hive] You have already given your answer, and the user has read it. If this does not change it, do not repeat it: finish with one short sentence.";
 function included(directory, projects) {
   if (!projects?.length) return true;
   const plain2 = (p) => path2.resolve(p).replaceAll("\\", "/").toLowerCase();
@@ -1078,7 +1079,8 @@ ${news.join("\n\n")}`);
     if (event.background.some((b) => b.sessionID === id && b.kind === "subagent")) return;
     const n = looks.get(id) ?? 0;
     let news = n < LOOKS ? await agent.lastLook() : [];
-    if (!news.length) {
+    if (news.length) news.push(ANSWERED);
+    else {
       const last = (await ctx.session.context({ sessionID: event.sessionID })).findLast((m) => m.type === "assistant");
       const doubt = agent.doubt(last?.type === "assistant" ? plain(last.content.filter((c) => c.type === "text")) : "");
       if (doubt) news = [doubt];

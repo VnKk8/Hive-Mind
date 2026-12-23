@@ -1,6 +1,7 @@
 // One secure connection from this program to the Hive server. It never throws into the program it lives in and never holds it up.
 
-export type Message = { id: number; room?: string; text: string }
+/** `note`: good to know, but it changes no answer. */
+export type Message = { id: number; room?: string; text: string; note?: boolean }
 export type Push =
   | ({ type: "message"; session: string } & Message)
   | { type: "drop"; session: string; ids: number[] }

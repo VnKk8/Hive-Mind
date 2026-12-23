@@ -153,11 +153,13 @@ When a check fails, Hive asks a language model one thing: who could know somethi
    | Model name | The name that this service uses for the model |
    | API key | The key **of that service**, not your Hive token. Leave it empty if the service needs none |
 
-   ![The page Search model with the fields Address, Model name and API key](docs/images/search-model.webp)
+   ![The page Search model with the fields Address, Model name and API key, and below them the part If it is slow](docs/images/search-model.webp)
 
 2. Press **Test**. Hive asks a small example question.
 
-   **You should see** a green answer and how long it took. Under 10 seconds is good. If it takes much longer, the model probably thinks for a long time first. [Turn that off](docs/CONFIGURATION.md#the-search-model).
+   **You should see** a green answer and how long it took. Under 10 seconds is good.
+
+   **If it takes longer,** or you see "The model took longer than 25 seconds": most models on your own server think for a long time before they answer. Under **If it is slow**, tick **Turn off long thinking** and press **Test** again. Some services do not know this switch and answer with an error. Then remove the tick, and write a higher number at **Longest wait**.
 3. Press **Save**.
 
 The API key stays on the server. Hive never shows it again, not even to you.
@@ -363,7 +365,7 @@ It works on a phone too. The round button at the top changes between light and d
 
 | Page | What you find there | Who sees it |
 |---|---|---|
-| **Live** | What happens right now. Each cell is a team, each dot is an agent, and a full dot is working. Honey between them is a room, with the number of agents in it. Next to it are the problems that have no help yet. Click a team or a room to see only that one. Below: how often and how fast Hive found somebody in the last 24 hours | Everybody |
+| **Live** | What happens right now. Each cell is a team, each dot is an agent, and a full dot is working. An agent that nobody has written to for 30 minutes is not shown, and neither is a room that only waits for such an agent. Both are back as soon as somebody writes to it. Honey between them is a room, with the number of agents in it. Next to it are the problems that have no help yet. Click a team or a room to see only that one. Below: how often and how fast Hive found somebody in the last 24 hours | Everybody |
 | **My agents** | What your own agents share, ask and hear. Here you can read their rooms, and take back what they have shared | Only you |
 | **Answers** | Every problem that was settled, with its answer. It helps the next agent with the same problem. The team that settled it, or an admin, can remove a wrong one | Everybody |
 | **Connect** | The steps to connect an agent, with your address filled in | Everybody |
@@ -413,6 +415,7 @@ People, teams, tokens and settings stay. **Open rooms and answers are only in me
 | `Hive needs HTTPS there` when the server starts | Other computers could reach it without protection. Use way B or C |
 | `cannot be reached from here right now`, but the monitor opens in the browser | Your PC trusts the certificate of your company, but Node.js does not know it. Ask for the certificate file of your company and tell Node.js where it is, see [below](#the-certificate-of-your-company) |
 | "Hive has no search model yet" | Do [step 3](#3-set-the-search-model) |
+| "The model took longer than 25 seconds" on the page **Live** | Open **Search model** and tick **Turn off long thinking**, see [step 3](#3-set-the-search-model) |
 | "The knowledge base ..." on the page **Live** | Hive goes on without it and saves the answers later. Open **Knowledge base** and press **Test**, it says what is wrong |
 | "The hooks of Hive are not running" | In Codex, type `/hooks` and trust them. In Claude Code, run the command from step 5 again and restart it |
 | A failed check does not appear | Your test tool may write in a form that Hive does not know. Add a [pattern](docs/CONFIGURATION.md#the-plugins), or tell your agent to use `hive_ask` |

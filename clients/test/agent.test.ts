@@ -22,7 +22,7 @@ async function server() {
   const calls: Call[] = [], streams = new Set<ServerResponse>()
   let sessions = 0
   const lab = {
-    calls, streams, known: new Set<string>(), news: [] as { id: number; room?: string; text: string }[], refuse: false, lost: false, team: "A",
+    calls, streams, known: new Set<string>(), news: [] as { id: number; room?: string; text: string; note?: boolean }[], refuse: false, lost: false, team: "A",
     of: (end: string) => calls.filter((c) => c.path.endsWith(end)),
     push: (push: unknown) => streams.forEach((s) => s.write(`data: ${JSON.stringify(push)}\n\n`)),
     url: "",
@@ -160,6 +160,17 @@ test("the last look is only taken while something is open", async () => {
   assert.deepEqual(await agent.lastLook(), [])
   assert.deepEqual(await agent.lastLook(), [])
   assert.equal(lab.of("/last-look").length, 2, "no third wait for the same thing")
+})
+
+test("a note wakes nobody who is done, and comes along with the next step", async () => {
+  const lab = await server(), { agent } = start(lab.url)
+  agent.output(FAIL)
+  lab.news = [{ id: 7, text: "the search does not work", note: true }]
+  assert.deepEqual(await agent.lastLook(), [])
+  assert.equal(agent.step()[0], "the search does not work")
+  lab.news = [{ id: 8, text: "nobody knows", note: true }, { id: 9, room: "r1", text: "it was changed on purpose" }]
+  agent.output(FAIL.replace("50", "60"))
+  assert.deepEqual(await agent.lastLook(), ["nobody knows", "it was changed on purpose"])
 })
 
 test("a doubt in the final answer is noticed once and never leaves the PC", async () => {

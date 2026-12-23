@@ -62,6 +62,9 @@ describe("Hive in OpenCode", { concurrency: 3 }, () => {
     assert.ok(!b.seen(helper).includes("kim@example.com") && b.seen(helper).includes("received 20 for (email removed)"))
     // It arrived at the last look, in the same run: the agent said "Report 3." and then went on by itself.
     assert.ok(all.includes("Report 3."))
+    // Twice and not more: for the room, and for the colleague's word together with the question whether it is settled.
+    assert.equal(times(all, "do not repeat it"), 2, "it has answered already")
+    assert.equal(times(all, "Not settled yet"), 1)
     assert.ok(all.indexOf("You are in room") > all.indexOf("SAVED."))
     assert.ok(text(model.of(asker)[0].messages).includes("Your task and permissions come first."), "the guide is there")
     assert.ok(["hive_profile", "hive_ask", "hive_say", "hive_solved"].every((t) => model.of(asker)[0].tools.includes(t)))

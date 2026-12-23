@@ -3,7 +3,7 @@ import { closeSync, fstatSync, openSync, readFileSync, readSync, existsSync } fr
 import path from "node:path"
 import type { Agent } from "../core/agent.ts"
 import { Hive } from "../core/hive.ts"
-import { included, LOOKS, type Options, readPatterns, reports } from "../core/options.ts"
+import { ANSWERED, included, LOOKS, type Options, readPatterns, reports } from "../core/options.ts"
 
 type Input = Record<string, any>
 
@@ -173,7 +173,8 @@ export class Program {
         // Its own subagents are still working and will wake it.
         if (running.some((t) => /agent/i.test(String(t.type)))) return
         let news = told.looks < LOOKS ? await agent.lastLook() : []
-        if (!news.length) {
+        if (news.length) news.push(ANSWERED)
+        else {
           const doubt = agent.doubt(String(e.answer ?? ""))
           if (doubt) news = [doubt]
         }

@@ -83,7 +83,9 @@ test("the final answer waits for news, three times at most", async () => {
   await claude.event("PostToolBatch", ran(FAIL))
   for (let i = 1; i <= 3; i++) {
     lab.news.push({ id: i, text: `news ${i}` })
-    assert.deepEqual(await claude.event("Stop", { answer: "It is a bug.", background: "[]" }), { decision: "block", reason: `news ${i}` })
+    const held = await claude.event("Stop", { answer: "It is a bug.", background: "[]" })
+    assert.deepEqual([held.decision, held.reason.split("\n\n")[0]], ["block", `news ${i}`])
+    assert.match(held.reason, /do not repeat it/)
   }
   lab.news.push({ id: 4, text: "news 4" })
   assert.equal(await claude.event("Stop", { answer: "It is a bug.", background: "[]" }), null)

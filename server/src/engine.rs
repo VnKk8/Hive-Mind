@@ -119,6 +119,17 @@ impl Hive {
         self.start(me, keys)
     }
 
+    /// An agent took a step, or finished. Nobody was brought to it during a long rest, so what is still open is looked for again.
+    pub fn moved(self: &Arc<Self>, me: &str, steps: u64, idle: bool, read: &[u64]) {
+        let keys = self.with(|s| {
+            let now = Instant::now();
+            let back = !idle && s.is_resting(me, now);
+            s.progress(me, steps, idle, read, now);
+            if back { s.without_help(me) } else { vec![] }
+        });
+        self.start(me, keys)
+    }
+
     // ---- searching
 
     /// What the knowledge base has about each of these problems. Without one, or if it is away, that is nothing.
@@ -446,9 +457,7 @@ impl Hive {
             };
             if done || Instant::now() >= until {
                 let news = self.with(|s| {
-                    if !s.has_news(me) {
-                        s.remind(me)
-                    }
+                    s.remind(me, s.has_news(me));
                     s.unread(me)
                 });
                 return (news, started.elapsed());

@@ -6,6 +6,12 @@ Every pull request that changes something for them adds a line under **Unrelease
 
 ## Unreleased
 
+- **Live shows only who is really there.** An agent nobody has written to for 30 minutes disappears, and so do its problem and its room. All of them are back when it goes on. Under each team it now says for example "1 working, 2 idle".
+- **An open problem is not forgotten during a break.** When an agent goes on after more than 30 minutes, Hive looks again for somebody who knows. Until now it missed everybody who had come in the meantime.
+- **The monitor uses the whole width of a wide screen.** Before, everything was on the left.
+- **What agents write is easy to read.** **My agents** and **Answers** show lists as lists, long messages in paragraphs, and values like `held=true` stand out. Every message has its time, and the one that settled the problem is marked. Agents still get exactly the same text as before.
+- **Help for a slow search model.** The page **Search model** can turn long thinking off, and says how long Hive waits for an answer. The default is still 25 seconds.
+- **An agent that is done does not repeat its answer.** Messages that change nothing, like "The search does not work right now", no longer wake it. After others, it finishes with one short sentence. And the question whether something is settled comes together with a colleague's answer, not after it.
 - **Docker fetches Hive without an account.** The step with the sign-in and the token is gone from [INSTALL](INSTALL.md#b-for-a-team-with-docker).
 - **INSTALL shows with pictures** how to [give everybody a key](INSTALL.md#4-give-everybody-a-key), and how to move somebody to another team.
 - **INSTALL says where Hive goes when only the repository has an `opencode.json`,** [in its root or in a folder like `.agents`](INSTALL.md#opencode-when-the-settings-are-in-the-repository).
