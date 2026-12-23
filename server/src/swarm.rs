@@ -994,6 +994,18 @@ impl Swarm {
         }
     }
 
+    /// The question of a helper gets a room without the one it helps, so from now on it is a problem of its own.
+    fn stands_alone(&mut self, me: &str, key: &str, now: Instant) {
+        if self.trouble(me, key).is_none_or(|t| self.open_room(&t.topic).is_none()) {
+            return;
+        }
+        let troubles = &mut self.sessions.get_mut(me).expect("checked").troubles;
+        for t in troubles.iter_mut().filter(|t| t.key == key) {
+            t.topic = key.into()
+        }
+        self.open_case(me, key, true, now)
+    }
+
     /// Follows a room that became one with an older one.
     fn last_of(&self, id: &str) -> Option<usize> {
         let mut at = self.at(id);
@@ -1224,7 +1236,8 @@ impl Swarm {
             // Whoever may not be in the room of the topic gets another one, unless somebody else is new there.
             let (here, away): (Vec<Line>, Vec<Line>) = lines.into_iter().partition(|l| own_room.is_some() || self.may_come(r, l));
             if here.is_empty() && !away.is_empty() {
-                hint = None
+                hint = None;
+                self.stands_alone(me, key, now)
             }
             lines = if here.is_empty() { away } else { here }
         }
@@ -1353,15 +1366,22 @@ impl Swarm {
                 Kind::Knows => self.line(h).is_some_and(|l| !self.is_there(r, &l)),
             };
             let (here, away): (Vec<Hit>, Vec<Hit>) = hits.iter().cloned().partition(may);
-            if !away.is_empty() && !here.iter().any(new) {
-                (hits, room) = (away, None)
+            if !here.iter().any(new) {
+                if !away.is_empty() {
+                    (hits, room) = (away, None);
+                    self.stands_alone(me, key, now);
+                    self.found(me, key, &by, only_kept, now)
+                } else if trouble.question && self.rooms[r].members.len() < 2 {
+                    // The agent knows this already, and nobody is there who could hear the question.
+                    return;
+                }
             }
         }
         if room.is_none() {
             room = hits
                 .iter()
                 .filter_map(|h| match &h.kind {
-                    Kind::Stuck(k) => self.room_of(&h.card, k),
+                    Kind::Stuck(k) => self.home(&h.card, k),
                     Kind::Knows => None,
                 })
                 .find(|r| open(self, *r));
@@ -1373,6 +1393,7 @@ impl Swarm {
                 let x = &self.rooms[*r];
                 !x.closed
                     && x.askers.iter().any(|a| a == me)
+                    && (x.members.len() > 1 || !trouble.question)
                     && knows.len() == hits.len()
                     && knows.iter().all(|l| x.lines.iter().any(|y| y.from == l.from && y.text == l.text))
             });
@@ -1436,7 +1457,8 @@ impl Swarm {
                     if self.join(r, &h.card, false) {
                         let s = self.sessions.get_mut(&h.card).expect("joined");
                         let in_here = *s.rooms.entry(k.clone()).or_insert(id.clone()) == id;
-                        self.join(r, &h.card, in_here);
+                        let helps = s.troubles.iter().any(|t| t.key == *k && t.topic == id);
+                        self.join(r, &h.card, in_here && !helps);
                     }
                 }
                 Kind::Knows => {
@@ -1470,7 +1492,8 @@ impl Swarm {
                 )
             }
         }
-        for k in self.sessions[me].troubles.iter().filter(|t| t.topic == trouble.topic).map(|t| t.key.clone()).collect::<Vec<_>>() {
+        let topic = self.trouble(me, key).map(|t| t.topic.clone());
+        for k in self.sessions[me].troubles.iter().filter(|t| Some(&t.topic) == topic.as_ref()).map(|t| t.key.clone()).collect::<Vec<_>>() {
             if self.room_of(me, &k) == Some(r) {
                 self.ask_there(me, &k, r, now)
             }
@@ -1709,9 +1732,7 @@ impl Swarm {
                 continue;
             }
             let ours = self.sessions.get(&m).is_some_and(|s| s.team == team);
-            // The answer to a question of a helper. The room may be over with it, and its other messages with the room.
-            let over = settled && !self.rooms[r].askers.contains(&m);
-            self.send(&m, (!over).then(|| id.clone()), if ours { line.clone() } else { for_others.clone() }, over, [team.clone()])
+            self.tell(&m, Some(id.clone()), if ours { line.clone() } else { for_others.clone() }, [team.clone()])
         }
         self.note(if settled { "solved" } else { "message" }, Some(r), vec![team]);
         Ok(())
@@ -1892,7 +1913,9 @@ impl Swarm {
 
     /// Unread words that concern a problem of its own, or a room that has not heard from it yet. Somebody there may be waiting for its answer.
     pub fn has_news(&self, me: &str) -> bool {
-        let concerns = |r: &Room| self.listens(me, r) || (!r.work && !r.posts.iter().any(|p| p.from == me));
+        // Of a room that is over, only answers to a question of its own are left.
+        let over = |r: &Room| r.closed && r.merged.is_none();
+        let concerns = |r: &Room| over(r) || self.listens(me, r) || (!r.work && !r.posts.iter().any(|p| p.from == me));
         self.sessions
             .get(me)
             .is_some_and(|s| s.inbox.iter().filter(|m| !m.note).any(|m| m.room.as_deref().and_then(|r| self.at(r)).is_some_and(|r| concerns(&self.rooms[r]))))
@@ -1958,20 +1981,22 @@ impl Swarm {
         self.rooms[r].closed = true;
         let id = self.rooms[r].id.clone();
         // A problem that is still open may look for somebody again.
-        for s in self.sessions.values_mut() {
+        let mut waited = vec![];
+        for (who, s) in &mut self.sessions {
             s.rooms.retain(|_, x| *x != id);
-            // What a helper asked about it is over with it.
-            for t in s.troubles.iter_mut().filter(|t| t.topic == id && !s.rooms.contains_key(&t.key)) {
-                t.solved = true
+            // What a helper asked about it is over with it. It still reads what was said, because the answer may be in it.
+            for t in s.troubles.iter_mut().filter(|t| t.topic == id && !t.solved) {
+                t.solved = true;
+                waited.push(who.clone())
             }
         }
-        self.drop_messages(|m| m.room.as_deref() == Some(&id));
+        self.drop_messages(|who, m| m.room.as_deref() == Some(&id) && !waited.contains(who));
         self.note("room closed", Some(r), self.rooms[r].teams.iter().cloned().collect());
     }
 
-    fn drop_messages(&mut self, which: impl Fn(&Message) -> bool) {
+    fn drop_messages(&mut self, which: impl Fn(&String, &Message) -> bool) {
         for (id, s) in &mut self.sessions {
-            let ids: Vec<u64> = s.inbox.iter().filter(|m| which(m)).map(|m| m.id).collect();
+            let ids: Vec<u64> = s.inbox.iter().filter(|m| which(id, m)).map(|m| m.id).collect();
             if ids.is_empty() {
                 continue;
             }
@@ -2056,7 +2081,7 @@ impl Swarm {
             .values()
             .flat_map(|s| s.inbox.iter().filter(|m| m.from.iter().any(|t| !people.read().unwrap().may_meet(&s.team, t))).map(|m| m.id))
             .collect();
-        self.drop_messages(|m| stop.contains(&m.id));
+        self.drop_messages(|_, m| stop.contains(&m.id));
         self.close_finished_rooms(now);
     }
 
