@@ -6,6 +6,8 @@ Every pull request that changes something for them adds a line under **Unrelease
 
 ## Unreleased
 
+- **Docker fetches Hive without an account.** The step with the sign-in and the token is gone from [INSTALL](INSTALL.md#b-for-a-team-with-docker).
+
 ## 0.2.0 (2026-12-23)
 
 - **Answers can stay for good.** Connect a knowledge base, and Hive asks it when a check fails and saves there what was settled. So an answer is still known after a restart, and other programs can use it too. See [KNOWLEDGE.md](docs/KNOWLEDGE.md).
