@@ -49,7 +49,7 @@ test("whoever asks an agent that has finished gets an answer, and its person see
 
 test("late help that changes the report reaches the person as one quiet line", async () => {
   const lab = await server()
-  const { agent, told, said } = finished(lab.url, ['{"say":[],"solved":[{"room":"r1","answer":"The fee is 20 since May."}],"tell":"fee is 50: the service is right, the check is outdated."}'])
+  const { agent, prompts, told, said } = finished(lab.url, ['{"say":[],"solved":[{"room":"r1","answer":"The fee is 20 since May."}],"tell":"fee is 50: the service is right, the check is outdated."}', '{"say":[]}'])
   lab.drops = [6]
   agent.output(FAIL)
   agent.idle()
@@ -59,6 +59,9 @@ test("late help that changes the report reaches the person as one quiet line", a
   assert.match(told[0].text, /the fee is 20 since May/)
   assert.deepEqual(lab.of("/tools/hive_solved").map((c) => c.body), [{ room: "r1", answer: "The fee is 20 since May." }])
   await until(() => seen(lab).includes(6), "read")
+  await said(lab, { id: 7, room: "r1", text: "[Hive, room r1] C team: same here", own: true })
+  await until(() => prompts.length === 2, "a second look")
+  assert.match(prompts[1], /You told your user: "fee is 50: the service is right/, "nobody is told twice")
   assert.ok(!agent.step().join().includes("since May"), "the note has everything")
 })
 

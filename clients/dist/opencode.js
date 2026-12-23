@@ -521,7 +521,7 @@ Your whole reply is one JSON object, nothing before or after it:
 
 "say": what a colleague needs from you and does not have yet: the answer to a question, or the fact from your material that may explain what they see, with its exact values and limits. Say only what you really know from your work, and what you checked apart from what you only read. No thanks, no agreement, no offers, nothing that was said already. If you have nothing to add, leave the list empty: that is the normal case.
 "solved": only if the new messages settle a problem of your own that was still open: what the answer is and what it rests on.
-"tell": ${own ? 'only if the new messages change something you reported to your user, or settle something you left open. Then one or two short sentences for your user, in the language of your report: which check, what is right now, and why. In every other case "".' : 'always "", because these messages are not about your own problem.'}`;
+"tell": ${own ? 'only if your user has to know now that your report is wrong: a verdict in it changes, or something you left open is settled. Then one or two short sentences for your user, in the language of your report: which check, what is right now, and why. If your verdict stays as it is, or if your user knows it already, "": a better explanation alone is no reason to disturb somebody.' : 'always "", because these messages are not about your own problem.'}`;
 }
 function read(text2) {
   const from = text2.indexOf("{"), to = text2.lastIndexOf("}");
@@ -906,6 +906,7 @@ ${this.#spoke.join("\n")}` : "";
 ${own.map((m) => m.text).join("\n\n")}${said}`, answer.tell);
             this.#inbox = this.#inbox.filter((m) => !own.includes(m));
             this.#spoke = [];
+            this.#aside.push(`You told your user: "${answer.tell}"`);
           }
         }
         this.#read.push(...news.map((m) => m.id));

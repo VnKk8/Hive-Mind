@@ -308,6 +308,7 @@ export class Agent {
             await quiet.notify(`[Hive] This arrived after you had finished. Your user has already seen this line about it: "${answer.tell}"\n\n${own.map((m) => m.text).join("\n\n")}${said}`, answer.tell)
             this.#inbox = this.#inbox.filter((m) => !own.includes(m))
             this.#spoke = []
+            this.#aside.push(`You told your user: "${answer.tell}"`)
           }
         }
         // Also without an answer: then at least nobody waits for one.
