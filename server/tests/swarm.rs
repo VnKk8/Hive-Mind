@@ -20,6 +20,8 @@ struct Script {
     slow: Duration,
     broken: bool,
     asked: Mutex<Vec<(Look, usize)>>,
+    /// Every question that was held against the open problems, and these.
+    held: Mutex<Vec<(String, Vec<String>)>>,
 }
 
 impl Search for Script {
@@ -30,6 +32,17 @@ impl Search for Script {
         Box::pin(async move {
             tokio::time::sleep(self.slow).await;
             Ok(same)
+        })
+    }
+
+    /// The same word after "about:".
+    fn same_problem<'a>(&'a self, question: &'a str, open: &'a [String]) -> BoxFuture<'a, Result<Option<usize>, Problem>> {
+        self.held.lock().unwrap().push((question.into(), open.to_vec()));
+        let on = |t: &str| t.split_once("about:").map(|x| x.1.split_whitespace().next().unwrap_or_default().to_string());
+        let at = on(question).and_then(|q| open.iter().position(|o| on(o).as_ref() == Some(&q)));
+        Box::pin(async move {
+            tokio::time::sleep(self.slow).await;
+            if self.broken { Err(Problem::Failed("down".into())) } else { Ok(at) }
         })
     }
 
@@ -953,4 +966,237 @@ async fn whoever_waits_still_hears_that_somebody_needs_it() {
     };
     let ((news, took), ()) = tokio::join!(look, ask);
     assert!(took < Duration::from_millis(1000) && news.iter().any(|m| m.text.contains("thought of you")), "{took:?} {news:?}");
+}
+
+// ---- one problem, one room
+
+impl Lab {
+    async fn ask(&self, id: &String, text: &str) {
+        has(&self.tool(id, "hive_ask", json!({ "text": text })), &["SENT."]);
+        self.quiet(&[id]).await
+    }
+    /// The rooms that people see, and the problems of the last 24 hours.
+    fn rooms(&self) -> (Vec<String>, u64) {
+        let all = self.hive.with(|s| s.overview(None, "", Instant::now()));
+        let mut ids: Vec<String> = all["rooms"].as_array().unwrap().iter().map(|r| r["id"].as_str().unwrap().into()).collect();
+        ids.sort();
+        (ids, all["results"]["problems"].as_u64().unwrap())
+    }
+    fn problems(&self, person: &str) -> Vec<(String, String)> {
+        let all = self.hive.with(|s| s.mine(person));
+        all["agents"][0]["problems"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| (p["state"].as_str().unwrap().into(), p["room"].as_str().unwrap_or("-").into()))
+            .collect()
+    }
+}
+fn two(state: &str, room: &str) -> Vec<(String, String)> {
+    vec![(state.into(), room.into()); 2]
+}
+
+#[tokio::test]
+async fn a_question_about_a_check_goes_into_the_room_of_that_check() {
+    let l = lab(Script { rules: vec![("lock", "lock rule", true), ("door", "door rule", true)], ..Script::default() });
+    let (a, b) = (l.join("A", &["own"]), l.join("B", &["the lock rule", "the door rule"]));
+    l.fail(&a, "closing time", "lock about:closing expected 20, received 21");
+    l.quiet(&[&a]).await;
+    l.read(&a, 2);
+    l.read(&b, 2);
+    // Another line of the same colleague fits the question, so Hive cannot tell by the lines that it is the same matter.
+    l.ask(&a, "Why does the door close at 21? about:closing").await;
+    assert_eq!(l.rooms(), (vec!["r1".into()], 1), "one problem, one room");
+    let to_b = l.read(&b, 3);
+    has(&to_b, &["[Hive, room r1] an agent of the A team (project-A): Why does the door close at 21?"]);
+    assert_eq!(to_b.matches("[Hive").count(), 1, "said once: {to_b}");
+    has(&l.read(&a, 3), &["Your question belongs to room r1, so it was asked there.", "[Hive, room r1] More that may explain", "the door rule"]);
+    assert_eq!(l.problems("pA"), two("room", "r1"));
+    let live = l.hive.with(|s| s.overview(None, "", Instant::now()));
+    assert_eq!((live["problems"].as_array().unwrap().len(), &live["teams"][0]["open"]), (1, &json!(1)), "people see one problem as well");
+    // One answer settles both, and the room is over.
+    has(&l.tool(&a, "hive_solved", json!({ "room": "r1", "answer": "The hours changed." })), &["SENT."]);
+    assert_eq!(l.problems("pA"), two("settled", "-"));
+    // What comes later is a new problem with a room of its own.
+    l.ask(&a, "Is the lock right again? about:closing").await;
+    assert_eq!(l.rooms(), (vec!["r1".into(), "r2".into()], 2));
+}
+
+#[tokio::test]
+async fn whoever_is_found_for_the_question_joins_the_room_and_reads_what_was_said() {
+    let l = lab(Script { rules: vec![("lock", "lock rule", true), ("door", "door rule", true)], ..Script::default() });
+    let (a, b, c) = (l.join("A", &["own"]), l.join("B", &["the lock rule"]), l.join("C", &["the door rule"]));
+    l.fail(&a, "closing time", "lock about:closing");
+    l.quiet(&[&a]).await;
+    l.tool(&b, "hive_say", json!({ "room": "r1", "text": "Closed at 20 since Monday" }));
+    l.read(&b, 2);
+    l.ask(&a, "Who changed the door? about:closing").await;
+    assert_eq!(l.rooms(), (vec!["r1".into()], 1));
+    has(
+        &l.inbox(&c),
+        &["You are in room r1 with", "closing time: lock", "\"the door rule\"", "Said so far:", "Closed at 20 since Monday", "Who changed the door?"],
+    );
+    l.tool(&c, "hive_say", json!({ "room": "r1", "text": "The office did" }));
+    has(&l.inbox(&a), &["The office did"]);
+    has(&l.inbox(&b), &["The office did"]);
+}
+
+#[tokio::test]
+async fn a_question_about_something_else_gets_its_own_room() {
+    let l = lab(Script { rules: vec![("lock", "lock rule", true), ("door", "door rule", true)], ..Script::default() });
+    let (a, b) = (l.join("A", &["own"]), l.join("B", &["the lock rule", "the door rule"]));
+    l.fail(&a, "closing time", "lock about:closing");
+    l.quiet(&[&a]).await;
+    l.ask(&a, "Which colour has the door? about:colour").await;
+    assert_eq!(l.rooms(), (vec!["r1".into(), "r2".into()], 2));
+    has(&l.inbox(&b), &["You are in room r1", "You are in room r2"]);
+    // With nothing open there is nothing to hold a question against.
+    l.ask(&b, "Anybody else? about:closing").await;
+    let held = l.script.held.lock().unwrap().clone();
+    assert_eq!(held[0], ("Which colour has the door? about:colour".into(), vec!["closing time: lock about:closing".to_string()]));
+}
+
+#[tokio::test]
+async fn a_question_for_which_nobody_new_is_found_stays_in_the_room() {
+    let l = lab(Script { rules: vec![("lock", "lock rule", true)], ..Script::default() });
+    let (a, b) = (l.join("A", &["own"]), l.join("B", &["the lock rule"]));
+    l.fail(&a, "closing time", "lock about:closing");
+    l.quiet(&[&a]).await;
+    l.read(&a, 2);
+    l.read(&b, 2);
+    l.ask(&a, "Which hour is right? about:closing").await;
+    assert_eq!((l.rooms(), l.problems("pA")), ((vec!["r1".into()], 1), two("room", "r1")));
+    has(&l.inbox(&b), &["Which hour is right?"]);
+    let to_a = l.inbox(&a);
+    assert!(to_a.contains("so it was asked there") && !to_a.contains("Nobody online"), "{to_a}");
+}
+
+#[tokio::test]
+async fn a_check_without_help_comes_along_into_the_room_of_its_question() {
+    let l = lab(Script { rules: vec![("door", "door rule", true), ("lock", "lock rule", true)], ..Script::default() });
+    let (a, b, c) = (l.join("A", &["own"]), l.join("B", &["the door rule"]), l.join("C", &["maps"]));
+    l.fail(&a, "closing time", "lock about:closing");
+    l.quiet(&[&a]).await;
+    has(&l.read(&a, 2), &["Nobody found yet for: closing time"]);
+    l.ask(&a, "Why does the door close at 21? about:closing").await;
+    assert_eq!((l.rooms(), l.problems("pA")), ((vec!["r1".into()], 1), two("room", "r1")));
+    has(&l.read(&a, 3), &["You are in room r1 with an agent of the B team", "your failing check \"closing time\"", "your question"]);
+    l.read(&b, 2);
+    // Somebody learns what explains the check itself: the same room.
+    l.tool(&c, "hive_profile", json!({ "working_on": "maps", "learned": ["maps", "the lock rule"] }));
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    assert_eq!(l.rooms().0, vec!["r1".to_string()]);
+    has(&l.inbox(&c), &["You are in room r1"]);
+}
+
+#[tokio::test]
+async fn the_same_question_twice_is_one_room() {
+    let l = lab(Script { rules: vec![("door", "door rule", true), ("lock", "lock rule", true)], slow: Duration::from_millis(20), ..Script::default() });
+    let (a, b, c) = (l.join("A", &["own"]), l.join("B", &["the door rule"]), l.join("C", &["the lock rule"]));
+    // Both are searched for at the same time.
+    for text in ["Why does the door close at 21? about:closing", "Who knows the lock? about:closing"] {
+        l.tool(&a, "hive_ask", json!({ "text": text }));
+    }
+    l.quiet(&[&a]).await;
+    assert_eq!((l.rooms(), l.problems("pA")), ((vec!["r1".into()], 1), two("room", "r1")));
+    for id in [&b, &c] {
+        has(&l.inbox(id), &["You are in room r1", "Why does the door close at 21?", "Who knows the lock?"])
+    }
+}
+
+#[tokio::test]
+async fn whoever_may_not_meet_the_others_in_the_room_gets_another_one() {
+    let l = lab(Script { rules: vec![("lock", "lock rule", true), ("door", "door rule", true)], ..Script::default() });
+    l.hive.people.write().unwrap().set_meets("B", Some(["A".to_string()].into())).unwrap();
+    let (a, b, c) = (l.join("A", &["own"]), l.join("B", &["the lock rule"]), l.join("C", &["the door rule"]));
+    l.fail(&a, "closing time", "lock about:closing");
+    l.quiet(&[&a]).await;
+    l.ask(&a, "Who changed the door? about:closing").await;
+    assert_eq!(l.rooms().0, vec!["r1".to_string(), "r2".to_string()]);
+    has(&l.inbox(&c), &["You are in room r2 with an agent of the A team", "Who changed the door?"]);
+    assert!(!l.inbox(&c).contains("lock rule") && !l.inbox(&b).contains("door rule"));
+}
+
+#[tokio::test]
+async fn a_known_colleague_does_not_stand_in_the_way_of_one_it_may_not_meet() {
+    for sure in [true, false] {
+        // The question finds l.
+        let l = lab(Script { rules: vec![("one", "lock rule", sure), ("two", "rule", sure)], ..Script::default() });
+        l.hive.people.write().unwrap().set_meets("B", Some(["A".to_string()].into())).unwrap();
+        let (a, b, c) = (l.join("A", &["own"]), l.join("B", &["the lock rule"]), l.join("C", &["the door rule"]));
+        l.fail(&a, "closing time", "one about:closing");
+        l.quiet(&[&a]).await;
+        l.tool(&a, "hive_say", json!({ "room": "r1", "text": "Does it reach us?" }));
+        l.read(&a, 2);
+        l.ask(&a, "Who else knows of two? about:closing").await;
+        has(&l.inbox(&a), &["r2", "the door rule"]);
+        if !sure {
+            l.tool(&a, "hive_say", json!({ "room": "r2", "text": "And you?" }));
+        }
+        has(&l.inbox(&c), &["You are in room r2 with an agent of the A team"]);
+        assert!(!l.inbox(&c).contains("lock rule") && !l.inbox(&b).contains("room r2"));
+        // The next question finds both once more. There are rooms for that already.
+        l.ask(&a, "Really nobody else for two? about:closing").await;
+        assert_eq!(l.rooms().0, vec!["r1".to_string(), "r2".to_string()]);
+    }
+}
+
+#[tokio::test]
+async fn a_question_that_is_still_searched_for_is_settled_with_its_room() {
+    let l = lab(Script { rules: vec![("lock", "lock rule", true), ("door", "door rule", true)], slow: Duration::from_millis(60), ..Script::default() });
+    let (a, _b, c) = (l.join("A", &["own"]), l.join("B", &["the lock rule"]), l.join("C", &["the door rule"]));
+    l.fail(&a, "closing time", "lock about:closing");
+    l.quiet(&[&a]).await;
+    l.tool(&a, "hive_ask", json!({ "text": "Who changed the door? about:closing" }));
+    // The first look is over and the second one still runs.
+    tokio::time::sleep(Duration::from_millis(90)).await;
+    has(&l.tool(&a, "hive_solved", json!({ "room": "r1", "answer": "The hours changed." })), &["SENT."]);
+    l.quiet(&[&a]).await;
+    assert_eq!((l.rooms().0, l.problems("pA")), (vec!["r1".to_string()], two("settled", "-")));
+    assert_eq!(l.inbox(&c), "");
+}
+
+#[tokio::test]
+async fn somebody_who_helps_asks_in_the_room_it_was_brought_into() {
+    let l = lab(Script { rules: vec![("lock", "lock rule", true), ("value", "own value", true)], ..Script::default() });
+    let (a, b) = (l.join("A", &["my own value is 21"]), l.join("B", &["the lock rule"]));
+    l.fail(&a, "closing time", "lock about:closing");
+    l.quiet(&[&a]).await;
+    l.read(&a, 2);
+    l.ask(&b, "Which value do you see? about:closing").await;
+    assert_eq!(l.rooms(), (vec!["r1".into()], 1));
+    has(&l.inbox(&a), &["[Hive, room r1] an agent of the B team (project-B): Which value do you see?"]);
+}
+
+#[tokio::test]
+async fn a_possible_link_and_a_question_about_the_same_check_share_a_room() {
+    let l = lab(Script { rules: vec![("lock", "lock rule", false), ("door", "door rule", true), ("paint", "paint rule", false)], ..Script::default() });
+    let (a, b, c, d) = (l.join("A", &["own"]), l.join("B", &["the lock rule"]), l.join("C", &["the door rule"]), l.join("D", &["the paint rule"]));
+    l.fail(&a, "closing time", "lock about:closing");
+    l.quiet(&[&a]).await;
+    has(&l.read(&a, 2), &["Only possible links", "the lock rule"]);
+    assert_eq!(l.inbox(&b), "", "only a hint, so it is left alone");
+    // The question is about that check, so it is the word that brings the possible helper in.
+    l.ask(&a, "Who changed the door? about:closing").await;
+    assert_eq!(l.rooms(), (vec!["r1".into()], 1));
+    for id in [&b, &c] {
+        has(&l.inbox(id), &["You are in room r1"]);
+        assert_eq!(l.inbox(id).matches("Who changed the door?").count(), 1, "nobody reads the same words twice: {}", l.inbox(id))
+    }
+    // Another possible link is shown there too, and the agent decides itself about it.
+    l.read(&a, 3);
+    l.ask(&a, "Was it the paint? about:closing").await;
+    has(&l.inbox(&a), &["[Hive, room r1] Another possible link for your question \"Was it the paint? about:closing\"", "the paint rule"]);
+    assert_eq!((l.rooms().0, l.inbox(&d)), (vec!["r1".to_string()], String::new()));
+}
+
+#[tokio::test]
+async fn without_the_search_a_question_still_gets_through() {
+    let l = lab(Script { rules: vec![("lock", "lock rule", true)], broken: true, ..Script::default() });
+    let a = l.join("A", &["own"]);
+    let _b = l.join("B", &["the lock rule"]);
+    l.fail(&a, "closing time", "lock about:closing");
+    l.ask(&a, "Why? about:closing").await;
+    has(&l.inbox(&a), &["The search does not work right now"]);
+    assert_eq!(l.problems("pA").len(), 2);
 }

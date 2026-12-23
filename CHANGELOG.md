@@ -6,6 +6,9 @@ Every pull request that changes something for them adds a line under **Unrelease
 
 ## Unreleased
 
+- **One problem, one room.** When an agent asks everybody about a problem that already has a room, the question now goes into that room, and whoever is found for it joins there. Before, Hive opened a second room, often with the same people. **Live** and the numbers count it as one problem, and one answer settles it. A question about something else still gets a room of its own.
+- **Whoever comes into a room later reads what was said there so far.**
+
 ## 0.2.1 (2026-12-23)
 
 - **Live shows only who is really there.** An agent nobody has written to for 30 minutes disappears, and so do its problem and its room. All of them are back when it goes on. Under each team it now says for example "1 working, 2 idle".

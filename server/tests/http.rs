@@ -44,7 +44,11 @@ async fn model() -> (SocketAddr, Seen) {
 }
 
 /// The keys of all lines with "rule" and of all problems, taken from the question itself. Everybody who works on refunds does the same.
+/// A question with the word "again" is about the first open problem.
 fn answer(prompt: &str) -> Value {
+    if prompt.starts_with("An agent has these problems open") {
+        return json!({ "answer": { "closest": "", "asked": "", "case": "", "number": u8::from(prompt.contains("again")) } });
+    }
     if prompt.starts_with("Agents at work") {
         let same: Vec<_> = prompt.lines().filter(|l| l.contains("refund")).filter_map(|l| l.strip_prefix('[')?.split_once(']')).map(|l| l.0).collect();
         return json!({ "close": {}, "same": same });
@@ -178,6 +182,22 @@ async fn a_question_travels_to_a_colleague_and_back() {
     let calls = l.seen.lock().unwrap();
     assert_eq!(calls[0].0["authorization"], "Bearer key-1");
     assert_eq!(calls[0].1["model"], "small");
+}
+
+#[tokio::test]
+async fn a_question_about_an_open_problem_travels_into_its_room() {
+    let l = lab(true).await;
+    let (a, b) = (l.open("ann").await, l.open("ben").await);
+    l.post("ben", &format!("/v1/sessions/{b}/tools/hive_profile"), json!({ "working_on": "fees", "learned": ["the fee rule is 20"] })).await;
+    l.post("ann", &format!("/v1/sessions/{a}/problems"), json!({ "problems": [{ "name": "fee", "text": "expected 50, received 20" }] })).await;
+    l.hear("ann", "the fee rule is 20").await;
+    let text = "Who changed the fee, again?";
+    assert!(l.post("ann", &format!("/v1/sessions/{a}/tools/hive_ask"), json!({ "text": text })).await.1["text"].as_str().unwrap().starts_with("SENT."));
+    let heard = l.hear("ben", text).await;
+    assert!(heard.iter().any(|m| m["room"] == "r1" && m["text"].as_str().unwrap().contains(text)), "{heard:?}");
+    let calls = l.seen.lock().unwrap();
+    let held = calls.iter().map(|c| c.1["messages"][1]["content"].as_str().unwrap()).find(|p| p.starts_with("An agent has these problems open")).unwrap();
+    assert!(held.contains("1. fee: expected 50, received 20") && held.contains("Who changed the fee, again?"), "{held}");
 }
 
 #[tokio::test]

@@ -65,6 +65,11 @@ pub trait Search: Send + Sync {
         Box::pin(async { Ok(Verdict::New) })
     }
 
+    /// Which of the problems that an agent has open already a new question of it is about. The number is the place in the list.
+    fn same_problem<'a>(&'a self, _question: &'a str, _open: &'a [String]) -> BoxFuture<'a, Result<Option<usize>, Problem>> {
+        Box::pin(async { Ok(None) })
+    }
+
     /// Every asker against every card, in one question.
     fn fits<'a>(&'a self, askers: &'a [Asker], cards: &'a [Card], look: Look, urgent: bool) -> BoxFuture<'a, Result<Hits, Problem>>;
 
@@ -253,7 +258,42 @@ fn read_verdict(answer: &Value, known: usize) -> Verdict {
     }
 }
 
+const SAME: &str =
+    "You sort the questions of an agent. Your whole reply is one JSON object, nothing before or after it. Inside its texts use no quotation marks.";
+
+pub fn same_question(question: &str, open: &[String]) -> String {
+    let list: Vec<_> = open.iter().enumerate().map(|(i, o)| format!("{}. {o}", i + 1)).collect();
+    format!(
+        r#"An agent has these problems open, and talks about each of them with colleagues in a room of its own:
+{}
+
+Now it asks everybody:
+{question}
+
+Does the question belong in one of these rooms?
+- It belongs there if it is about the very thing that goes wrong or is unclear there: whoever answers the question also explains that problem. It may use other words, add values that were tried since, or only ask whether one possible reason for it is true.
+- It does not belong there if it is about something else on the same service, page or team, or if it tells of a second thing that goes wrong as well: other orders, products or people with a wrong value of their own. The same subject is not enough, and neither is a common reason that you can only guess.
+If it asks about several things and one of them is there, it belongs there. When in doubt, it belongs to none.
+
+Reply with only JSON. First, with at most 12 words each: what goes wrong or is unclear in the problem that comes closest, what the question wants to know, and whether that is the same case or a second one. Then the number, from 1 to {} as in the list above, or 0 if it belongs to none: {{"answer": {{"closest": "", "asked": "", "case": "", "number": 0}}}}"#,
+        list.join("\n"),
+        open.len()
+    )
+}
+
+fn read_same(answer: &Value, open: usize) -> Option<usize> {
+    let n = &answer["answer"]["number"];
+    n.as_u64().or_else(|| n.as_str()?.trim().parse().ok()).map(|n| n as usize).filter(|n| (1..=open).contains(n)).map(|n| n - 1)
+}
+
 impl Search for Client {
+    fn same_problem<'a>(&'a self, question: &'a str, open: &'a [String]) -> BoxFuture<'a, Result<Option<usize>, Problem>> {
+        Box::pin(async move {
+            let answer = self.ask(SAME, &same_question(question, open), Look::Quick, true, "answer").await?;
+            Ok(read_same(&answer, open.len()))
+        })
+    }
+
     fn compare<'a>(&'a self, new: &'a str, known: &'a [String]) -> BoxFuture<'a, Result<Verdict, Problem>> {
         Box::pin(async move {
             let answer = self.ask(COMPARE, &compare_question(new, known), Look::Thorough, false, "answer").await?;
@@ -393,6 +433,19 @@ mod tests {
             json!("same"),
         ] {
             assert_eq!(read(v), Verdict::New);
+        }
+    }
+
+    #[test]
+    fn a_question_belongs_only_to_a_problem_that_is_there() {
+        let q = same_question("Why is it open?", &["lock-20: closed at 20".into(), "maps".into()]);
+        for part in ["1. lock-20: closed at 20\n2. maps", "asks everybody:\nWhy is it open?", "from 1 to 2"] {
+            assert!(q.contains(part), "{part}\n{q}");
+        }
+        let read = |v: Value| read_same(&json!({ "answer": { "number": v } }), 2);
+        assert_eq!((read(json!(1)), read(json!("2"))), (Some(0), Some(1)));
+        for v in [json!(0), json!(3), json!(20), json!(-1), json!(null), json!("none"), json!([1])] {
+            assert_eq!(read(v), None);
         }
     }
 
