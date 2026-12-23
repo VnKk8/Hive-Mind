@@ -127,6 +127,24 @@ describe("Hive in OpenCode", { concurrency: 3 }, () => {
     assert.ok(next.indexOf("the wind rule is new") < next.lastIndexOf("Go on"), "before the question of its person")
   })
 
+  test("the person never waits for Hive: a new prompt is read at once, and a stopped agent stays stopped", async () => {
+    const [a, b, c] = await Promise.all([pc("ann"), pc("ben"), pc("cat")])
+    const helper = await b.start("tides", "Test the tides", (n) => (n === 1 ? profile("the tide rule is new") : say("Finished.")))
+    await until(() => model.of(helper).length === 2, 20_000, "helper")
+    const script = (n) => [profile("own"), failing("tide is low", "a slow search")][n - 1] ?? say(`Report ${n}.`)
+    const [goes, stops] = await Promise.all([a.start("harbour", "Test the harbour", script), c.start("beach", "Test the beach", script)])
+    await until(() => model.of(goes).length === 3 && model.of(stops).length === 3, 20_000, "two reports")
+    await sleep(700)
+    const from = Date.now()
+    await Promise.all([a.prompt(goes, "My next question"), c.api("POST", `/api/session/${stops}/interrupt`, {})])
+    await until(() => a.seen(goes).includes("My next question"), 20_000, () => a.output().slice(-800))
+    assert.ok(Date.now() - from < 2500, `read after ${Date.now() - from} ms`)
+    await sleep(7500)
+    assert.equal(model.of(stops).length, 3, "Hive does not start it again")
+    await c.prompt(stops, "Go on")
+    await until(() => c.seen(stops).includes("the tide rule is new"), 20_000, () => c.seen(stops).slice(-1500))
+  })
+
   test("two teammates on the same work meet before anything fails, and a bug found by eye is looked up before it is filed", async () => {
     const [g, h] = await Promise.all([pc("gus", { plugins: { tickets: TICKETS } }), pc("hal")])
     const start = (on, ...learned) => call("hive_profile", { working_on: on, learned }), met = "You seem to be working on the same thing"

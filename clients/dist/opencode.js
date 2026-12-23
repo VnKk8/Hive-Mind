@@ -73,8 +73,8 @@ var Connection = class {
     }
     return response;
   }
-  async call(method, path4, body, seconds = 10) {
-    const signal = AbortSignal.any([this.#stop.signal, AbortSignal.timeout(seconds * 1e3)]);
+  async call(method, path4, body, seconds = 10, end) {
+    const signal = AbortSignal.any([this.#stop.signal, AbortSignal.timeout(seconds * 1e3), ...end ? [end] : []]);
     const response = await this.#fetch(path4, { method, signal, headers: body === void 0 ? {} : { "content-type": "application/json" }, body: body === void 0 ? void 0 : JSON.stringify(body) });
     const answer = response.status === 204 ? {} : await response.json().catch(() => ({}));
     if (response.status === 404 && answer.error === "unknown_session") throw new Unknown();
@@ -667,6 +667,7 @@ var Agent = class {
   #doubted = false;
   /** Something new to wait for since the last look. */
   #waiting = false;
+  #leaving;
   #introduced = 0;
   #closed = false;
   #idle = false;
@@ -705,11 +706,11 @@ var Agent = class {
       throw error;
     });
   }
-  async #call(path4, body, seconds) {
+  async #call(path4, body, seconds, end) {
     for (let again = false; ; again = true) {
       const session = await this.join();
       try {
-        return await this.#hive.call("POST", `/v1/sessions/${session}${path4}`, body, seconds);
+        return await this.#hive.call("POST", `/v1/sessions/${session}${path4}`, body, seconds, end);
       } catch (error) {
         if (!(error instanceof Unknown) || again) throw error;
         if (this.#session === session) this.#leave();
@@ -833,19 +834,27 @@ ${this.#spoke.splice(0).join("\n")}`);
     }
     return texts;
   }
-  /** The agent wants to finish or to report a bug: what is new, and is help still on the way? Waits at most 45 seconds, and only if it is worth it. */
+  /** The agent wants to finish or to report a bug: what is new, and is help still on the way? Waits at most 45 seconds, and only if it is worth it.
+   *  Undefined: its person did not want to wait. Then nothing may start the agent. */
   async lastLook() {
-    await this.#look();
+    const leaving = this.#leaving = new AbortController();
+    await this.#look(leaving.signal);
+    if (leaving.signal.aborted) return;
     return this.#inbox.some((m) => this.#matters(m)) ? this.#take() : [];
   }
-  async #look() {
+  /** The person has written something or has stopped the agent. Nobody waits for Hive then. */
+  release() {
+    this.#leaving?.abort();
+  }
+  async #look(end) {
     if (!this.#waiting) return;
     try {
       if (this.#read.length) await this.#progress();
-      const { messages } = await this.#call("/last-look", {}, 60);
+      const { messages } = await this.#call("/last-look", {}, 60, end);
       for (const m of messages) this.receive({ type: "message", session: this.#session, ...m });
       if (!messages.length) this.#waiting = false;
     } catch (error) {
+      if (end?.aborted) return;
       this.#waiting = false;
       this.#options.log?.(String(error?.message ?? error));
     }
@@ -1174,8 +1183,9 @@ var run = async (ctx) => {
     }
   };
   await ctx.session.hook("prompt", safely(async (event) => {
-    const { id } = await agentOf(event.sessionID);
+    const { id, agent } = await agentOf(event.sessionID);
     looks.delete(id);
+    if (id === event.sessionID) agent.release();
   }));
   for (const kind of ["context", "generate"])
     await ctx.session.hook(kind, safely((event) => void event.system.push({ type: "text", text: `# Hive
@@ -1211,6 +1221,7 @@ ${news.join("\n\n")}`);
     if (event.background.some((b) => b.sessionID === id && b.kind === "subagent")) return;
     const n = looks.get(id) ?? 0;
     let news = n < LOOKS ? await agent.lastLook() : [];
+    if (!news) return;
     if (news.length) news.push(ANSWERED);
     else {
       const last = (await ctx.session.context({ sessionID: event.sessionID })).findLast((m) => m.type === "assistant");
@@ -1236,8 +1247,13 @@ ${news.join("\n\n")}`);
   });
   const gone = new AbortController();
   void (async () => {
-    for await (const event of ctx.event.subscribe({ types: ["session.deleted"], signal: gone.signal })) {
+    for await (const event of ctx.event.subscribe({ types: ["session.deleted", "session.execution.interrupted", "session.execution.failed"], signal: gone.signal })) {
       const id = event.data.sessionID;
+      if (event.type !== "session.deleted") {
+        hive.known(id)?.release();
+        hive.known(id)?.idle();
+        continue;
+      }
       if (hive.known(id)) hive.remove(id);
       for (const map of [roots, voices, looks]) map.delete(id);
     }

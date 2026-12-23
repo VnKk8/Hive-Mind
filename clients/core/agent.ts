@@ -39,6 +39,7 @@ export class Agent {
   #doubted = false
   /** Something new to wait for since the last look. */
   #waiting = false
+  #leaving: AbortController | undefined
   #introduced = 0
   #closed = false
   #idle = false
@@ -84,11 +85,11 @@ export class Agent {
     }))
   }
 
-  async #call(path: string, body?: unknown, seconds?: number): Promise<Record<string, any>> {
+  async #call(path: string, body?: unknown, seconds?: number, end?: AbortSignal): Promise<Record<string, any>> {
     for (let again = false; ; again = true) {
       const session = await this.join()
       try {
-        return await this.#hive.call("POST", `/v1/sessions/${session}${path}`, body, seconds)
+        return await this.#hive.call("POST", `/v1/sessions/${session}${path}`, body, seconds, end)
       } catch (error) {
         if (!(error instanceof Unknown) || again) throw error
         if (this.#session === session) this.#leave()
@@ -229,22 +230,31 @@ export class Agent {
     return texts
   }
 
-  /** The agent wants to finish or to report a bug: what is new, and is help still on the way? Waits at most 45 seconds, and only if it is worth it. */
-  async lastLook(): Promise<string[]> {
-    await this.#look()
+  /** The agent wants to finish or to report a bug: what is new, and is help still on the way? Waits at most 45 seconds, and only if it is worth it.
+   *  Undefined: its person did not want to wait. Then nothing may start the agent. */
+  async lastLook(): Promise<string[] | undefined> {
+    const leaving = (this.#leaving = new AbortController())
+    await this.#look(leaving.signal)
+    if (leaving.signal.aborted) return
     // Notes alone are no reason to go on. They come along with the next step.
     return this.#inbox.some((m) => this.#matters(m)) ? this.#take() : []
   }
 
-  async #look() {
+  /** The person has written something or has stopped the agent. Nobody waits for Hive then. */
+  release() {
+    this.#leaving?.abort()
+  }
+
+  async #look(end?: AbortSignal) {
     if (!this.#waiting) return
     try {
       if (this.#read.length) await this.#progress()
-      const { messages } = await this.#call("/last-look", {}, 60)
+      const { messages } = await this.#call("/last-look", {}, 60, end)
       for (const m of messages as Message[]) this.receive({ type: "message", session: this.#session!, ...m })
       // After one look without news there is nothing left to wait for until something new happens.
       if (!messages.length) this.#waiting = false
     } catch (error) {
+      if (end?.aborted) return
       this.#waiting = false
       this.#options.log?.(String((error as Error)?.message ?? error))
     }

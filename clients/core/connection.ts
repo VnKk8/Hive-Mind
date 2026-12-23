@@ -66,8 +66,8 @@ export class Connection {
     return response
   }
 
-  async call(method: string, path: string, body?: unknown, seconds = 10): Promise<Record<string, any>> {
-    const signal = AbortSignal.any([this.#stop.signal, AbortSignal.timeout(seconds * 1000)])
+  async call(method: string, path: string, body?: unknown, seconds = 10, end?: AbortSignal): Promise<Record<string, any>> {
+    const signal = AbortSignal.any([this.#stop.signal, AbortSignal.timeout(seconds * 1000), ...(end ? [end] : [])])
     const response = await this.#fetch(path, { method, signal, headers: body === undefined ? {} : { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) })
     const answer = response.status === 204 ? {} : await response.json().catch(() => ({}))
     if (response.status === 404 && answer.error === "unknown_session") throw new Unknown()

@@ -172,7 +172,7 @@ export class Program {
         const running: Input[] = typeof e.background === "string" && e.background ? JSON.parse(e.background) : (e.background ?? [])
         // Its own subagents are still working and will wake it.
         if (running.some((t) => /agent/i.test(String(t.type)))) return
-        let news = told.looks < LOOKS ? await agent.lastLook() : []
+        let news = told.looks < LOOKS ? ((await agent.lastLook()) ?? []) : []
         if (news.length) news.push(ANSWERED)
         else {
           const doubt = agent.doubt(String(e.answer ?? ""))

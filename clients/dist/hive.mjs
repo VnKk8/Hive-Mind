@@ -78,8 +78,8 @@ var Connection = class {
     }
     return response;
   }
-  async call(method, path5, body, seconds = 10) {
-    const signal = AbortSignal.any([this.#stop.signal, AbortSignal.timeout(seconds * 1e3)]);
+  async call(method, path5, body, seconds = 10, end2) {
+    const signal = AbortSignal.any([this.#stop.signal, AbortSignal.timeout(seconds * 1e3), ...end2 ? [end2] : []]);
     const response = await this.#fetch(path5, { method, signal, headers: body === void 0 ? {} : { "content-type": "application/json" }, body: body === void 0 ? void 0 : JSON.stringify(body) });
     const answer = response.status === 204 ? {} : await response.json().catch(() => ({}));
     if (response.status === 404 && answer.error === "unknown_session") throw new Unknown();
@@ -793,6 +793,7 @@ var Agent = class {
   #doubted = false;
   /** Something new to wait for since the last look. */
   #waiting = false;
+  #leaving;
   #introduced = 0;
   #closed = false;
   #idle = false;
@@ -831,11 +832,11 @@ var Agent = class {
       throw error;
     });
   }
-  async #call(path5, body, seconds) {
+  async #call(path5, body, seconds, end2) {
     for (let again = false; ; again = true) {
       const session = await this.join();
       try {
-        return await this.#hive.call("POST", `/v1/sessions/${session}${path5}`, body, seconds);
+        return await this.#hive.call("POST", `/v1/sessions/${session}${path5}`, body, seconds, end2);
       } catch (error) {
         if (!(error instanceof Unknown) || again) throw error;
         if (this.#session === session) this.#leave();
@@ -959,19 +960,27 @@ ${this.#spoke.splice(0).join("\n")}`);
     }
     return texts;
   }
-  /** The agent wants to finish or to report a bug: what is new, and is help still on the way? Waits at most 45 seconds, and only if it is worth it. */
+  /** The agent wants to finish or to report a bug: what is new, and is help still on the way? Waits at most 45 seconds, and only if it is worth it.
+   *  Undefined: its person did not want to wait. Then nothing may start the agent. */
   async lastLook() {
-    await this.#look();
+    const leaving = this.#leaving = new AbortController();
+    await this.#look(leaving.signal);
+    if (leaving.signal.aborted) return;
     return this.#inbox.some((m) => this.#matters(m)) ? this.#take() : [];
   }
-  async #look() {
+  /** The person has written something or has stopped the agent. Nobody waits for Hive then. */
+  release() {
+    this.#leaving?.abort();
+  }
+  async #look(end2) {
     if (!this.#waiting) return;
     try {
       if (this.#read.length) await this.#progress();
-      const { messages } = await this.#call("/last-look", {}, 60);
+      const { messages } = await this.#call("/last-look", {}, 60, end2);
       for (const m of messages) this.receive({ type: "message", session: this.#session, ...m });
       if (!messages.length) this.#waiting = false;
     } catch (error) {
+      if (end2?.aborted) return;
       this.#waiting = false;
       this.#options.log?.(String(error?.message ?? error));
     }
@@ -1277,7 +1286,7 @@ ${news.join("\n\n")}`;
         told.voice = "";
         const running = typeof e.background === "string" && e.background ? JSON.parse(e.background) : e.background ?? [];
         if (running.some((t) => /agent/i.test(String(t.type)))) return;
-        let news = told.looks < LOOKS ? await agent.lastLook() : [];
+        let news = told.looks < LOOKS ? await agent.lastLook() ?? [] : [];
         if (news.length) news.push(ANSWERED);
         else {
           const doubt = agent.doubt(String(e.answer ?? ""));

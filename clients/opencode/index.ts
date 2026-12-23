@@ -70,8 +70,9 @@ export const run: Setup = async (ctx) => {
   }
 
   await ctx.session.hook("prompt", safely(async (event) => {
-    const { id } = await agentOf(event.sessionID)
+    const { id, agent } = await agentOf(event.sessionID)
     looks.delete(id)
+    if (id === event.sessionID) agent.release()
   }))
 
   // The side answers get the same words, so that the model can reuse what it has read of the session already.
@@ -112,6 +113,7 @@ export const run: Setup = async (ctx) => {
     if (event.background.some((b) => b.sessionID === id && b.kind === "subagent")) return
     const n = looks.get(id) ?? 0
     let news = n < LOOKS ? await agent.lastLook() : []
+    if (!news) return
     if (news.length) news.push(ANSWERED)
     else {
       const last = (await ctx.session.context({ sessionID: event.sessionID })).findLast((m) => m.type === "assistant")
@@ -139,8 +141,14 @@ export const run: Setup = async (ctx) => {
 
   const gone = new AbortController()
   void (async () => {
-    for await (const event of ctx.event.subscribe({ types: ["session.deleted"], signal: gone.signal })) {
+    for await (const event of ctx.event.subscribe({ types: ["session.deleted", "session.execution.interrupted", "session.execution.failed"], signal: gone.signal })) {
       const id = event.data.sessionID
+      if (event.type !== "session.deleted") {
+        // Stopped by its person or by an error. It does not go on by itself, so nobody waits for it, and Hive does not start it.
+        hive.known(id)?.release()
+        hive.known(id)?.idle()
+        continue
+      }
       if (hive.known(id)) hive.remove(id)
       for (const map of [roots, voices, looks]) map.delete(id)
     }
