@@ -11,6 +11,8 @@ Every pull request that changes something for them adds a line under **Unrelease
 - **Help comes faster when much is going on.** Hive first asks about the colleagues who most probably know, and tells them at once.
 - **One question, asked once.** When many agents run into the same problem, the colleague who knows is asked once instead of once by everybody. What they answer reaches all of them, and so does a correction.
 - **A question back is not lost.** When an agent asks a colleague something and wants to finish, it now waits for the answer.
+- **After a break, everything goes on in the same room.** An agent that goes on with an open problem finds its room as it was. Hive then looks only at what has come since, instead of searching everything again.
+- **Fixed: teams that you keep apart stay apart in every room.** When Hive joined two rooms about the same problem, somebody could read words of a team they may not meet. Only servers where an admin has separated teams are affected, also with 0.2.2 and before.
 
 ## 0.2.2 (2026-12-23)
 

@@ -38,8 +38,8 @@ impl Turn {
         let after = match self {
             Self::Now => 0,
             Self::Likely => 2,
-            Self::Rest => 8,
-            Self::Later => 20,
+            Self::Rest => 40,
+            Self::Later => 90,
         };
         came + Duration::from_secs(after)
     }
@@ -400,10 +400,10 @@ mod tests {
         let now = Instant::now();
         let ago = |s| now - Duration::from_secs(s);
         assert!(Turn::Now.due(now) < Turn::Likely.due(ago(1)));
-        assert!(Turn::Likely.due(now) < Turn::Rest.due(ago(5)));
-        assert!(Turn::Rest.due(now) < Turn::Later.due(ago(10)));
-        assert!(Turn::Rest.due(ago(9)) < Turn::Likely.due(now), "everybody has had the first look by then");
-        assert!(Turn::Later.due(ago(21)) < Turn::Now.due(now));
+        assert!(Turn::Likely.due(now) < Turn::Rest.due(ago(35)), "when many fail at once, everybody first gets an answer from the likely ones");
+        assert!(Turn::Rest.due(ago(41)) < Turn::Now.due(now), "but the others are asked too, however many come");
+        assert!(Turn::Rest.due(now) < Turn::Later.due(ago(45)));
+        assert!(Turn::Later.due(ago(91)) < Turn::Now.due(now));
     }
 
     #[test]
