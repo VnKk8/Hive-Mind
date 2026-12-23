@@ -8,6 +8,7 @@ Every pull request that changes something for them adds a line under **Unrelease
 
 - **Docker fetches Hive without an account.** The step with the sign-in and the token is gone from [INSTALL](INSTALL.md#b-for-a-team-with-docker).
 - **INSTALL shows with pictures** how to [give everybody a key](INSTALL.md#4-give-everybody-a-key), and how to move somebody to another team.
+- **INSTALL says where Hive goes when only the repository has an `opencode.json`,** [in its root or in a folder of its own](INSTALL.md#opencode-when-the-settings-are-in-the-repository).
 
 ## 0.2.0 (2026-12-23)
 
