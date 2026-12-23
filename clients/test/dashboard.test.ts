@@ -6,7 +6,7 @@ import { runInNewContext } from "node:vm"
 
 type Piece = { is: "text" | "code" | "strong"; text: string }
 type Block = { is: "p" | "ul" | "ol" | "code"; text?: string; items?: string[] }
-const { blocks, pieces }: { blocks(text: string): Block[]; pieces(text: string): Piece[] } = runInNewContext(`${readFileSync(new URL("../../server/dashboard/words.js", import.meta.url), "utf8")};({ blocks, pieces })`)
+const { blocks, pieces, settled }: { blocks(text: string): Block[]; pieces(text: string): Piece[]; settled(text: string): { about: string; answer: string; said: string[] } | null } = runInNewContext(`${readFileSync(new URL("../../server/dashboard/words.js", import.meta.url), "utf8")};({ blocks, pieces, settled })`)
 const same = (got: unknown, expected: unknown) => assert.deepEqual(JSON.parse(JSON.stringify(got)), expected)
 
 test("a short message stays as it is", () => {
@@ -55,4 +55,12 @@ test("HTML stays text, and the longest message is quick", () => {
   const start = performance.now()
   for (const text of ["`".repeat(20_000), "**".repeat(10_000), "a_".repeat(10_000), "(1) ".repeat(5_000), "A. ".repeat(7_000), "a=".repeat(10_000)]) blocks(text).forEach((b) => (b.items ?? [b.text!]).forEach(pieces))
   assert.ok(performance.now() - start < 1_000, `${performance.now() - start} ms`)
+})
+
+test("an answer that Hive wrote down is shown in its parts", () => {
+  same(settled("Failed check in web-shop: shipping is free: fee=4.90. Settled: The limit is 60 now. Colleagues said: the B team: free from 60 / the C team: since July"),
+    { about: "shipping is free: fee=4.90.", answer: "The limit is 60 now.", said: ["the B team: free from 60", "the C team: since July"] })
+  same(settled("Question in maps: Who drops the zero? Settled: The provider."), { about: "Who drops the zero?", answer: "The provider.", said: [] })
+  // What others wrote stays as it is.
+  for (const text of ["Shipping is free from 60 EUR.", "Settled: it is on purpose.", "We settled it in web-shop: see the notes."]) same(settled(text), null)
 })

@@ -1485,3 +1485,34 @@ async fn separated_teams_keep_nothing_of_the_rooms_they_shared() {
         assert_eq!(l.inbox(&b), "", "settled: {settled}");
     }
 }
+
+/// The monitor shows every kind of entry in a room in its own way, so it has to know which is which.
+#[tokio::test]
+async fn people_see_what_kind_of_entry_it_is() {
+    let l = lab(Script { rules: vec![("lock", "lock rule", true), ("lock", "hours changed", true)], ..Script::default() });
+    let (a, b) = (l.join("A", &["own"]), l.join("B", &["the lock rule"]));
+    l.fail(&a, "closing time", "lock about:closing");
+    l.quiet(&[&a]).await;
+    l.tool(&b, "hive_say", json!({ "room": "r1", "text": "I see 21" }));
+    l.ask(&a, "Since when? about:closing").await;
+    l.tool(&a, "hive_solved", json!({ "room": "r1", "answer": "The hours changed.\nSince May." }));
+    let room = |who: &str, id: &str| {
+        let mine = l.hive.with(|s| s.mine(who));
+        mine["agents"][0]["rooms"].as_array().unwrap().iter().find(|r| r["id"] == id).unwrap().clone()
+    };
+    let r1 = room("pB", "r1");
+    assert_eq!((&r1["check"], &r1["project"]), (&json!("closing time"), &json!("project-A")));
+    assert_eq!((&r1["knows"][0]["kind"], &r1["knows"][0]["mine"]), (&json!("colleague"), &json!(true)));
+    let said: Vec<_> = r1["said"].as_array().unwrap().iter().map(|p| (p["question"] == true, p["settled"] == true)).collect();
+    assert_eq!(said, [(false, false), (true, false), (false, true)]);
+
+    // The next one with the same problem sees what Hive remembers, in its parts.
+    let c = l.join("C", &["mine"]);
+    l.fail(&c, "closing time", "lock about:closing");
+    l.quiet(&[&c]).await;
+    let r2 = room("pC", "r2");
+    let kept = r2["knows"].as_array().unwrap().iter().find(|k| k["kind"] == "memory").expect("remembered").clone();
+    assert_eq!((&kept["team"], &kept["project"], &kept["answer"]), (&json!("A"), &json!("project-A"), &json!("The hours changed.\nSince May.")));
+    assert!(kept["about"].as_str().unwrap().contains("closing time") && kept["at"].as_u64().unwrap() > 1_700_000_000);
+    assert_eq!((&kept["doubtful"], &kept["limited"]), (&json!(false), &json!(false)));
+}

@@ -188,6 +188,7 @@ struct Post {
     text: String,
     at: SystemTime,
     settled: bool,
+    question: bool,
 }
 
 #[derive(Debug)]
@@ -1063,6 +1064,7 @@ impl Swarm {
         }
         let id = room.id.clone();
         if self.post(me, r, &t.text, false, now).is_ok() {
+            self.rooms[r].posts.last_mut().expect("just said").question = true;
             self.mention(me, Some(id.clone()), format!("[Hive] Your question belongs to room {id}, so it was asked there."))
         }
     }
@@ -1725,7 +1727,7 @@ impl Swarm {
                 return Err("NOT SENT: nobody else is in that room. Use hive_ask to ask everybody.".into());
             }
         }
-        self.rooms[r].posts.push(Post { from: me.into(), text: hidden.map_or(shown, String::from), at: SystemTime::now(), settled });
+        self.rooms[r].posts.push(Post { from: me.into(), text: hidden.map_or(shown, String::from), at: SystemTime::now(), settled, question: false });
         self.rooms[r].active = now;
         for m in hearing {
             if m == me || (settled && !self.listens(&m, &self.rooms[r])) {
@@ -2218,13 +2220,41 @@ impl Swarm {
                 "working_on": profile.working_on, "learned": profile.learned,
                 "problems": s.troubles.iter().rev().map(|t| json!({ "name": t.name, "text": t.text, "question": t.question, "seconds": t.since.elapsed().as_secs(), "state": self.stands(id, s, t), "room": s.rooms.get(&t.key) })).collect::<Vec<_>>(),
                 "rooms": rooms.into_iter().take(10).map(|r| json!({
-                    "id": r.id, "teams": self.seats(r), "state": Self::state(r), "about": r.text, "opened": unix(r.opened), "asked": r.askers.contains(id), "work": r.work,
-                    "knows": r.lines.iter().chain(r.maybe.iter().filter(|l| self.may_all(&s.team, &self.teams_of(l)))).filter(|l| self.reads(&s.team, l)).map(|l| json!({ "from": self.whose(l), "text": l.text, "sure": l.sure, "mine": l.from == Source::Session(id.clone()) })).collect::<Vec<_>>(),
-                    "said": r.posts.iter().map(|p| json!({ "mine": p.from == *id, "from": self.sessions.get(&p.from).map_or("", |s| &s.team), "text": p.text, "at": unix(p.at), "settled": p.settled })).collect::<Vec<_>>(),
+                    "id": r.id, "teams": self.seats(r), "state": Self::state(r), "about": r.text, "check": r.check, "project": r.project, "opened": unix(r.opened), "asked": r.askers.contains(id), "work": r.work,
+                    "knows": r.lines.iter().chain(r.maybe.iter().filter(|l| self.may_all(&s.team, &self.teams_of(l)))).filter(|l| self.reads(&s.team, l)).map(|l| self.shown(id, l)).collect::<Vec<_>>(),
+                    "said": r.posts.iter().map(|p| json!({ "mine": p.from == *id, "from": self.sessions.get(&p.from).map_or("", |s| &s.team), "text": p.text, "at": unix(p.at), "settled": p.settled, "question": p.question, "entry": if p.settled { self.entry_of(r) } else { None } })).collect::<Vec<_>>(),
                 })).collect::<Vec<_>>(),
             })
         }).collect();
         json!({ "agents": all })
+    }
+
+    /// What somebody knows, in its parts: the monitor shows every kind in its own way.
+    fn shown(&self, me: &str, l: &Line) -> Value {
+        let mut line = json!({ "kind": "colleague", "from": self.whose(l), "text": l.text, "sure": l.sure, "mine": l.from == Source::Session(me.into()) });
+        let more = match &l.from {
+            Source::Session(_) => return line,
+            Source::Memory(id) => self.remembered(*id).map(|a| {
+                json!({ "kind": "memory", "team": a.team, "project": a.project, "about": a.about, "answer": a.answer, "at": unix(a.at), "doubtful": a.doubted, "limited": a.own })
+            }),
+            Source::Known(id) => self.known(*id).map(|k| {
+                let e = &k.entry;
+                json!({
+                    "kind": "base", "entry": id, "team": k.by.as_ref().unwrap_or(&e.team), "confirmed": e.confirmed, "alone": e.alone, "check_again": e.check_again,
+                    "doubtful": e.doubtful, "objection": e.objection, "limited": e.limited.is_some(),
+                })
+            }),
+        };
+        if let (Some(line), Some(Value::Object(more))) = (line.as_object_mut(), more) {
+            line.extend(more)
+        }
+        line
+    }
+
+    /// The entry of the knowledge base that the answer of this room has become.
+    fn entry_of(&self, r: &Room) -> Option<u64> {
+        let link = format!("hive:{}-", r.id);
+        self.memory.iter().find(|a| a.link.starts_with(&link)).and_then(|a| if let Keep::Done(k) = &a.keep { Some(k.entry) } else { None })
     }
 
     fn whose(&self, l: &Line) -> String {

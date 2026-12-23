@@ -410,7 +410,20 @@ async fn what_is_known_there_reaches_the_agent() {
     assert_eq!(base.asked.len(), 1);
     assert_eq!((base.asked[0].0.as_str(), base.asked[0].1["question"].as_str().unwrap()), ("a", "shipping is free: expected 0, received 4.90"));
     let seen = l.hive.with(|s| s.mine("pA"));
-    assert_eq!(seen["agents"][0]["rooms"][0]["knows"][0]["from"], "Knowledge base");
+    let shown = &seen["agents"][0]["rooms"][0]["knows"][0];
+    assert_eq!(shown["from"], "Knowledge base");
+    for (part, is) in [
+        ("kind", json!("base")),
+        ("entry", json!(1)),
+        ("team", json!("B")),
+        ("confirmed", json!("2026-12-20")),
+        ("alone", json!(false)),
+        ("check_again", json!(false)),
+        ("doubtful", json!(false)),
+        ("limited", json!(false)),
+    ] {
+        assert_eq!(shown[part], is, "{part}");
+    }
     assert_eq!(l.hive.with(|s| s.overview(None, "pA", std::time::Instant::now()))["results"]["kept"], 1);
 }
 
@@ -593,6 +606,8 @@ async fn whoever_repeats_what_it_was_shown_confirms_nothing() {
     assert_eq!((l.saved().len(), l.base.lock().unwrap().proofs.len()), (0, 0));
     assert_eq!(l.hive.with(|s| (s.answers(None)["answers"][0]["saved"].clone(), s.waiting_to_be_kept())), (json!(true), 0));
     assert_eq!(l.hive.with(|s| s.answers(None))["answers"][0]["entry"], 7);
+    let room = l.hive.with(|s| s.mine("pA"))["agents"][0]["rooms"][0].clone();
+    assert_eq!(room["said"].as_array().unwrap().last().unwrap()["entry"], 7, "the room says so as well");
 }
 
 #[tokio::test]
