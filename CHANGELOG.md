@@ -7,6 +7,7 @@ Every pull request that changes something for them adds a line under **Unrelease
 ## Unreleased
 
 - **Docker fetches Hive without an account.** The step with the sign-in and the token is gone from [INSTALL](INSTALL.md#b-for-a-team-with-docker).
+- **INSTALL shows with pictures** how to [give everybody a key](INSTALL.md#4-give-everybody-a-key), and how to move somebody to another team.
 
 ## 0.2.0 (2026-12-23)
 
