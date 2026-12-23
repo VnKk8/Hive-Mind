@@ -1,7 +1,7 @@
 // One secure connection from this program to the Hive server. It never throws into the program it lives in and never holds it up.
 
-/** `note`: good to know, but it changes no answer. */
-export type Message = { id: number; room?: string; text: string; note?: boolean }
+/** `note`: good to know, but it changes no answer. `own`: about a problem of this agent, not of a colleague. */
+export type Message = { id: number; room?: string; text: string; note?: boolean; own?: boolean }
 export type Push =
   | ({ type: "message"; session: string } & Message)
   | { type: "drop"; session: string; ids: number[] }

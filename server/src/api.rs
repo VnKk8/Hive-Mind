@@ -177,7 +177,7 @@ async fn open(State(app): State<Arc<App>>, Extension(p): Extension<Person>, Json
         Some((s.session(&id)?.team.clone(), id))
     });
     let (team, id) = opened.ok_or(Fail(StatusCode::UNAUTHORIZED, "You have been removed from Hive.".into()))?;
-    Ok(Json(json!({ "session": id, "name": p.name, "team": team })))
+    Ok(Json(json!({ "session": id, "name": p.name, "team": team, "quiet": o.quiet })))
 }
 
 /// Everybody only reaches their own sessions. A strange one looks like one that does not exist.

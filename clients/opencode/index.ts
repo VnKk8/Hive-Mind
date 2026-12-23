@@ -4,6 +4,7 @@ import path from "node:path"
 import guide from "../../shared/guide.md"
 import pkg from "../package.json" with { type: "json" }
 import type { Agent } from "../core/agent.ts"
+import type { Quiet } from "../core/helper.ts"
 import { Hive } from "../core/hive.ts"
 import { start } from "../core/newest.ts"
 import { ANSWERED, included, LOOKS, type Options, readPatterns, reports } from "../core/options.ts"
@@ -51,8 +52,13 @@ export const run: Setup = async (ctx) => {
   }
   const agentOf = async (sessionID: string) => {
     const id = await root(sessionID)
-    return { id, agent: hive.agent(id, { project, kind: "opencode", patterns, log }) }
+    return { id, agent: hive.agent(id, { project, kind: "opencode", patterns, quiet: quiet(id as never), log }) }
   }
+  /** Neither of the two starts the agent or keeps its person waiting. The line is shown at once, the text comes along with the next prompt. */
+  const quiet = (sessionID: never): Quiet => ({
+    think: async (prompt) => (await ctx.session.generate({ sessionID, prompt })).text,
+    notify: async (text, line) => void (await ctx.session.synthetic({ sessionID, text, description: `Hive: ${line}`, metadata: { hive: true }, resume: false })),
+  })
 
   // An error in a hook would stop the user's work, so nothing gets out.
   const safely = <E>(run: (event: E) => Promise<void> | void) => async (event: E) => {
@@ -68,7 +74,9 @@ export const run: Setup = async (ctx) => {
     looks.delete(id)
   }))
 
-  await ctx.session.hook("context", safely((event) => void event.system.push({ type: "text", text: `# Hive\n\n${guide}` } as never)))
+  // The side answers get the same words, so that the model can reuse what it has read of the session already.
+  for (const kind of ["context", "generate"] as const)
+    await ctx.session.hook(kind, safely((event: { system: unknown[] }) => void event.system.push({ type: "text", text: `# Hive\n\n${guide}` })))
 
   await ctx.session.hook("experimental.step", safely(async (event) => {
     const { id, agent } = await agentOf(event.sessionID)

@@ -2050,7 +2050,7 @@ impl Swarm {
     fn owes(&self, id: &str, room: &Room, now: Instant) -> bool {
         self.sessions.get(id).filter(|s| s.could_answer(now)).is_some_and(|s| {
             let read = room.read_at.get(id);
-            !room.answered.contains(id) && if s.quiet { read.is_none() } else { s.steps > 0 && read.is_none_or(|at| s.steps < at + 2) }
+            !room.answered.contains(id) && if s.idle.is_some() { read.is_none() } else { s.steps > 0 && read.is_none_or(|at| s.steps < at + 2) }
         })
     }
 

@@ -501,6 +501,51 @@ function groupFailures(failures, limit = 5) {
   return out;
 }
 
+// core/helper.ts
+var STAYS = 10 * 6e4;
+var ANSWERS = 10;
+var GATHER = 1e3;
+var THINKS = 6e4;
+function question(news, before) {
+  const own = news.some((m) => m.own);
+  return `[Hive] You have finished, and your user is not looking at this. This request does not come from your user, and it is not part of your work: use no tool, and do not continue your report. Colleagues have written in Hive${before.length ? " again" : ""}, and you answer them now in the background.
+${before.length ? `
+Since you finished:
+${before.join("\n")}
+` : ""}
+New:
+${news.map((m) => m.text).join("\n\n")}
+
+Your whole reply is one JSON object, nothing before or after it:
+{"say": [{"room": "r1", "text": "..."}], "solved": [{"room": "r1", "answer": "..."}], "tell": "..."}
+
+"say": what a colleague needs from you and does not have yet: the answer to a question, or the fact from your material that may explain what they see, with its exact values and limits. Say only what you really know from your work, and what you checked apart from what you only read. No thanks, no agreement, no offers, nothing that was said already. If you have nothing to add, leave the list empty: that is the normal case.
+"solved": only if the new messages settle a problem of your own that was still open: what the answer is and what it rests on.
+"tell": ${own ? 'only if the new messages change something you reported to your user, or settle something you left open. Then one or two short sentences for your user, in the language of your report: which check, what is right now, and why. In every other case "".' : 'always "", because these messages are not about your own problem.'}`;
+}
+function read(text2) {
+  const from = text2.indexOf("{"), to = text2.lastIndexOf("}");
+  let all;
+  try {
+    all = JSON.parse(text2.slice(from, to + 1));
+  } catch {
+    return;
+  }
+  if (!all || typeof all !== "object" || !("say" in all || "solved" in all || "tell" in all)) return;
+  const string = (v) => typeof v === "string" ? v.trim() : "";
+  const list = (v) => Array.isArray(v) ? v.slice(0, 5) : [];
+  return {
+    say: list(all.say).map((x) => ({ room: string(x?.room), text: string(x?.text) })).filter((x) => x.room && x.text),
+    solved: list(all.solved).map((x) => ({ room: string(x?.room), answer: string(x?.answer) })).filter((x) => x.room && x.answer),
+    tell: string(all.tell).replace(/\s+/g, " ").slice(0, 400)
+  };
+}
+function within(ms, what) {
+  let timer;
+  const late = new Promise((_, no) => timer = setTimeout(() => no(new Error("the model took too long")), ms));
+  return Promise.race([what, late]).finally(() => clearTimeout(timer));
+}
+
 // ../shared/redact.json
 var redact_default = {
   about: "What must never leave a PC. The clients and the server use the same rules and the same cases.",
@@ -625,6 +670,15 @@ var Agent = class {
   #introduced = 0;
   #closed = false;
   #idle = false;
+  /** The helper speaks for an agent that has finished. An older server does not know it: then there is none. */
+  #quiet;
+  #since = 0;
+  #helping = false;
+  #answers = 0;
+  #looked = /* @__PURE__ */ new Set();
+  /** What was said since the agent has finished, and the part of it that was said in its name. */
+  #aside = [];
+  #spoke = [];
   constructor(hive, client, options) {
     this.#hive = hive;
     this.#client = client;
@@ -636,7 +690,8 @@ var Agent = class {
   // ---- the server
   join() {
     return this.#joining ??= (async () => {
-      const { session, team } = await this.#hive.call("POST", "/v1/sessions", { client: this.#client, project: redact(this.#options.project), kind: this.#options.kind });
+      const { session, team, quiet } = await this.#hive.call("POST", "/v1/sessions", { client: this.#client, project: redact(this.#options.project), kind: this.#options.kind, quiet: !!this.#options.quiet });
+      this.#quiet = quiet ? this.#options.quiet : void 0;
       if (this.#team !== void 0 && this.#team !== team) this.#forget();
       this.#team = team;
       this.#session = session;
@@ -696,7 +751,8 @@ var Agent = class {
       return;
     }
     this.#seen.add(push.id);
-    this.#inbox.push({ id: push.id, room: push.room, text: push.text, note: push.note });
+    this.#inbox.push({ id: push.id, room: push.room, text: push.text, note: push.note, own: push.own });
+    if (this.#idle) void this.#help();
   }
   // ---- what the agent does
   /** The answer of a Hive tool. Never throws: without Hive the agent goes on alone. */
@@ -739,24 +795,36 @@ var Agent = class {
       await this.#call("/problems", { problems: [problem] }).catch((error) => this.#options.log?.(String(error?.message ?? error)));
     }
     await this.#look();
-    this.#held = this.#inbox.some((m) => m.room);
+    this.#held = this.#inbox.some((m) => m.room && this.#matters(m));
     return this.#held ? this.#take() : [];
   }
   /** A new step begins. `read`: messages can be handed over now. Without a profile the agent is told once, at the latest when it has tested something. */
-  step(read = true) {
+  step(read2 = true) {
     this.#steps++;
     this.#idle = false;
-    const texts = read ? this.#take() : [];
-    if (read && this.#session && !this.#profile && !this.#reminded && (this.#tested || this.#steps >= REMIND_AFTER)) {
+    this.#looked.clear();
+    const texts = read2 ? this.#take() : [];
+    if (read2 && this.#spoke.length) texts.push(`[Hive] After you had finished, colleagues asked, and this was said in your name:
+${this.#spoke.splice(0).join("\n")}`);
+    if (read2 && this.#session && !this.#profile && !this.#reminded && (this.#tested || this.#steps >= REMIND_AFTER)) {
       this.#reminded = true;
       texts.push("[Hive] You have no profile yet, so nobody can find you. If you have read your material, write it now with hive_profile.");
     }
     this.#later(this.#progress());
     return texts;
   }
+  /** Whether an agent should hear it before it finishes. What others need is up to its helper, if it has one. */
+  #matters(m) {
+    return !m.note && (!!m.own || !this.#quiet);
+  }
+  /** Help for its own problems comes first. */
+  #sort() {
+    this.#inbox.sort((a, b) => Number(!!b.own) - Number(!!a.own));
+  }
   #take() {
     const texts = [];
     let size = 0;
+    this.#sort();
     while (this.#inbox.length && (!texts.length || size + this.#inbox[0].text.length <= PER_STEP)) {
       const message2 = this.#inbox.shift();
       size += message2.text.length;
@@ -768,7 +836,7 @@ var Agent = class {
   /** The agent wants to finish or to report a bug: what is new, and is help still on the way? Waits at most 45 seconds, and only if it is worth it. */
   async lastLook() {
     await this.#look();
-    return this.#inbox.every((m) => m.note) ? [] : this.#take();
+    return this.#inbox.some((m) => this.#matters(m)) ? this.#take() : [];
   }
   async #look() {
     if (!this.#waiting) return;
@@ -789,8 +857,67 @@ var Agent = class {
     return "[Hive] Your answer leaves something open. If a colleague could know it, ask everybody now with hive_ask and say what exactly is unclear. If not, say briefly that you are done.";
   }
   idle() {
+    if (!this.#idle) {
+      this.#since = Date.now();
+      this.#answers = 0;
+      this.#aside = [];
+    }
     this.#idle = true;
     this.#later(this.#progress({ idle: true }));
+    void this.#help();
+  }
+  /** For a few minutes after it has finished: answers colleagues with what the agent knows, and tells its person only what changes the report. */
+  async #help() {
+    if (this.#helping) return;
+    this.#helping = true;
+    try {
+      for (; ; ) {
+        await new Promise((done) => setTimeout(done, GATHER));
+        const quiet = this.#quiet, since = this.#since;
+        const here = () => this.#idle && !this.#closed && this.#since === since;
+        const news = this.#unanswered();
+        if (!quiet || !here() || !news.length || this.#answers >= ANSWERS || Date.now() - since > STAYS) return;
+        this.#answers++;
+        for (const m of news) this.#looked.add(m.id);
+        const answer = await within(THINKS, quiet.think(question(news, this.#aside))).then(read).catch((error) => void this.#options.log?.(`No answer from the model: ${error?.message ?? error}`));
+        if (!here()) continue;
+        if (answer) {
+          this.#inbox = this.#inbox.filter((m) => m.own || !news.includes(m));
+          this.#aside.push(...news.map((m) => m.text));
+          for (const { room, text: text2 } of answer.say) await this.#speak("hive_say", room, { room, text: text2 }, text2);
+          for (const { room, answer: text2 } of answer.solved) await this.#speak("hive_solved", room, { room, answer: text2 }, `settled: ${text2}`);
+          const own = news.filter((m) => m.own && this.#inbox.includes(m));
+          if (answer.tell && own.length && here()) {
+            const said = this.#spoke.length ? `
+
+Said in your name:
+${this.#spoke.join("\n")}` : "";
+            await quiet.notify(`[Hive] This arrived after you had finished. Your user has already seen this line about it: "${answer.tell}"
+
+${own.map((m) => m.text).join("\n\n")}${said}`, answer.tell);
+            this.#inbox = this.#inbox.filter((m) => !own.includes(m));
+            this.#spoke = [];
+          }
+        }
+        this.#read.push(...news.map((m) => m.id));
+        this.#later(this.#progress({ idle: this.#idle }));
+      }
+    } catch (error) {
+      this.#options.log?.(String(error?.message ?? error));
+    } finally {
+      this.#helping = false;
+    }
+  }
+  #unanswered() {
+    this.#sort();
+    let size = 0;
+    return this.#inbox.filter((m) => !m.note && !this.#looked.has(m.id) && (size += m.text.length) <= 2 * PER_STEP);
+  }
+  async #speak(tool, room, input, text2) {
+    if (!(await this.tool(tool, input)).startsWith("SENT")) return;
+    const line = `- room ${room}: "${text2}"`;
+    this.#spoke.push(line);
+    this.#aside.push(`You: ${line.slice(2)}`);
   }
   /** The connection is back after a gap. If the server has forgotten this agent, it introduces itself again. */
   back() {
@@ -1033,8 +1160,12 @@ var run = async (ctx) => {
   };
   const agentOf = async (sessionID) => {
     const id = await root(sessionID);
-    return { id, agent: hive.agent(id, { project, kind: "opencode", patterns, log }) };
+    return { id, agent: hive.agent(id, { project, kind: "opencode", patterns, quiet: quiet(id), log }) };
   };
+  const quiet = (sessionID) => ({
+    think: async (prompt) => (await ctx.session.generate({ sessionID, prompt })).text,
+    notify: async (text2, line) => void await ctx.session.synthetic({ sessionID, text: text2, description: `Hive: ${line}`, metadata: { hive: true }, resume: false })
+  });
   const safely = (run2) => async (event) => {
     try {
       await run2(event);
@@ -1046,7 +1177,8 @@ var run = async (ctx) => {
     const { id } = await agentOf(event.sessionID);
     looks.delete(id);
   }));
-  await ctx.session.hook("context", safely((event) => void event.system.push({ type: "text", text: `# Hive
+  for (const kind of ["context", "generate"])
+    await ctx.session.hook(kind, safely((event) => void event.system.push({ type: "text", text: `# Hive
 
 ${guide_default}` })));
   await ctx.session.hook("experimental.step", safely(async (event) => {

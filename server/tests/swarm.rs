@@ -1576,6 +1576,20 @@ async fn whoever_asks_back_waits_for_the_answer() {
 }
 
 #[tokio::test]
+async fn a_colleague_at_work_gets_the_time_to_answer_also_if_it_has_a_helper() {
+    let l = lab(Script { rules: vec![("fee", "fee", true)], ..Script::default() });
+    let (a, b) = (l.join("A", &["own"]), l.join_quiet("B", &["fee"]));
+    l.steps(&b, 3);
+    l.fail(&a, "fee", "x");
+    l.quiet(&[&a]).await;
+    l.read(&a, 2);
+    l.read(&b, 4);
+    assert!(l.hive.with(|s| s.worth_waiting(&a)), "it has read the question only now");
+    l.steps(&b, 6);
+    assert!(!l.hive.with(|s| s.worth_waiting(&a)));
+}
+
+#[tokio::test]
 async fn a_colleague_who_has_finished_can_still_answer_for_a_few_minutes() {
     let l = lab(Script { rules: vec![("fee", "fee", true)], ..Script::default() });
     let (a, b, c) = (l.join("A", &["own"]), l.join_quiet("B", &["fee"]), l.join("C", &["fee"]));
