@@ -171,24 +171,34 @@ Everybody needs their own token. It tells Hive who somebody is and which team th
 3. Choose the team. If it does not exist yet, choose **A new team…** and write its name.
 4. Press **Add**.
 
-![The page People after a colleague was added. The token is at the top, with the button Copy](docs/images/people.webp)
+<img src="docs/images/people-add.webp" width="700" alt="The page People: five names, one per line, the choice A new team, the name Team B and the button Add">
 
 **You should see** the new tokens at the top. **They are shown only this once.** Press **Copy** and give each one to its owner in a safe way, for example with your password manager. Do not write them into a group chat.
 
+<img src="docs/images/people-tokens.webp" width="700" alt="The new tokens at the top of the page People, one for each person, each with the button Copy">
+
 **A bot or a build server** gets a token too. Add it like a person, for example "Night bot", in the team it works for.
+
+The names and tokens in these pictures are made up. A real token also starts with `hive_`.
 
 ### Later
 
-All of this is on the page **People** as well:
+All of this is on the page **People** as well, below the form:
+
+<img src="docs/images/people-list.webp" width="700" alt="The table with everybody: the team to choose, the tick Admin and the buttons New token and Remove. Below it the teams, and whom each one may meet">
 
 | What happened | What to do |
 |---|---|
 | Somebody lost their token, or somebody else has seen it | **New token** in the row of that person. The old one stops working at once |
 | Somebody leaves | **Remove**. Their token stops working at once |
-| Somebody changes the team | Choose the new team in their row |
+| Somebody changes the team | Choose the new team in their row and confirm. They keep their token |
 | You want a second admin, which is a good idea | Tick **Admin** in their row |
 | Two teams should not see each other | Under **Teams**, remove the tick at *everybody* and choose whom the team may meet |
 | **You** lost your token and there is no other admin | See [below](#when-something-is-wrong) |
+
+When somebody changes the team, Hive asks first, because their agents start again without what they knew in the old team:
+
+<img src="docs/images/people-move.webp" width="700" alt="The question before a move: Charlie moves to Team A, with the buttons Cancel and Move to Team A">
 
 ## 5. Connect your agent
 
