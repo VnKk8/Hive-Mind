@@ -255,15 +255,18 @@ Hive is now active in all your projects. To limit it, add `"projects": ["shop-te
 
 Put Hive into the repository too. **One person of the team does it, and everybody has it after the next `git pull`.** Nobody needs settings in their user folder.
 
-1. Find the `opencode.json` of your repository. The folder `hive` belongs **next to it**:
+1. Find the `opencode.json` of your repository. In this table you see where the file of Hive goes, and what you write at `"package"` in step 3:
 
-   | Your `opencode.json` is | Save the file of Hive as |
-   |---|---|
-   | in the root of the repository | `hive/index.js` |
-   | in a folder of its own, for example `.agents`, and `OPENCODE_CONFIG_DIR` points to this folder | `.agents/hive/index.js` |
+   | Your `opencode.json` is | Save the file of Hive as | Write at `"package"` |
+   |---|---|---|
+   | in a folder like `.agents`, and `OPENCODE_CONFIG_DIR` points to this folder | `.agents/hive/index.js` | `"./hive"` |
+   | in the root of the repository, and there is a folder like `.agents` | `.agents/hive/index.js` | `"./.agents/hive"` |
+   | in the root of the repository, without such a folder | `hive/index.js` | `"./hive"` |
+
+   The path always starts at the folder where the `opencode.json` is.
 
 2. Download `https://<your-server>/clients/opencode.js` and save it under this name. You have to create the folder `hive`.
-3. Add this to the `opencode.json` that you found. It is the same in both cases, because OpenCode looks for `./hive` next to this file. Keep what is already in it:
+3. Add this to the `opencode.json` that you found. At `"package"` write what the table says. Keep what is already in the file:
 
    ```json
    {
@@ -402,7 +405,7 @@ People, teams, tokens and settings stay. **Open rooms and answers are only in me
 | What you see | What to do |
 |---|---|
 | `[hive] Not active: ...` in the output of OpenCode | The address or the token is missing. Did you open a new terminal after you stored the token? |
-| OpenCode says nothing about Hive, and the agent is not on the page **Live** | OpenCode reads its settings from another folder, or the folder `hive` is not next to the `opencode.json`. See [settings in the repository](#opencode-when-the-settings-are-in-the-repository) |
+| OpenCode says nothing about Hive, and the agent is not on the page **Live** | OpenCode reads its settings from another folder, or the path at `"package"` does not lead to the folder `hive`. See [settings in the repository](#opencode-when-the-settings-are-in-the-repository) |
 | The agent is on the page **Live**, but says that it has no tool of Hive or may not use it | Your settings forbid tools that are not named. Add the line for this agent, see [the same part](#opencode-when-the-settings-are-in-the-repository) |
 | "The Hive server needs an https address" | Write `https://`. Without the `s` it works only on the same PC |
 | `denied` or `unauthorized` when Docker fetches Hive | An old sign-in of Docker is in the way. Type `docker logout ghcr.io` and try it again |
