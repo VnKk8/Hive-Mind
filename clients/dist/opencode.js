@@ -685,6 +685,8 @@ var Agent = class {
   #answers = 0;
   #thinking;
   #looked = /* @__PURE__ */ new Set();
+  /** What the server has taken back. */
+  #gone = /* @__PURE__ */ new Set();
   /** Where it was asked something since it has finished, and whether the problem there is its own. */
   #places = /* @__PURE__ */ new Map();
   /** What was said since the agent has finished, and the part of it that was said in its name. */
@@ -748,6 +750,7 @@ var Agent = class {
     this.#inbox = [];
     this.#read = [];
     this.#looked.clear();
+    this.#gone.clear();
     this.#places.clear();
   }
   /** Without waiting: the agent must not become slower because of Hive. */
@@ -761,7 +764,10 @@ var Agent = class {
       this.#forget();
       return this.#leave();
     }
-    if (push.type === "drop") return void (this.#inbox = this.#inbox.filter((m) => !push.ids.includes(m.id)));
+    if (push.type === "drop") {
+      for (const id of push.ids) this.#gone.add(id);
+      return void (this.#inbox = this.#inbox.filter((m) => !this.#gone.has(m.id)));
+    }
     if (this.#seen.has(push.id)) {
       if (!this.#read.includes(push.id) && !this.#inbox.some((m) => m.id === push.id)) this.#read.push(push.id);
       return;
@@ -910,7 +916,8 @@ ${this.#spoke.splice(0).join("\n")}`);
         const quiet = this.#quiet, since = this.#since, session = this.#session;
         const here = () => this.#idle && !this.#closed && this.#since === since && this.#session === session;
         const news = this.#unanswered();
-        if (!quiet || !here() || !news.length || Date.now() - since > STAYS) return;
+        if (!quiet || !here() || !news.length) return;
+        if (Date.now() - since > STAYS) return this.#tooLate();
         for (const m of news) {
           this.#looked.add(m.id);
           this.#places.set(m.room, !!m.own || !!this.#places.get(m.room));
@@ -928,6 +935,14 @@ ${this.#spoke.splice(0).join("\n")}`);
       this.#helping = false;
     }
   }
+  /** Nobody should wait for an answer now. Help for the agent itself stays unread: the server keeps it until the agent goes on. */
+  #tooLate() {
+    const others = this.#inbox.filter((m) => !m.note && m.room && !m.own && !this.#looked.has(m.id)).map((m) => m.id);
+    if (!others.length) return;
+    for (const id of others) this.#looked.add(id);
+    this.#read.push(...others);
+    this.#later(this.#progress({ idle: true }));
+  }
   async #think(quiet, prompt) {
     const thinking = this.#thinking = new AbortController();
     const end = AbortSignal.any([thinking.signal, AbortSignal.timeout(THINKS)]);
@@ -940,15 +955,15 @@ ${this.#spoke.splice(0).join("\n")}`);
   async #act(quiet, answer, news, here) {
     const newer = this.#inbox.filter((m) => m.own && !m.note && !this.#looked.has(m.id));
     const own = this.#inbox.filter((m) => m.own && this.#looked.has(m.id));
+    const session = this.#session, say = answer.say.filter((x) => this.#places.has(x.room));
     this.#inbox = this.#inbox.filter((m) => m.own || !news.includes(m));
     this.#aside.push(...news.map((m) => m.text));
     const unsaid = /* @__PURE__ */ new Set();
-    for (const { room, text: text2 } of answer.say)
-      if (this.#places.has(room) && !await this.#speak("hive_say", room, { room, text: text2 }, text2)) unsaid.add(room);
-    this.#inbox.push(...news.filter((m) => !m.own && unsaid.has(m.room)));
+    for (const { room, text: text2 } of say) if (!here() || !await this.#speak("hive_say", room, { room, text: text2 }, text2)) unsaid.add(room);
+    if (this.#session === session) this.#inbox.push(...news.filter((m) => !m.own && unsaid.has(m.room) && !this.#gone.has(m.id)));
     for (const { room, answer: text2 } of answer.solved)
-      if (this.#places.get(room) && !newer.some((m) => m.room === room)) await this.#speak("hive_solved", room, { room, answer: text2 }, `settled: ${text2}`);
-    if (answer.tell && news.some((m) => m.own) && !newer.length && here()) {
+      if (here() && this.#places.get(room) && !newer.some((m) => m.room === room)) await this.#speak("hive_solved", room, { room, answer: text2 }, `settled: ${text2}`);
+    if (answer.tell && news.some((m) => own.includes(m)) && !newer.length && here()) {
       const said = this.#spoke.length ? `
 
 Said in your name:
@@ -965,7 +980,8 @@ ${own.map((m) => m.text).join("\n\n")}${said}`, answer.tell);
   #unanswered() {
     this.#sort();
     let size = 0;
-    return this.#inbox.filter((m) => !m.note && m.room && !this.#looked.has(m.id) && (size += m.text.length) <= 2 * PER_STEP);
+    const fits = (m) => (!size || size + m.text.length <= 2 * PER_STEP) && !!(size += m.text.length);
+    return this.#inbox.filter((m) => !m.note && m.room && !this.#looked.has(m.id) && fits(m));
   }
   /** Whether it was sent. */
   async #speak(tool, room, input, text2) {

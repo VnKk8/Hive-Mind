@@ -534,8 +534,8 @@ async fn live_shows_only_whoever_is_there() {
     // The room itself has closed by then. Everything its person has not read yet is still there.
     assert_eq!(l.tool(&b, "hive_say", json!({ "room": "r1", "text": "since Monday" })), "SENT.");
     l.hive.with(|s| s.tidy(at(31)));
-    has(&l.tool(&b, "hive_say", json!({ "room": "r1", "text": "and Tuesday" })), &["NOT SENT"]);
-    has(&l.inbox(&old), &["You are in room r1", "since Monday"]);
+    has(&l.tool(&b, "hive_say", json!({ "room": "r1", "text": "and Tuesday" })), &["SENT.", "paused"]);
+    has(&l.inbox(&old), &["You are in room r1", "since Monday", "and Tuesday"]);
     // A laptop that wakes up does not bring all its old conversations back.
     l.hive.with(|s| {
         s.connected("pA", "client-A", false, at(20));
@@ -1543,6 +1543,8 @@ impl Lab {
         all.iter().map(|m| m.text.clone()).collect::<Vec<_>>().join("\n")
     }
 }
+/// Its pause began a millisecond ago, so everything that was there before is not new.
+const A_LITTLE_TOO_LONG: Duration = Duration::from_millis(10 * 60_000 + 1);
 const fn minutes(n: u64) -> Duration {
     Duration::from_secs(n * 60)
 }
@@ -1647,7 +1649,7 @@ async fn a_room_closes_ten_minutes_after_the_last_one_who_needs_it_has_finished(
     let open = |n| l.hive.with(|s| (s.tidy(Instant::now() + minutes(n)), s.has_room(&a, "p1")).1);
     assert!(open(9));
     assert!(!open(11));
-    has(&l.tool(&b, "hive_say", json!({ "room": "r1", "text": "one more thing" })), &["NOT SENT", "nobody is waiting for it any more"]);
+    has(&l.tool(&b, "hive_say", json!({ "room": "r1", "text": "one more thing" })), &["SENT.", "paused"]);
     // What it has not read yet is not lost, and its problem is still open.
     has(&l.inbox(&a), &["The fee is 2 since May."]);
     // Nothing new is opened for somebody who is not there.
@@ -1972,7 +1974,7 @@ async fn on_return_everything_goes_on_in_the_same_room() {
             reminders += news.iter().filter(|m| m.text.contains("Not settled yet")).count();
             l.read(&a, 2 * turn + 1);
         }
-        l.hive.with(|s| s.progress(&a, 2 * turn + 1, true, &[], Instant::now() - minutes(15)));
+        l.hive.with(|s| s.progress(&a, 2 * turn + 1, true, &[], Instant::now() - A_LITTLE_TOO_LONG));
         l.hive.with(|s| s.tidy(Instant::now()));
         assert!(!l.hive.with(|s| s.has_room(&a, "p1")), "nobody waits in it for hours");
         l.hive.moved(&a, 2 * turn + 2, false, &[]);
@@ -2019,7 +2021,7 @@ async fn on_return_only_what_is_new_is_looked_at() {
     l.quiet(&[&a]).await;
     l.read(&a, 2);
     l.read(&b, 2);
-    l.hive.with(|s| s.progress(&a, 2, true, &[], Instant::now() - minutes(12)));
+    l.hive.with(|s| s.progress(&a, 2, true, &[], Instant::now() - A_LITTLE_TOO_LONG));
     l.hive.with(|s| s.tidy(Instant::now()));
     let c = l.join("C", &["the fee is 2 on Sundays"]);
     l.quiet(&[&a, &c]).await;
@@ -2166,4 +2168,223 @@ async fn an_answer_that_may_quote_a_possible_link_stays_with_those_who_may_read_
     l.fail(&c, "two", "fee too");
     l.quiet(&[&c]).await;
     assert!(!l.inbox(&c).contains("7 for staff"), "{}", l.inbox(&c));
+}
+
+/// Agents with a problem each, one after the other: (agent, name, text). Each has read what came.
+async fn stuck(l: &Lab, all: &[(&String, &str, &str)]) {
+    for (x, name, text) in all {
+        l.fail(x, name, text);
+        l.quiet(&[x]).await;
+        l.read(x, 2);
+    }
+}
+impl Lab {
+    /// Has finished so many minutes ago, and the clock of the server has ticked.
+    fn paused(&self, id: &str, step: u64, minutes: u64) {
+        self.hive.with(|s| s.progress(id, step, true, &[], Instant::now() - Duration::from_secs(minutes * 60)));
+        self.hive.with(|s| s.tidy(Instant::now()))
+    }
+    async fn goes_on(&self, id: &String, step: u64) {
+        self.hive.moved(id, step, false, &[]);
+        self.quiet(&[id]).await
+    }
+    fn say(&self, id: &str, room: &str, text: &str) -> String {
+        self.tool(id, "hive_say", json!({ "room": room, "text": text }))
+    }
+}
+fn fee() -> Lab {
+    lab(Script { rules: vec![("fee", "fee", true)], ..Script::default() })
+}
+
+#[tokio::test]
+async fn an_answer_during_the_rest_is_there_on_return() {
+    let l = fee();
+    let (a, b) = (l.join("A", &["own"]), l.join("B", &["the fee rule"]));
+    stuck(&l, &[(&a, "one", "fee for adults")]).await;
+    // B has read the question and is busy with a long test run.
+    has(&l.read(&b, 2), &["thought of you"]);
+    l.paused(&a, 2, 12);
+    has(&l.say(&b, "r1", "2 euros since May"), &["SENT.", "paused"]);
+    let waiting = l.hive.with(|s| s.unread(&a));
+    assert!(waiting.iter().any(|m| m.own && m.text.contains("2 euros since May")), "{waiting:?}");
+    l.goes_on(&a, 3).await;
+    has(&l.inbox(&a), &["2 euros since May"]);
+    assert!(!l.hive.with(|s| s.worth_waiting(&a)), "B has answered");
+}
+
+#[tokio::test]
+async fn what_was_said_elsewhere_during_the_rest_is_there_on_return() {
+    let l = fee();
+    let (a, b, c) = (l.join("A", &["own"]), l.join("B", &["the fee rule"]), l.join("C", &["mine"]));
+    stuck(&l, &[(&a, "one", "fee for adults"), (&c, "two", "fee for dogs")]).await;
+    l.read(&b, 2);
+    l.paused(&a, 2, 12);
+    has(&l.say(&b, "r1", "2 euros since May"), &["SENT.", "r2"]);
+    has(&l.read(&c, 3), &["2 euros since May"]);
+    l.goes_on(&a, 3).await;
+    has(&l.inbox(&a), &["in another room", "2 euros since May"]);
+}
+
+#[tokio::test]
+async fn one_problem_in_two_resting_rooms_goes_on_in_the_newer_one() {
+    let l = fee();
+    let (a, _b) = (l.join("A", &["own"]), l.join("B", &["the fee rule"]));
+    stuck(&l, &[(&a, "one", "fee same: dogs")]).await;
+    l.paused(&a, 2, 25);
+    let (c, d) = (l.join("C", &["mine"]), l.join("D", &["the new fee table"]));
+    stuck(&l, &[(&c, "two", "fee same: dogs")]).await;
+    l.read(&d, 2);
+    l.say(&d, "r2", "3 euros, see the table");
+    l.paused(&c, 2, 12);
+    l.goes_on(&a, 3).await;
+    has(&l.read(&a, 4), &["r2", "3 euros, see the table"]);
+    has(&l.say(&a, "r2", "Does it hold on Sundays?"), &["SENT."]);
+}
+
+#[tokio::test]
+async fn nobody_found_is_said_once_however_often_it_pauses() {
+    let l = fee();
+    let (a, _b) = (l.join("A", &["own"]), l.join("B", &["maps"]));
+    l.fail(&a, "one", "fee for adults");
+    l.quiet(&[&a]).await;
+    let mut all = l.read(&a, 2);
+    for n in 1..=3 {
+        l.paused(&a, 2 * n, 12);
+        l.goes_on(&a, 2 * n + 1).await;
+        all += &l.read(&a, 2 * n + 1);
+    }
+    assert_eq!(all.matches("Nobody found yet").count(), 1, "{all}");
+}
+
+#[tokio::test]
+async fn a_line_that_was_taken_back_brings_nobody_in() {
+    let l = fee();
+    let (a, b, c) = (l.join("A", &["own"]), l.join("B", &["the fee rule"]), l.join("C", &["mine"]));
+    stuck(&l, &[(&a, "one", "fee for adults"), (&c, "two", "fee for dogs")]).await;
+    l.read(&b, 2);
+    assert!(l.hive.with(|s| s.take_back("pB", &b, "the fee rule")));
+    l.hive.with(|s| s.tidy(Instant::now()));
+    assert_eq!(l.inbox(&b), "");
+}
+
+#[tokio::test]
+async fn news_reaches_whoever_paused_while_others_went_on_in_its_room() {
+    let l = lab(Script { rules: vec![("lock", "lock", true), ("dogs", "dogs", true)], ..Script::default() });
+    let (a, c, _b) = (l.join("A", &["own"]), l.join("C", &["mine"]), l.join("B", &["the lock rule"]));
+    stuck(&l, &[(&a, "one", "dogs, lock"), (&c, "two", "lock for cats")]).await;
+    let same = Hit { card: a.clone(), kind: Kind::Stuck("p1".into()), text: "one: dogs, lock".into(), sure: true };
+    l.hive.with(|s| s.gather(&c, "p1", &[same], Instant::now()));
+    l.paused(&a, 2, 12);
+    assert!(l.hive.with(|s| s.has_room(&a, "p1")), "C still needs it");
+    let d = l.join("D", &["since Monday dogs are free"]);
+    l.quiet(&[&d, &a, &c]).await;
+    l.goes_on(&a, 3).await;
+    has(&l.inbox(&a), &["since Monday dogs are free"]);
+}
+
+#[tokio::test]
+async fn whoever_speaks_before_its_step_is_reported_still_gets_the_news() {
+    let l = fee();
+    let (a, _b) = (l.join("A", &["own"]), l.join("B", &["the fee rule"]));
+    stuck(&l, &[(&a, "one", "fee for adults")]).await;
+    l.paused(&a, 2, 12);
+    let c = l.join("C", &["the fee is 2 on Sundays"]);
+    l.quiet(&[&a, &c]).await;
+    l.say(&a, "r1", "I am back.");
+    l.goes_on(&a, 3).await;
+    has(&l.inbox(&a), &["the fee is 2 on Sundays"]);
+}
+
+#[tokio::test]
+async fn whoever_only_asks_back_has_not_told_it_yet() {
+    for (words, told) in [("Which shop do you test?", false), ("Sure. Which shop do you test?", false), ("It is 2 euros since May. Does that fit?", true)] {
+        let l = fee();
+        let (a, b, c) = (l.join("A", &["own"]), l.join("B", &["the fee rule"]), l.join("C", &["mine"]));
+        stuck(&l, &[(&a, "one", "fee for adults")]).await;
+        l.read(&b, 2);
+        l.say(&b, "r1", words);
+        stuck(&l, &[(&c, "two", "fee for dogs")]).await;
+        l.hive.with(|s| (s.close(&a, Instant::now()), s.tidy(Instant::now())));
+        assert_eq!(l.inbox(&b).contains("room r2"), !told, "{words}");
+    }
+}
+
+#[tokio::test]
+async fn whoever_has_settled_its_problem_is_not_held_up_by_the_others() {
+    let l = fee();
+    let (a, b, c, d) = (l.join("A", &["own"]), l.join("B", &["the fee rule"]), l.join("C", &["mine"]), l.join("D", &["else"]));
+    stuck(&l, &[(&a, "one", "fee same: dogs"), (&c, "two", "same: dogs"), (&d, "three", "fee for cats")]).await;
+    l.read(&b, 2);
+    l.tool(&a, "hive_solved", json!({ "room": "r1", "answer": "Only mine: a typo." }));
+    for x in [&a, &c, &d] {
+        l.read(x, 3);
+    }
+    l.say(&b, "r1", "2 euros since May");
+    l.say(&d, "r2", "Do cats pay?");
+    l.say(&b, "r2", "Cats pay nothing.");
+    has(&l.inbox(&c), &["2 euros since May", "Cats pay nothing."]);
+    let all = l.hive.with(|s| s.unread(&a));
+    assert!(!all.iter().any(|m| m.own || m.text.contains("Cats pay nothing.")), "{all:?}");
+    assert!(!l.hive.with(|s| s.has_news(&a)));
+}
+
+#[tokio::test]
+async fn thanks_brings_nobody_in_but_a_question_does() {
+    let l = fee();
+    let (a, b, c) = (l.join("A", &["own"]), l.join("B", &["the fee rule"]), l.join("C", &["mine"]));
+    stuck(&l, &[(&a, "one", "fee for adults")]).await;
+    l.read(&b, 2);
+    l.say(&b, "r1", "2 euros for everybody since May");
+    stuck(&l, &[(&c, "two", "fee for dogs")]).await;
+    has(&l.say(&c, "r2", "Thanks, that fits exactly."), &["SENT.", "nobody is asked"]);
+    assert_eq!(l.inbox(&b), "");
+    assert_eq!(l.say(&c, "r2", "Does it hold on Sundays?"), "SENT.");
+    has(&l.inbox(&b), &["room r2", "Does it hold on Sundays?"]);
+}
+
+#[tokio::test]
+async fn two_that_finish_together_do_not_wait_for_each_other_across_rooms() {
+    let l = lab_with(Script { rules: vec![("fee", "fee", true), ("age", "age", true)], ..Script::default() }, Duration::from_secs(4));
+    let (c, a, b) = (l.join_quiet("C", &["the age rule"]), l.join("A", &["own"]), l.join_quiet("B", &["the fee rule"]));
+    // B is asked in the room of A. C has the same line on the table and hears B from there.
+    for (x, name, text) in [(&a, "one", "fee for adults"), (&c, "two", "fee for dogs"), (&b, "three", "age is wrong")] {
+        l.fail(x, name, text);
+        l.quiet(&[x]).await;
+    }
+    for x in [&b, &c] {
+        let mine: Vec<u64> = l.hive.with(|s| s.unread(x)).iter().filter(|m| m.own).map(|m| m.id).collect();
+        l.hive.with(|s| s.progress(x, 2, false, &mine, Instant::now()));
+    }
+    let limit = Duration::from_secs(45);
+    let (x, y) = tokio::join!(l.hive.last_look(&b, limit), l.hive.last_look(&c, limit));
+    assert!(x.1.min(y.1) < Duration::from_secs(1), "nobody can answer while both wait: {:?}, {:?}", x.1, y.1);
+}
+
+#[tokio::test]
+async fn nobody_hears_the_same_words_twice_when_rooms_become_one() {
+    let l = fee();
+    let (a, b, c) = (l.join("A", &["own"]), l.join("B", &["the fee rule"]), l.join("C", &["mine"]));
+    stuck(&l, &[(&a, "one", "fee for adults"), (&c, "two", "fee for dogs")]).await;
+    l.read(&b, 2);
+    l.say(&b, "r1", "2 euros since May");
+    let mut heard = l.read(&a, 3);
+    l.read(&c, 3);
+    let same = Hit { card: a.clone(), kind: Kind::Stuck("p1".into()), text: "one: fee for adults".into(), sure: true };
+    l.hive.with(|s| s.gather(&c, "p1", &[same], Instant::now()));
+    heard += &l.inbox(&a);
+    assert_eq!(heard.matches("2 euros since May").count(), 1, "{heard}");
+}
+
+#[tokio::test]
+async fn news_from_the_first_minute_of_a_pause_is_not_missed() {
+    let l = fee();
+    let (a, _b) = (l.join("A", &["own"]), l.join("B", &["the fee rule"]));
+    stuck(&l, &[(&a, "one", "fee for adults")]).await;
+    // The clock of the server has not ticked since.
+    l.hive.with(|s| s.progress(&a, 2, true, &[], Instant::now() - A_LITTLE_TOO_LONG));
+    let c = l.join("C", &["the fee is 2 on Sundays"]);
+    l.quiet(&[&a, &c]).await;
+    assert!(!l.inbox(&a).contains("Sundays"));
+    l.goes_on(&a, 3).await;
+    has(&l.inbox(&a), &["the fee is 2 on Sundays"]);
 }

@@ -297,3 +297,75 @@ test("if its person cannot be told, the agent still gets it, and nobody waits", 
   await until(() => seen(lab).includes(5), "read")
   assert.match(agent.step().join(), /the fee is 20/)
 })
+
+test("what the server has taken back while the helper was thinking does not come back", async () => {
+  const lab = await server()
+  lab.say = "NOT SENT: that room is closed, nobody is waiting for it any more."
+  let drop = () => {}
+  const { agent, said } = finished(lab.url, [async () => (drop(), await wait(100), '{"say":[{"room":"r4","text":"25"}]}')])
+  drop = () => lab.push({ type: "drop", session: agent.session, ids: [5] })
+  agent.idle()
+  await said(lab, { id: 5, room: "r4", text: "[Hive, room r4] words of team D" })
+  await until(() => seen(lab).includes(5), "read")
+  assert.deepEqual(agent.step(), [])
+})
+
+test("a very long message is answered too, and does not stand in the way of others", async () => {
+  const lab = await server()
+  const { agent, said } = finished(lab.url, ['{"say":[]}'])
+  agent.idle()
+  await said(lab, { id: 1, room: "r1", text: "x".repeat(12_100) })
+  await said(lab, { id: 2, room: "r2", text: "short question?" })
+  await until(() => seen(lab).includes(1) && seen(lab).includes(2), "both read")
+})
+
+test("after its time nobody waits for an agent, and help for its own problem stays unread until it goes on", async (t) => {
+  const lab = await server()
+  const { agent, prompts, said } = finished(lab.url, ['{"say":[]}'])
+  await until(() => agent.session, "joined")
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() })
+  agent.output(FAIL)
+  agent.idle()
+  t.mock.timers.tick(60 * 60_000)
+  // A new server believes that it has just finished.
+  const before = agent.session
+  lab.known.clear()
+  agent.back()
+  await until(() => agent.session && agent.session !== before, "a new session")
+  await said(lab, { id: 1, room: "r1", text: "question?" })
+  await said(lab, { id: 2, room: "r2", text: "the rule is new", own: true })
+  await until(() => seen(lab).includes(1), "nobody waits for it")
+  await wait(200)
+  assert.equal(prompts.length, 0)
+  assert.ok(!seen(lab).includes(2), "the server keeps it, also if the program ends")
+  assert.match(agent.step().join(), /the rule is new/)
+})
+
+test("the person goes on while the helper is speaking: nothing more is said or settled in its name", async () => {
+  const lab = await server()
+  lab.slow = 300
+  const { agent, said } = finished(lab.url, ['{"say":[{"room":"r1","text":"one"},{"room":"r1","text":"two"}],"solved":[{"room":"r1","answer":"It is 20."}],"tell":""}'])
+  agent.output(FAIL)
+  agent.idle()
+  await said(lab, { id: 6, room: "r1", text: "the fee is 20", own: true })
+  await until(() => lab.of("/hive_say").length === 1, "the first words")
+  agent.step()
+  await wait(900)
+  assert.deepEqual([lab.of("/hive_say").length, lab.of("/hive_solved").length], [1, 0])
+})
+
+test("a question that the helper could not answer any more is not lost", async () => {
+  const lab = await server()
+  lab.slow = 300
+  const { agent, said } = finished(lab.url, ['{"say":[{"room":"r1","text":"one"},{"room":"r2","text":"two"}]}'])
+  agent.idle()
+  await said(lab, { id: 1, room: "r1", text: "first question?" })
+  await said(lab, { id: 2, room: "r2", text: "second question?" })
+  await until(() => lab.of("/hive_say").length === 1, "the first words")
+  agent.step()
+  await wait(600)
+  const next = agent.step().join()
+  assert.match(next, /second question/)
+  assert.doesNotMatch(next, /first question/)
+  assert.equal(lab.of("/hive_say").length, 1)
+})

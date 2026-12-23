@@ -38,7 +38,38 @@ struct Day {
     read: BTreeMap<(String, String), BTreeSet<&'static str>>,
 }
 
+fn may(people: &RwLock<People>, team: &str, other: &str) -> bool {
+    people.read().unwrap().may_meet(team, other)
+}
+
 impl Day {
+    fn join(&mut self, person: &str, team: &'static str) {
+        let id = self.swarm.open(person, "pc", "x", "test", self.now).unwrap();
+        self.swarm.profile(&id, "w", &[format!("q{team}q one"), format!("q{team}q two")]).unwrap();
+        if self.dice.roll(2) == 0 {
+            self.swarm.answers_quietly(&id)
+        }
+        self.swarm.progress(&id, 1, false, &[], self.now);
+        self.agents.push((id, team))
+    }
+
+    /// After a change of rights: neither among what is still unread, nor among the remembered answers.
+    fn nothing_forbidden_is_left(&self, people: &RwLock<People>, seed: u64) {
+        for (id, team) in &self.agents {
+            for m in self.swarm.unread(id) {
+                for t in teams_in(&m.text) {
+                    assert!(may(people, team, t), "day {seed}: {id} of {team} still has unread words of {t}: {}", m.text)
+                }
+            }
+        }
+        for team in TEAMS {
+            let answers = self.swarm.answers(Some(team)).to_string();
+            for t in teams_in(&answers) {
+                assert!(may(people, team, t), "day {seed}: {team} sees an answer with words of {t}: {answers}")
+            }
+        }
+    }
+
     /// Random hits, as a very bad model would find them.
     fn search(&mut self, me: &str, keys: &[String]) {
         for key in keys {
@@ -87,30 +118,25 @@ fn nobody_reads_words_of_a_team_it_may_not_meet() {
         let mut people = People::open(dir.path()).unwrap();
         for t in TEAMS {
             people.add_team(t).unwrap();
-            people.add_person(&format!("p{t}"), t, false).unwrap();
+            people.add_person(&format!("p{t}"), t, t == "A").unwrap();
         }
         let people = Arc::new(RwLock::new(people));
         let swarm = Swarm::new(people.clone(), Duration::from_secs(3600));
         let mut day = Day { swarm, dice: Dice(seed * 7919 + 13), now: Instant::now(), agents: vec![], read: BTreeMap::new() };
         for team in TEAMS.into_iter().chain(TEAMS) {
-            let id = day.swarm.open(&format!("p{team}"), "pc", "x", "test", day.now).unwrap();
-            day.swarm.profile(&id, "w", &[format!("q{team}q one"), format!("q{team}q two")]).unwrap();
-            if day.dice.roll(2) == 0 {
-                day.swarm.answers_quietly(&id)
-            }
-            day.swarm.progress(&id, 1, false, &[], day.now);
-            day.agents.push((id, team))
+            day.join(&format!("p{team}"), team)
         }
         for step in 0..60u64 {
             day.now += Duration::from_secs(day.dice.roll(300) as u64);
             let now = day.now;
             let (me, team) = day.agents[day.dice.roll(day.agents.len())].clone();
-            match day.dice.roll(15) {
+            match day.dice.roll(17) {
                 0 => {
                     let some = [0; 3].map(|_| TEAMS[day.dice.roll(5)].to_string());
                     let meets = (day.dice.roll(4) > 0).then(|| some.into());
                     people.write().unwrap().set_meets(TEAMS[day.dice.roll(5)], meets).unwrap();
-                    day.swarm.rights_changed(now)
+                    day.swarm.rights_changed(now);
+                    day.nothing_forbidden_is_left(&people, seed)
                 }
                 1..=3 => {
                     let keys = day.swarm.failed(&me, &[(format!("check {step}"), format!("q{team}q {step}"))], now);
@@ -141,13 +167,28 @@ fn nobody_reads_words_of_a_team_it_may_not_meet() {
                         day.swarm.goes_on_again(&me, now);
                     }
                 }
+                14 => {
+                    // Somebody moves to another team. Its agents there start afresh.
+                    let person = format!("p{}", TEAMS[day.dice.roll(5)]);
+                    let to = TEAMS[day.dice.roll(5)];
+                    if people.read().unwrap().person(&person).unwrap().team == to {
+                        continue;
+                    }
+                    people.write().unwrap().change_person(&person, Some(to), None).unwrap();
+                    day.swarm.rights_changed(now);
+                    day.agents.retain(|(id, _)| day.swarm.session(id).is_some());
+                    day.join(&person, to);
+                    day.nothing_forbidden_is_left(&people, seed)
+                }
                 _ => day.swarm.tidy(now),
             }
             for (person, _, push) in day.swarm.outgoing() {
                 let Push::Message { session, message } = push else { continue };
+                // Whatever is on the way to an agent that has just been closed is not read by anybody.
+                let Some(team) = day.swarm.session(&session).map(|s| s.team.clone()) else { continue };
                 read += 1;
                 for t in teams_in(&message.text) {
-                    assert!(people.read().unwrap().may_meet(&person[1..], t), "day {seed}, step {step}: {person} reads words of {t}: {}", message.text);
+                    assert!(may(&people, &team, t), "day {seed}, step {step}: {person} of {team} reads words of {t}: {}", message.text);
                     if let Some(room) = message.room.as_ref().filter(|_| !message.text.contains("ossible link")) {
                         day.read.entry((session.clone(), room.clone())).or_default().insert(t);
                     }

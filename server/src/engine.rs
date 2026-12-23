@@ -523,10 +523,7 @@ impl Hive {
                 self.start(me, vec![key]);
                 "SENT. Whoever may know is brought into a room with you. Keep working, answers arrive on their own.".into()
             }),
-            "hive_say" => self.with(|s| s.say(me, &text("room"), &text("text"), now)).map(|needed| match needed {
-                None => "SENT.".into(),
-                Some(room) => format!("SENT. That room is over, so it went to room {room}, where the same is still needed."),
-            }),
+            "hive_say" => self.with(|s| s.say(me, &text("room"), &text("text"), now)),
             "hive_solved" => self.with(|s| s.solved(me, &text("room"), &text("answer"), now)).map(|()| {
                 self.keep_soon();
                 "SENT. Hive keeps the answer for the next one.".into()

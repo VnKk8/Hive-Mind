@@ -51,6 +51,8 @@ export class Agent {
   #answers = 0
   #thinking: AbortController | undefined
   readonly #looked = new Set<number>()
+  /** What the server has taken back. */
+  readonly #gone = new Set<number>()
   /** Where it was asked something since it has finished, and whether the problem there is its own. */
   readonly #places = new Map<string, boolean>()
   /** What was said since the agent has finished, and the part of it that was said in its name. */
@@ -127,6 +129,7 @@ export class Agent {
     this.#read = []
     // Rooms and messages are counted anew there.
     this.#looked.clear()
+    this.#gone.clear()
     this.#places.clear()
   }
 
@@ -142,7 +145,10 @@ export class Agent {
       this.#forget()
       return this.#leave()
     }
-    if (push.type === "drop") return void (this.#inbox = this.#inbox.filter((m) => !push.ids.includes(m.id)))
+    if (push.type === "drop") {
+      for (const id of push.ids) this.#gone.add(id)
+      return void (this.#inbox = this.#inbox.filter((m) => !this.#gone.has(m.id)))
+    }
     if (this.#seen.has(push.id)) {
       // Sent again although it was read: the server has not heard of it.
       if (!this.#read.includes(push.id) && !this.#inbox.some((m) => m.id === push.id)) this.#read.push(push.id)
@@ -309,7 +315,8 @@ export class Agent {
         const quiet = this.#quiet, since = this.#since, session = this.#session
         const here = () => this.#idle && !this.#closed && this.#since === since && this.#session === session
         const news = this.#unanswered()
-        if (!quiet || !here() || !news.length || Date.now() - since > STAYS) return
+        if (!quiet || !here() || !news.length) return
+        if (Date.now() - since > STAYS) return this.#tooLate()
         for (const m of news) {
           this.#looked.add(m.id)
           this.#places.set(m.room!, !!m.own || !!this.#places.get(m.room!))
@@ -330,6 +337,15 @@ export class Agent {
     }
   }
 
+  /** Nobody should wait for an answer now. Help for the agent itself stays unread: the server keeps it until the agent goes on. */
+  #tooLate() {
+    const others = this.#inbox.filter((m) => !m.note && m.room && !m.own && !this.#looked.has(m.id)).map((m) => m.id)
+    if (!others.length) return
+    for (const id of others) this.#looked.add(id)
+    this.#read.push(...others)
+    this.#later(this.#progress({ idle: true }))
+  }
+
   async #think(quiet: Quiet, prompt: string): Promise<Answer | undefined> {
     const thinking = (this.#thinking = new AbortController())
     const end = AbortSignal.any([thinking.signal, AbortSignal.timeout(THINKS)])
@@ -343,19 +359,21 @@ export class Agent {
   async #act(quiet: Quiet, answer: Answer, news: Message[], here: () => boolean) {
     // What came while the model was thinking may be a correction. It is looked at next, and nothing is settled or told before.
     const newer = this.#inbox.filter((m) => m.own && !m.note && !this.#looked.has(m.id))
+    // Now, because once a problem is settled the server takes back what was said about it.
     const own = this.#inbox.filter((m) => m.own && this.#looked.has(m.id))
+    const session = this.#session, say = answer.say.filter((x) => this.#places.has(x.room))
     // What others need is answered now. What concerns the agent itself stays until its person knows it, or until the next step.
     this.#inbox = this.#inbox.filter((m) => m.own || !news.includes(m))
     this.#aside.push(...news.map((m) => m.text))
     // The words of a colleague reach no other room than their own, and settle nothing that is not the agent's own problem.
+    // As soon as its person goes on, the agent speaks for itself again.
     const unsaid = new Set<string>()
-    for (const { room, text } of answer.say)
-      if (this.#places.has(room) && !(await this.#speak("hive_say", room, { room, text }, text))) unsaid.add(room)
+    for (const { room, text } of say) if (!here() || !(await this.#speak("hive_say", room, { room, text }, text))) unsaid.add(room)
     // Not lost: the agent answers it itself at its next step.
-    this.#inbox.push(...news.filter((m) => !m.own && unsaid.has(m.room!)))
+    if (this.#session === session) this.#inbox.push(...news.filter((m) => !m.own && unsaid.has(m.room!) && !this.#gone.has(m.id)))
     for (const { room, answer: text } of answer.solved)
-      if (this.#places.get(room) && !newer.some((m) => m.room === room)) await this.#speak("hive_solved", room, { room, answer: text }, `settled: ${text}`)
-    if (answer.tell && news.some((m) => m.own) && !newer.length && here()) {
+      if (here() && this.#places.get(room) && !newer.some((m) => m.room === room)) await this.#speak("hive_solved", room, { room, answer: text }, `settled: ${text}`)
+    if (answer.tell && news.some((m) => own.includes(m)) && !newer.length && here()) {
       const said = this.#spoke.length ? `\n\nSaid in your name:\n${this.#spoke.join("\n")}` : ""
       const told = quiet.notify(`[Hive] This arrived after you had finished. Your user has already seen this line about it: "${answer.tell}"\n\n${own.map((m) => m.text).join("\n\n")}${said}`, answer.tell)
       if (!(await told.then(() => true, (error) => void this.#options.log?.(`Your user was not told: ${error?.message ?? error}`)))) return
@@ -368,7 +386,9 @@ export class Agent {
   #unanswered(): Message[] {
     this.#sort()
     let size = 0
-    return this.#inbox.filter((m) => !m.note && m.room && !this.#looked.has(m.id) && (size += m.text.length) <= 2 * PER_STEP)
+    // One that is too long for that comes alone.
+    const fits = (m: Message) => (!size || size + m.text.length <= 2 * PER_STEP) && !!(size += m.text.length)
+    return this.#inbox.filter((m) => !m.note && m.room && !this.#looked.has(m.id) && fits(m))
   }
 
   /** Whether it was sent. */
