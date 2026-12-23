@@ -172,6 +172,17 @@ impl Hive {
         }
     }
 
+    /// Whether a new question is about something that the agent has open already. Without an answer it stands for itself.
+    async fn relate(&self, me: &str, keys: &[String]) {
+        for key in keys {
+            let Some((question, open)) = self.with(|s| s.may_be_about(me, key)) else { continue };
+            let texts: Vec<String> = open.iter().map(|o| o.1.clone()).collect();
+            if let Ok(Some(i)) = self.search.same_problem(&question, &texts).await {
+                self.with(|s| s.is_about(me, key, &open[i].0, Instant::now()))
+            }
+        }
+    }
+
     /// A failing check or a question: against everybody. First a quick look, a few profiles per question. Then a thorough one, only for what is still unexplained.
     /// `late`: only against the knowledge base, everybody else was asked before.
     async fn look(self: Arc<Self>, me: String, keys: Vec<String>, late: bool, run: Running) {
@@ -190,13 +201,16 @@ impl Hive {
             let parts = cards.len().div_ceil(size);
             let groups: Vec<Vec<_>> = (0..parts).map(|i| cards.iter().skip(i).step_by(parts).cloned().collect()).collect();
             let asked = std::slice::from_ref(&asker);
-            let answers = futures::future::join_all(groups.iter().map(|g| self.search.fits(asked, g, look, look == Look::Quick))).await;
+            let search = futures::future::join_all(groups.iter().map(|g| self.search.fits(asked, g, look, look == Look::Quick)));
+            // At the same time, so that nobody waits longer for it.
+            let answers = if look == Look::Quick { futures::join!(search, self.relate(&me, &left)).0 } else { search.await };
             if answers.iter().all(Result::is_err) {
                 return self.with(|s| {
                     for (key, ids) in &known {
                         let possible = s.unjudged(ids);
                         s.hint(&me, key, &possible, Instant::now())
                     }
+                    s.settle_in(&me, &keys);
                     s.no_search(&me)
                 });
             }
@@ -222,6 +236,7 @@ impl Hive {
                     s.hint(&me, key, maybe, Instant::now())
                 }
             }
+            s.settle_in(&me, &keys);
             if !late {
                 s.nobody(&me, &keys)
             }

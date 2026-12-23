@@ -89,6 +89,9 @@ const swatch = (color) => el("svg", { class: "swatch", viewBox: "0 0 30 18", "ar
 const swipe = (share, color, seed) => el("svg", { class: "swipe", viewBox: "0 0 320 18", "aria-hidden": "true" }, share > 0 && stroke([[2, 9], [Math.max(9, 318 * share), 9]], 13, color, seed, .3))
 
 const brush = () => el("svg", { class: "brush", viewBox: "0 0 220 14", "aria-hidden": "true" }, el("path", { d: "M2 9C30 3 66 2 104 3.500 146 5 178 3 214 6l3 1.500-9 .500c-40 2-70 .500-106 1.500C70 10.500 40 12.500 8 12.500Z" }))
+/** A small painted sign in front of what is no ordinary message: a stack of pages, a cell of the comb, a tick. */
+const SIGNS = { base: ["var(--blue)", [[8, 20], [94, 17]], [[8, 50], [94, 50]], [[8, 82], [94, 79]]], memory: ["var(--honey)", [[42, 12], [50, 8], [87, 29], [87, 71], [50, 92], [13, 71], [13, 29], [36, 16]]], answer: ["var(--mint)", [[10, 52], [38, 82], [92, 14]]] }
+const sign = (kind) => { const [color, ...strokes] = SIGNS[kind]; return el("svg", { class: "sign", viewBox: "0 0 100 100", "aria-hidden": "true" }, strokes.map((s, i) => stroke(s, 18, color, 11 + i, .1))) }
 const title = (text, more) => [el("h1", {}, text), brush(), more && el("p", { class: "soft" }, more)]
 
 async function api(path, method = "GET", body) {
@@ -154,6 +157,8 @@ const words = { joined: "started working", "check failed": "has a failed check",
 const clock = (s) => new Date(s * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
 const long = (s) => s < 60 ? "less than a minute" : s < 5400 ? `${Math.round(s / 60)} min` : `${Math.round(s / 3600)} h`
 const openFor = (s) => s < 60 ? "just opened" : `open for ${long(s)}`
+/** The time, and the day if it was not today. */
+const when = (s) => { const d = new Date(s * 1000); return d.toDateString() === new Date().toDateString() ? clock(s) : `${d.toLocaleDateString([], { day: "numeric", month: "short" })}, ${clock(s)}` }
 const since = (unix) => Date.now() / 1000 - unix
 const many = (n, one, more = one + "s") => `${n.toLocaleString()} ${n === 1 ? one : more}`
 const list = (names) => names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`
@@ -326,6 +331,25 @@ async function live() {
 
 // ---- my agents: only the person themselves sees this page
 
+/** The name of the check stands out, and what went wrong follows below. */
+const topic = (r) => { const name = r.check && r.about.startsWith(`${r.check}: `) ? r.check : ""; return [name && el("strong", {}, name), prose(name ? r.about.slice(name.length + 2) : r.about)] }
+/** What came into a room without anybody saying it: from the knowledge base, from what Hive remembers, and from what colleagues share. */
+const SHOWN = 3
+const find = (l) => {
+  const parts = l.kind === "base" ? settled(l.text) : l.answer && { about: l.about, answer: l.answer, said: [] }
+  const head = { base: l.sure ? "Knowledge base" : "Knowledge base, may fit", memory: l.sure ? "Hive remembers" : "Hive remembers, may fit" }[l.kind] ?? (l.mine ? "Your agent knows" : l.sure ? `${l.from} knows` : `${l.from} may know`)
+  const day = l.confirmed && new Date(`${l.confirmed}T12:00`).toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" })
+  const foot = l.kind === "base" ? [`Entry ${l.entry} from ${l.team}`, day && (l.alone ? `written down on ${day}, nobody has confirmed it since` : `last confirmed on ${day}`)] : l.kind === "memory" && l.answer ? [`Settled by ${l.team} in ${l.project}, ${when(l.at)}`] : []
+  return el("li", { class: `${l.kind}${l.sure ? "" : " maybe"}` }, el("small", {}, l.kind !== "colleague" && sign(l.kind), el("b", {}, head)),
+    parts ? [el("div", { class: "before" }, prose(parts.about)), el("div", { class: "answer" }, prose(parts.answer)), parts.said.length > 0 && el("div", { class: "before" }, "Colleagues said:", el("ul", {}, parts.said.map((t) => el("li", {}, inline(t)))))] : prose(l.text),
+    l.doubtful && el("p", { class: "warn" }, `Doubtful: ${l.objection ?? "somebody objects"}`), l.check_again && el("p", { class: "warn" }, "Somebody should check this again."),
+    foot.length > 0 && el("small", {}, `${foot.filter(Boolean).join(", ")}.${l.limited ? " Not everybody may read it." : ""}`))
+}
+const finds = (r, key) => {
+  const rank = (l) => (l.sure ? 0 : 3) + ["base", "memory", "colleague"].indexOf(l.kind), all = [...r.knows].sort((x, y) => rank(x) - rank(y)), more = all.slice(SHOWN)
+  return [el("ul", { class: "finds" }, all.slice(0, SHOWN).map(find)), more.length > 0 && el("details", { class: "rest", "data-key": key }, el("summary", {}, `${more.length} more`), el("ul", { class: "finds" }, more.map(find)))]
+}
+
 const KIND = { opencode: "OpenCode", claude: "Claude Code", codex: "Codex", mcp: "MCP" }
 async function mine() {
   const { agents } = await api("/v1/mine")
@@ -345,10 +369,10 @@ async function mine() {
     p.state === "nobody" && "If you or a colleague know more, tell your agent. ", p.room && a.rooms.some((r) => r.id === p.room) && el("button", { class: "link", "data-key": `go-${a.id}-${p.name}`, onclick: () => toRoom(`${a.id}-${p.room}`) }, "See the room")))
   const live = (r) => r.state === "waiting" || r.state === "talking"
   const room = (a, r, i) => el("details", { "data-key": `${a.id}-${r.id}`, class: "talk", open: live(r) && i < 2 }, el("summary", {}, el("span", {}, crowd(r.teams)), el("small", {}, `${ROOM[r.state]}. ${r.work ? "They work on the same thing" : r.asked ? "About a problem of your agent" : "Your agent was asked for help"}`)),
-    el("div", { class: "topic" }, prose(r.about)),
-    r.knows.length > 0 && el("dl", { class: "knows" }, r.knows.map((l) => [el("dt", {}, l.mine ? "Your agent knows" : l.sure ? `${l.from} knows` : `${l.from} may know`), el("dd", {}, prose(l.text))])),
-    r.said.length ? el("ol", { class: "said" }, r.said.map((p, n) => { const before = r.said[n - 1], same = before && before.from === p.from && before.mine === p.mine && !p.settled && !before.settled && p.at - before.at < 300
-      return el("li", { class: `${p.mine ? "own" : ""} ${p.settled ? "settled" : ""}` }, !same && el("small", {}, el("b", {}, p.mine ? "Your agent" : p.from || "Somebody who left"), p.settled ? " settled it" : "", el("time", { datetime: new Date(p.at * 1000).toISOString() }, clock(p.at))), prose(p.text)) })) : el("p", { class: "soft" }, "Nobody has said anything yet."))
+    el("div", { class: "topic" }, el("small", {}, r.work ? "What they work on" : `${r.check ? "Failed check" : "Question"} in ${r.project}`), topic(r)),
+    r.knows.length > 0 && finds(r, `${a.id}-${r.id}-finds`),
+    r.said.length ? el("ol", { class: "said" }, r.said.map((p, n) => { const before = r.said[n - 1], same = before && before.from === p.from && before.mine === p.mine && !p.settled && !before.settled && !p.question && p.at - before.at < 300
+      return el("li", { class: p.settled ? "settled" : `${p.mine ? "own" : ""} ${p.question ? "asks" : ""}` }, !same && el("small", {}, p.settled && sign("answer"), el("b", {}, p.mine ? "Your agent" : p.from || "Somebody who left"), p.settled ? " settled it" : p.question ? " asks" : "", el("time", { datetime: new Date(p.at * 1000).toISOString() }, when(p.at))), prose(p.text), p.entry && el("small", {}, `In the knowledge base as entry ${p.entry}.`)) })) : el("p", { class: "soft" }, "Nobody has said anything yet."))
   const agent = (a, i) => el("details", { class: a.online ? "agent" : "agent closed", "data-key": a.id, open: agents.length === 1 || (a.online && i < 3) }, el("summary", {}, el("h2", {}, a.project), el("small", {}, facts(a))),
     el("div", { class: "two" },
       el("div", {}, a.problems.length > 0 && [el("h3", {}, "Its problems"), el("ul", { class: "cards plain" }, a.problems.map((p) => problem(a, p)))],

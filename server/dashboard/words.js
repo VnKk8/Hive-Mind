@@ -64,3 +64,9 @@ function pieces(text) {
   add("text", text.slice(from))
   return out
 }
+
+/** An answer that Hive wrote into the knowledge base, in its parts. null: somebody else wrote this text. */
+function settled(text) {
+  const m = text.match(/^(?:Failed check|Question) in [^:]{1,200}: ([\s\S]+?) Settled: ([\s\S]+?)(?: Colleagues said: ([\s\S]+))?$/)
+  return m && { about: m[1], answer: m[2], said: m[3] ? m[3].split(" / ") : [] }
+}
