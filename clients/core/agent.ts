@@ -292,7 +292,7 @@ export class Agent {
           this.#aside.push(...news.map((m) => m.text))
           for (const { room, text } of answer.say) await this.#speak("hive_say", room, { room, text }, text)
           for (const { room, answer: text } of answer.solved) await this.#speak("hive_solved", room, { room, answer: text }, `settled: ${text}`)
-          const own = news.filter((m) => m.own && this.#inbox.includes(m))
+          const own = news.filter((m) => m.own)
           if (answer.tell && own.length && here()) {
             const said = this.#spoke.length ? `\n\nSaid in your name:\n${this.#spoke.join("\n")}` : ""
             await quiet.notify(`[Hive] This arrived after you had finished. Your user has already seen this line about it: "${answer.tell}"\n\n${own.map((m) => m.text).join("\n\n")}${said}`, answer.tell)

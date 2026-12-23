@@ -50,6 +50,7 @@ test("whoever asks an agent that has finished gets an answer, and its person see
 test("late help that changes the report reaches the person as one quiet line", async () => {
   const lab = await server()
   const { agent, told, said } = finished(lab.url, ['{"say":[],"solved":[{"room":"r1","answer":"The fee is 20 since May."}],"tell":"fee is 50: the service is right, the check is outdated."}'])
+  lab.drops = [6]
   agent.output(FAIL)
   agent.idle()
   await said(lab, { id: 6, room: "r1", text: "[Hive, room r1] B team: the fee is 20 since May", own: true })

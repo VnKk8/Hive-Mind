@@ -1012,7 +1012,7 @@ ${this.#spoke.splice(0).join("\n")}`);
           this.#aside.push(...news.map((m) => m.text));
           for (const { room, text: text3 } of answer.say) await this.#speak("hive_say", room, { room, text: text3 }, text3);
           for (const { room, answer: text3 } of answer.solved) await this.#speak("hive_solved", room, { room, answer: text3 }, `settled: ${text3}`);
-          const own = news.filter((m) => m.own && this.#inbox.includes(m));
+          const own = news.filter((m) => m.own);
           if (answer.tell && own.length && here()) {
             const said = this.#spoke.length ? `
 

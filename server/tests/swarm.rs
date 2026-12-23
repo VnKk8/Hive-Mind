@@ -1674,11 +1674,14 @@ async fn one_colleague_tells_everybody_the_same_thing_only_once() {
     has(&l.read(&a, 3), &["2 euros for everybody since May"]);
     has(&l.read(&c, 3), &["[Hive, room r2]", "B team", "2 euros for everybody since May"]);
     assert!(!l.hive.with(|s| s.worth_waiting(&a) || s.worth_waiting(&c)));
+    // A correction goes the same way as what it corrects.
+    l.tool(&b, "hive_say", json!({ "room": "r1", "text": "Sorry, 3 euros for dogs" }));
+    has(&l.read(&c, 4), &["[Hive, room r2]", "Sorry, 3 euros for dogs"]);
     // The next one gets the line and the words together.
     let d = l.join("A", &["else"]);
     l.fail(&d, "three", "fee for schools");
     l.quiet(&[&d]).await;
-    has(&l.read(&d, 2), &["the fee rule", "2 euros for everybody since May"]);
+    has(&l.read(&d, 2), &["the fee rule", "2 euros for everybody since May", "Sorry, 3 euros for dogs"]);
     assert_eq!(l.inbox(&b), "");
     // Whoever has a question of its own still reaches it.
     assert_eq!(l.tool(&d, "hive_say", json!({ "room": "r3", "text": "Schools too?" })), "SENT.");

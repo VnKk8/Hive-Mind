@@ -177,9 +177,9 @@ impl Session {
     }
 }
 
-/// What an agent has said here first. What it settled or asked is about its own case.
-fn first_words<'a>(room: &'a Room, id: &str) -> Option<&'a Post> {
-    room.posts.iter().find(|p| p.from == id && !p.settled && !p.question)
+/// What an agent has said here. What it settled or asked is about its own case.
+fn words_of<'a>(room: &'a Room, id: &'a str) -> impl Iterator<Item = &'a Post> {
+    room.posts.iter().filter(move |p| p.from == id && !p.settled && !p.question)
 }
 
 /// Drops what is older than `within` and says whether there is room for one more.
@@ -203,7 +203,7 @@ enum Source {
     Known(u64),
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Post {
     from: String,
     /// With its line breaks, because only people read it here.
@@ -1516,7 +1516,9 @@ impl Swarm {
                     if let Source::Session(id) = &l.from {
                         // Whoever asks something wants an answer to exactly that.
                         match self.told_in(id, &l.text, r).filter(|_| !trouble.question) {
-                            Some(there) => self.pass_on(id, there, r),
+                            Some(there) => {
+                                self.pass_on(id, there, r);
+                            }
                             None if !self.join(r, id, false) => continue,
                             None => {}
                         }
@@ -1558,7 +1560,7 @@ impl Swarm {
         self.rooms.iter().enumerate().rev().find_map(|(there, x)| {
             let asked = !x.work && x.members.iter().any(|m| m == id) && !x.askers.iter().any(|m| m == id);
             let same = asked && x.lines.iter().any(|l| l.from == from && l.text == line);
-            let helps = same && (first_words(x, id).is_some() || !x.closed && self.owes(id, x, Instant::now()));
+            let helps = same && (words_of(x, id).next().is_some() || !x.closed && self.owes(id, x, Instant::now()));
             (helps && self.may_hear(r, there)).then_some(there)
         })
     }
@@ -1569,15 +1571,21 @@ impl Swarm {
     }
 
     /// One agent does not have to say the same thing in twenty rooms: what it says about its line in one of them counts in all of them.
-    fn pass_on(&mut self, id: &str, there: usize, r: usize) {
-        let words = first_words(&self.rooms[there], id).map(|p| Post { from: id.into(), text: p.text.clone(), at: p.at, settled: false, question: false });
+    /// Returns what is new in room `r`.
+    fn pass_on(&mut self, id: &str, there: usize, r: usize) -> Vec<String> {
+        let words: Vec<Post> = words_of(&self.rooms[there], id).cloned().collect();
         let teams = self.rooms[there].teams.clone();
         let room = &mut self.rooms[r];
         room.on_call.insert(id.into());
         room.teams.extend(teams);
-        if let Some(p) = words.filter(|p| !room.posts.iter().any(|x| x.from == p.from && x.text == p.text)) {
-            room.posts.push(p)
+        let mut new = vec![];
+        for p in words {
+            if !room.posts.iter().any(|x| x.from == p.from && x.text == p.text) {
+                new.push(clean(&p.text, TEXT));
+                room.posts.push(p)
+            }
         }
+        new
     }
 
     /// The last things said. A newcomer to a busy room should not have to read everything.
@@ -1811,7 +1819,6 @@ impl Swarm {
                 return Err("NOT SENT: nobody else is in that room. Use hive_ask to ask everybody.".into());
             }
         }
-        let first = first_words(&self.rooms[r], me).is_none();
         self.rooms[r].posts.push(Post { from: me.into(), text: hidden.map_or(shown, String::from), at: SystemTime::now(), settled, question: false });
         self.rooms[r].active = now;
         let room = &mut self.rooms[r];
@@ -1821,7 +1828,7 @@ impl Swarm {
             room.read_at.clear();
         }
         room.answered.insert(me.into());
-        if first && !settled {
+        if !settled {
             self.tell_the_others(me, r, now)
         }
         for m in hearing {
@@ -1835,23 +1842,22 @@ impl Swarm {
         Ok(())
     }
 
-    /// The first words of an agent about its line, for the rooms that wait for the same.
+    /// What an agent says about its line, for the rooms that wait for the same. Also what it says later: it may be a correction.
     fn tell_the_others(&mut self, me: &str, r: usize, now: Instant) {
         let lines: Vec<String> = self.rooms[r].lines.iter().filter(|l| l.from == Source::Session(me.into())).map(|l| l.text.clone()).collect();
         for other in 0..self.rooms.len() {
             let x = &self.rooms[other];
             let same = x.lines.iter().any(|l| l.from == Source::Session(me.into()) && lines.contains(&l.text));
-            if x.closed || !x.on_call.contains(me) || first_words(x, me).is_some() || !same || !self.may_hear(other, r) {
+            if x.closed || !x.on_call.contains(me) || !same || !self.may_hear(other, r) {
                 continue;
             }
-            self.pass_on(me, r, other);
-            let Some(words) = first_words(&self.rooms[other], me).map(|p| clean(&p.text, TEXT)) else { continue };
+            let new = self.pass_on(me, r, other);
             let x = &mut self.rooms[other];
             x.active = now;
             let (id, teams, askers) = (x.id.clone(), x.teams.clone(), x.askers.clone());
-            let text = format!("[Hive, room {id}] {}: {words}", self.label(me));
-            for m in askers {
-                self.tell(&m, Some(id.clone()), text.clone(), teams.clone())
+            let who = format!("[Hive, room {id}] {}", self.label(me).replace(", away right now", ""));
+            for (m, words) in askers.iter().flat_map(|m| new.iter().map(move |w| (m, w))) {
+                self.tell(m, Some(id.clone()), format!("{who}: {words}"), teams.clone())
             }
         }
     }
@@ -2070,7 +2076,7 @@ impl Swarm {
                     }) || r.on_call.iter().any(|m| {
                         // Its words are on the way from another room.
                         let theirs = r.lines.iter().find(|l| l.from == Source::Session(m.clone()));
-                        first_words(r, m).is_none() && theirs.and_then(|l| self.told_in(m, &l.text, self.at(&r.id)?)).is_some()
+                        words_of(r, m).next().is_none() && theirs.and_then(|l| self.told_in(m, &l.text, self.at(&r.id)?)).is_some()
                     }))
             })
     }
