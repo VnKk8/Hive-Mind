@@ -4,9 +4,10 @@ use crate::{
     knowledge::{self, Entry, Fault, NewEntry, Proof},
     llm::Look,
     people::People,
-    search::{Hits, Search, Trouble, Verdict},
+    search::{Asker, Card, Hit, Hits, Search, Trouble, Turn, Verdict, likely_first},
     swarm::{Kept, Message, Push, Swarm, ToKeep},
 };
+use futures::FutureExt;
 use serde_json::Value;
 use std::{
     collections::{BTreeSet, HashMap},
@@ -19,6 +20,8 @@ pub const LAST_LOOK: Duration = Duration::from_secs(45);
 pub const TOOLS: [&str; 4] = ["hive_profile", "hive_ask", "hive_say", "hive_solved"];
 const QUICK: usize = 4;
 const THOROUGH: usize = 7;
+/// Of so many agents who most likely know it, the answers count as soon as they are there. All the others are asked about at the same time.
+const LIKELY: usize = 12;
 /// The longest quote that the knowledge base takes.
 const QUOTE: usize = 300;
 
@@ -119,11 +122,11 @@ impl Hive {
         self.start(me, keys)
     }
 
-    /// An agent took a step, or finished. Nobody was brought to it during a long rest, so what is still open is looked for again.
+    /// An agent took a step, or finished. Nobody was brought to it while it rested, so what is still open is looked for again.
     pub fn moved(self: &Arc<Self>, me: &str, steps: u64, idle: bool, read: &[u64]) {
         let keys = self.with(|s| {
             let now = Instant::now();
-            let back = !idle && s.is_resting(me, now);
+            let back = !idle && !s.is_around(me, now);
             s.progress(me, steps, idle, read, now);
             if back { s.without_help(me) } else { vec![] }
         });
@@ -189,7 +192,7 @@ impl Hive {
         let _run = run;
         let known = self.known(&me, &keys).await;
         let ids: Vec<u64> = known.iter().flat_map(|k| k.1.clone()).collect();
-        let mut hints: HashMap<String, Vec<crate::search::Hit>> = HashMap::new();
+        let mut hints: HashMap<String, Vec<Hit>> = HashMap::new();
         for (size, look) in [(QUICK, Look::Quick), (THOROUGH, Look::Thorough)] {
             let left: Vec<String> = self.with(|s| keys.iter().filter(|k| !s.has_help(&me, k)).cloned().collect());
             let (asker, cards) = self.with(|s| (s.asker(&me, &left), [if late { vec![] } else { s.cards(&me, &ids) }, s.known_cards(&ids)].concat()));
@@ -197,14 +200,21 @@ impl Hive {
             if cards.is_empty() {
                 break;
             }
-            // Dealt out like playing cards, so that one question does not get all the long profiles.
-            let parts = cards.len().div_ceil(size);
-            let groups: Vec<Vec<_>> = (0..parts).map(|i| cards.iter().skip(i).step_by(parts).cloned().collect()).collect();
-            let asked = std::slice::from_ref(&asker);
-            let search = futures::future::join_all(groups.iter().map(|g| self.search.fits(asked, g, look, look == Look::Quick)));
+            let cards = likely_first(&asker, cards);
+            let (likely, rest) = cards.split_at(if look == Look::Quick { LIKELY.min(cards.len()) } else { cards.len() });
+            let turn = if look == Look::Quick { Turn::Likely } else { Turn::Later };
             // At the same time, so that nobody waits longer for it.
-            let answers = if look == Look::Quick { futures::join!(search, self.relate(&me, &left)).0 } else { search.await };
-            if answers.iter().all(Result::is_err) {
+            let related = async {
+                if look == Look::Quick {
+                    self.relate(&me, &left).await
+                }
+            }
+            .shared();
+            let (first, others) = futures::join!(
+                self.part(&me, &asker, likely, size, look, turn, related.clone()),
+                self.part(&me, &asker, rest, size, look, Turn::Rest, related)
+            );
+            if first.is_none() && others.is_none() {
                 return self.with(|s| {
                     for (key, ids) in &known {
                         let possible = s.unjudged(ids);
@@ -214,21 +224,9 @@ impl Hive {
                     s.no_search(&me)
                 });
             }
-            let mut found = Hits::new();
-            for (key, hits) in answers.into_iter().flatten().flatten() {
-                found.entry(key).or_default().extend(hits)
+            for (key, maybe) in first.into_iter().chain(others).flatten() {
+                hints.entry(key).or_default().extend(maybe)
             }
-            let found = self.search.judge(&asker, &cards, found).await;
-            self.check_memory(&found).await;
-            self.with(|s| {
-                for ((_, key), hits) in found {
-                    let (sure, maybe): (Vec<_>, Vec<_>) = hits.into_iter().partition(|h| s.is_sure(h));
-                    if !sure.is_empty() {
-                        s.gather(&me, &key, &sure, Instant::now())
-                    }
-                    hints.entry(key).or_default().extend(maybe);
-                }
-            });
         }
         self.with(|s| {
             for (key, maybe) in &hints {
@@ -241,6 +239,48 @@ impl Hive {
                 s.nobody(&me, &keys)
             }
         });
+    }
+
+    /// Some of the cards: whoever clearly fits is brought in at once. Returns the hints, or nothing if the model did not answer at all.
+    #[allow(clippy::too_many_arguments)]
+    async fn part(
+        &self,
+        me: &str,
+        asker: &Asker,
+        cards: &[Card],
+        size: usize,
+        look: Look,
+        turn: Turn,
+        related: impl Future<Output = ()>,
+    ) -> Option<Vec<(String, Vec<Hit>)>> {
+        if cards.is_empty() {
+            return None;
+        }
+        // Dealt out like playing cards, so that one question does not get all the long profiles.
+        let parts = cards.len().div_ceil(size);
+        let groups: Vec<Vec<_>> = (0..parts).map(|i| cards.iter().skip(i).step_by(parts).cloned().collect()).collect();
+        let search = futures::future::join_all(groups.iter().map(|g| self.search.fits(std::slice::from_ref(asker), g, look, turn)));
+        let (answers, ()) = futures::join!(search, related);
+        if answers.iter().all(Result::is_err) {
+            return None;
+        }
+        let mut found = Hits::new();
+        for (key, hits) in answers.into_iter().flatten().flatten() {
+            found.entry(key).or_default().extend(hits)
+        }
+        let found = self.search.judge(asker, cards, found).await;
+        self.check_memory(&found).await;
+        let mut hints = vec![];
+        self.with(|s| {
+            for ((_, key), hits) in found {
+                let (sure, maybe): (Vec<_>, Vec<_>) = hits.into_iter().partition(|h| s.is_sure(h));
+                if !sure.is_empty() {
+                    s.gather(me, &key, &sure, Instant::now())
+                }
+                hints.push((key, maybe))
+            }
+        });
+        Some(hints)
     }
 
     fn start(self: &Arc<Self>, me: &str, keys: Vec<String>) {
@@ -279,7 +319,7 @@ impl Hive {
             let (hive, cards) = (self.clone(), std::slice::from_ref(&card));
             async move {
                 let _run = _run;
-                let Ok(found) = hive.search.fits(std::slice::from_ref(&w), cards, Look::Quick, false).await else { return };
+                let Ok(found) = hive.search.fits(std::slice::from_ref(&w), cards, Look::Quick, Turn::Later).await else { return };
                 let found = hive.search.judge(&w, cards, found).await;
                 hive.with(|s| {
                     for ((_, key), hits) in found {

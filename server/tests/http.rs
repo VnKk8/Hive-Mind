@@ -433,7 +433,7 @@ fn asks(at: SocketAddr, parallel: usize) -> llm::Client {
 async fn a_busy_model_gets_the_time_it_asks_for() {
     let (at, asked) = busy_model(3, "1").await;
     let (client, started) = (asks(at, 3), std::time::Instant::now());
-    let answers = futures::future::join_all((0..9).map(|_| client.ask("s", "p", llm::Look::Quick, true, "fits"))).await;
+    let answers = futures::future::join_all((0..9).map(|_| client.ask("s", "p", llm::Look::Quick, llm::Turn::Now, "fits"))).await;
     assert!(answers.iter().all(Result::is_ok), "{answers:?}");
     assert!(started.elapsed() >= Duration::from_secs(1), "it did not wait");
     assert_eq!(*asked.lock().unwrap(), 3 + 9, "three were refused and came back once, the other six waited");
@@ -444,7 +444,7 @@ async fn a_busy_model_gets_the_time_it_asks_for() {
 async fn a_model_that_refuses_for_long_is_left_alone() {
     let (at, asked) = busy_model(usize::MAX, "3600").await;
     let (client, started) = (asks(at, 3), std::time::Instant::now());
-    let answers = futures::future::join_all((0..9).map(|_| client.ask("s", "p", llm::Look::Quick, true, "fits"))).await;
+    let answers = futures::future::join_all((0..9).map(|_| client.ask("s", "p", llm::Look::Quick, llm::Turn::Now, "fits"))).await;
     assert!(answers.iter().all(Result::is_err));
     assert!(started.elapsed() < Duration::from_secs(5), "agents must not wait for it");
     assert_eq!(*asked.lock().unwrap(), 3, "only what was on its way already");
@@ -452,7 +452,7 @@ async fn a_model_that_refuses_for_long_is_left_alone() {
     assert_eq!(text, "It has too many requests (status 429). Hive asks it again in 10 minutes.");
     // A new connection starts afresh, so that an admin does not have to wait.
     client.set(client.settings());
-    assert!(client.ask("s", "p", llm::Look::Quick, true, "fits").await.is_err());
+    assert!(client.ask("s", "p", llm::Look::Quick, llm::Turn::Now, "fits").await.is_err());
     assert_eq!(*asked.lock().unwrap(), 4);
 }
 

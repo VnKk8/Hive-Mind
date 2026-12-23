@@ -160,6 +160,9 @@ struct Open {
     project: String,
     #[serde(default)]
     kind: String,
+    /// The program can answer for the agent without touching its session.
+    #[serde(default)]
+    quiet: bool,
 }
 
 async fn open(State(app): State<Arc<App>>, Extension(p): Extension<Person>, Json(o): Json<Open>) -> Answer {
@@ -168,6 +171,9 @@ async fn open(State(app): State<Arc<App>>, Extension(p): Extension<Person>, Json
     }
     let opened = app.hive.with(|s| {
         let id = s.open(&p.name, &o.client, &o.project, &o.kind, Instant::now())?;
+        if o.quiet {
+            s.answers_quietly(&id)
+        }
         Some((s.session(&id)?.team.clone(), id))
     });
     let (team, id) = opened.ok_or(Fail(StatusCode::UNAUTHORIZED, "You have been removed from Hive.".into()))?;

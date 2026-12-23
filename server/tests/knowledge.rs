@@ -14,7 +14,7 @@ use hive_server::{
     knowledge::{Client, Fault, NewEntry, Proof},
     llm::{self, Look, Problem},
     people::People,
-    search::{Asker, Card, Hit, Hits, Kind, Search, Trouble, Verdict},
+    search::{Asker, Card, Hit, Hits, Kind, Search, Trouble, Turn, Verdict},
     swarm::Kept,
 };
 use serde_json::{Value, json};
@@ -298,7 +298,7 @@ impl Search for Script {
         Box::pin(async { Ok(others.iter().filter(|c| c.working_on.contains("together")).map(|c| c.id.clone()).collect()) })
     }
 
-    fn fits<'a>(&'a self, askers: &'a [Asker], cards: &'a [Card], _: Look, _: bool) -> BoxFuture<'a, Result<Hits, Problem>> {
+    fn fits<'a>(&'a self, askers: &'a [Asker], cards: &'a [Card], _: Look, _: Turn) -> BoxFuture<'a, Result<Hits, Problem>> {
         Box::pin(async move {
             if self.broken {
                 return Err(Problem::Failed("down".into()));

@@ -1,8 +1,12 @@
 //! Who can help whom. The questions to the model are the ones that passed the test runs, see docs/RESEARCH.md.
+pub use crate::llm::Turn;
 use crate::llm::{Client, Look, Problem};
 use futures::future::BoxFuture;
 use serde_json::Value;
-use std::{collections::HashMap, fmt::Write};
+use std::{
+    collections::{HashMap, HashSet},
+    fmt::Write,
+};
 
 /// One failing check or question. `key` is short and unique within its agent.
 #[derive(Debug, Clone, PartialEq)]
@@ -71,7 +75,7 @@ pub trait Search: Send + Sync {
     }
 
     /// Every asker against every card, in one question.
-    fn fits<'a>(&'a self, askers: &'a [Asker], cards: &'a [Card], look: Look, urgent: bool) -> BoxFuture<'a, Result<Hits, Problem>>;
+    fn fits<'a>(&'a self, askers: &'a [Asker], cards: &'a [Card], look: Look, turn: Turn) -> BoxFuture<'a, Result<Hits, Problem>>;
 
     /// Who is doing the same piece of work right now, before anything fails. `others` only say what they are working on.
     fn same_work<'a>(&'a self, me: &'a Card, others: &'a [Card]) -> BoxFuture<'a, Result<Vec<String>, Problem>>;
@@ -93,7 +97,7 @@ pub trait Search: Send + Sync {
                 return hits;
             }
             // If the second look fails, nobody is invited on the word of the quick one: everybody stays as a hint.
-            let kept = self.fits(std::slice::from_ref(me), &short, Look::Thorough, true).await.unwrap_or_default();
+            let kept = self.fits(std::slice::from_ref(me), &short, Look::Thorough, Turn::Now).await.unwrap_or_default();
             for (key, list) in &mut hits {
                 let ok = kept.get(key);
                 for h in list {
@@ -103,6 +107,37 @@ pub trait Search: Send + Sync {
             hits
         })
     }
+}
+
+/// The first letters of every word: "refund" and "refunds" are one, and so are the parts of "refundStatus".
+fn words(text: &str) -> HashSet<String> {
+    let mut apart = String::new();
+    for c in text.chars() {
+        if c.is_uppercase() && apart.ends_with(char::is_lowercase) {
+            apart.push(' ')
+        }
+        apart.extend(c.to_lowercase())
+    }
+    apart.split(|c: char| !c.is_alphanumeric()).filter(|w| w.chars().count() > 2).map(|w| w.chars().take(5).collect()).collect()
+}
+
+/// Those with rare words in common with one of the problems come first. That decides only the order: everybody is asked about.
+/// What the knowledge base has found is always among the first.
+pub fn likely_first(asker: &Asker, cards: Vec<Card>) -> Vec<Card> {
+    let said: Vec<HashSet<String>> = cards.iter().map(|c| words(&show(c))).collect();
+    let mut known_to: HashMap<&str, f64> = HashMap::new();
+    for w in said.iter().flatten() {
+        *known_to.entry(w).or_default() += 1.0
+    }
+    let all = cards.len() as f64;
+    let problems: Vec<HashSet<String>> = asker.troubles.iter().map(|t| words(&t.text)).collect();
+    let fits = |s: &HashSet<String>| {
+        let score = |p: &HashSet<String>| p.iter().filter(|w| s.contains(*w)).map(|w| (all / known_to[w.as_str()]).ln() + 0.1).sum::<f64>();
+        problems.iter().map(score).fold(0.0, f64::max)
+    };
+    let mut order: Vec<(f64, Card)> = cards.iter().zip(&said).map(|(c, s)| (if c.id.starts_with('k') { f64::MAX } else { fits(s) }, c.clone())).collect();
+    order.sort_by(|a, b| b.0.total_cmp(&a.0));
+    order.into_iter().map(|x| x.1).collect()
 }
 
 pub fn team(name: &str) -> String {
@@ -289,28 +324,28 @@ fn read_same(answer: &Value, open: usize) -> Option<usize> {
 impl Search for Client {
     fn same_problem<'a>(&'a self, question: &'a str, open: &'a [String]) -> BoxFuture<'a, Result<Option<usize>, Problem>> {
         Box::pin(async move {
-            let answer = self.ask(SAME, &same_question(question, open), Look::Quick, true, "answer").await?;
+            let answer = self.ask(SAME, &same_question(question, open), Look::Quick, Turn::Now, "answer").await?;
             Ok(read_same(&answer, open.len()))
         })
     }
 
     fn compare<'a>(&'a self, new: &'a str, known: &'a [String]) -> BoxFuture<'a, Result<Verdict, Problem>> {
         Box::pin(async move {
-            let answer = self.ask(COMPARE, &compare_question(new, known), Look::Thorough, false, "answer").await?;
+            let answer = self.ask(COMPARE, &compare_question(new, known), Look::Thorough, Turn::Later, "answer").await?;
             Ok(read_verdict(&answer, known.len()))
         })
     }
 
     fn same_work<'a>(&'a self, me: &'a Card, others: &'a [Card]) -> BoxFuture<'a, Result<Vec<String>, Problem>> {
         Box::pin(async move {
-            let answer = self.ask(SYSTEM, &work_question(me, others), Look::Quick, false, "same").await?;
+            let answer = self.ask(SYSTEM, &work_question(me, others), Look::Quick, Turn::Later, "same").await?;
             Ok(read_work(&answer, others))
         })
     }
 
-    fn fits<'a>(&'a self, askers: &'a [Asker], cards: &'a [Card], look: Look, urgent: bool) -> BoxFuture<'a, Result<Hits, Problem>> {
+    fn fits<'a>(&'a self, askers: &'a [Asker], cards: &'a [Card], look: Look, turn: Turn) -> BoxFuture<'a, Result<Hits, Problem>> {
         Box::pin(async move {
-            let answer = self.ask(SYSTEM, &question(askers, cards), look, urgent, "fits").await?;
+            let answer = self.ask(SYSTEM, &question(askers, cards), look, turn, "fits").await?;
             Ok(read(&answer, askers, cards))
         })
     }
@@ -342,7 +377,7 @@ pub async fn trial(client: &Client) -> Result<(), String> {
         ),
         card("s3", "Team C", &["The search page shows 24 products."]),
     ];
-    let hits = client.fits(std::slice::from_ref(&me), &cards, Look::Quick, true).await.map_err(|p| p.to_string())?;
+    let hits = client.fits(std::slice::from_ref(&me), &cards, Look::Quick, Turn::Now).await.map_err(|p| p.to_string())?;
     let sure: Vec<_> = hits.values().flatten().filter(|h| h.sure).map(|h| (h.card.as_str(), h.text.contains("30 euros"))).collect();
     if sure == [("s2", true)] {
         Ok(())
