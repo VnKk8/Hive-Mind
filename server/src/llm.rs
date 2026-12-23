@@ -19,7 +19,7 @@ pub enum Look {
     Thorough,
 }
 
-/// Who goes first while the model is busy. Whoever has waited too long is not overtaken any more.
+/// Who goes first while the model is busy. Within one of these, whoever came first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Turn {
     /// The last step before somebody gets help.
@@ -30,19 +30,6 @@ pub enum Turn {
     Rest,
     /// Nobody waits for it at this moment.
     Later,
-}
-
-impl Turn {
-    /// Whatever is due first goes first.
-    fn due(self, came: Instant) -> Instant {
-        let after = match self {
-            Self::Now => 0,
-            Self::Likely => 20,
-            Self::Rest => 40,
-            Self::Later => 90,
-        };
-        came + Duration::from_secs(after)
-    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -72,19 +59,20 @@ struct Connection {
     rest: Mutex<Rest>,
 }
 
-/// As many questions at once as the model may get. The others wait in the order of their turns.
+/// As many questions at once as the model may get. The others wait in the order of their turns. Only every tenth place goes to
+/// whoever has waited longest, so that nobody waits forever.
 struct Places(Mutex<Queue>);
 struct Queue {
     free: usize,
     came: u64,
-    /// By when they are due, then in the order in which they came.
-    waiting: BTreeMap<(Instant, u64), oneshot::Sender<Place>>,
+    given: u64,
+    waiting: BTreeMap<(Turn, u64), oneshot::Sender<Place>>,
 }
 struct Place(Arc<Places>);
 
 impl Places {
     fn new(free: usize) -> Arc<Self> {
-        Arc::new(Self(Mutex::new(Queue { free, came: 0, waiting: BTreeMap::new() })))
+        Arc::new(Self(Mutex::new(Queue { free, came: 0, given: 0, waiting: BTreeMap::new() })))
     }
 
     async fn wait(self: &Arc<Self>, turn: Turn) -> Place {
@@ -96,7 +84,7 @@ impl Places {
             }
             let (give, place) = oneshot::channel();
             q.came += 1;
-            let key = (turn.due(Instant::now()), q.came);
+            let key = (turn, q.came);
             q.waiting.insert(key, give);
             place
         };
@@ -108,7 +96,12 @@ impl Drop for Place {
     fn drop(&mut self) {
         let next = {
             let mut q = self.0.0.lock().unwrap();
-            let next = q.waiting.pop_first();
+            q.given += 1;
+            let longest = || q.waiting.iter().filter(|(_, give)| !give.is_closed()).map(|(key, _)| *key).min_by_key(|key| key.1);
+            let next = match longest().filter(|_| q.given.is_multiple_of(10)) {
+                Some(key) => q.waiting.remove_entry(&key),
+                None => q.waiting.pop_first(),
+            };
             if next.is_none() {
                 q.free += 1
             }
@@ -395,15 +388,39 @@ mod tests {
         assert_eq!(places.0.lock().unwrap().free, 1);
     }
 
-    #[test]
-    fn nobody_waits_behind_the_others_forever() {
-        let now = Instant::now();
-        let ago = |s| now - Duration::from_secs(s);
-        assert!(Turn::Now.due(now) < Turn::Likely.due(ago(15)), "whoever is nearly helped is not kept waiting by new questions");
-        assert!(Turn::Likely.due(now) < Turn::Rest.due(ago(15)), "when many fail at once, everybody first gets an answer from the likely ones");
-        assert!(Turn::Rest.due(ago(41)) < Turn::Now.due(now), "but the others are asked too, however many come");
-        assert!(Turn::Rest.due(now) < Turn::Later.due(ago(45)));
-        assert!(Turn::Later.due(ago(91)) < Turn::Now.due(now));
+    /// The order in which these get their turn at a model that takes one question at a time.
+    async fn order(turns: impl IntoIterator<Item = Turn>) -> Vec<Turn> {
+        let (places, order) = (Places::new(1), Arc::new(Mutex::new(vec![])));
+        let first = places.wait(Turn::Now).await;
+        let mut waiting = vec![];
+        for turn in turns {
+            let (places, order) = (places.clone(), order.clone());
+            waiting.push(tokio::spawn(async move {
+                let _place = places.wait(turn).await;
+                order.lock().unwrap().push(turn);
+            }));
+            tokio::task::yield_now().await;
+        }
+        drop(first);
+        for w in waiting {
+            w.await.unwrap()
+        }
+        std::mem::take(&mut *order.lock().unwrap())
+    }
+
+    #[tokio::test]
+    async fn nobody_waits_behind_the_others_forever() {
+        let order = order([Turn::Later, Turn::Rest].into_iter().chain([Turn::Now; 40])).await;
+        let at = |t: Turn| order.iter().position(|x| *x == t).unwrap();
+        assert!(at(Turn::Later) < 10 && at(Turn::Rest) < 20, "whoever has waited longest gets every tenth place: {order:?}");
+    }
+
+    #[tokio::test]
+    async fn in_a_rush_whoever_is_nearly_helped_goes_first_however_long_it_takes() {
+        let order = order([Turn::Likely; 120].into_iter().chain([Turn::Rest; 120]).chain([Turn::Now; 40])).await;
+        assert!(order[..45].iter().filter(|t| **t == Turn::Now).count() == 40, "{order:?}");
+        let likely = order.iter().rposition(|t| *t == Turn::Likely).unwrap();
+        assert!(order[likely..].iter().filter(|t| **t == Turn::Rest).count() >= 100, "then the likely ones, then all others: {order:?}");
     }
 
     #[test]
