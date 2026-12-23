@@ -58,6 +58,8 @@ pub struct Llm {
     pub timeout_seconds: u64,
 }
 
+const THINKING: [&str; 2] = ["enable_thinking", "thinking"];
+
 fn parallel() -> usize {
     20
 }
@@ -92,6 +94,26 @@ impl Llm {
         if url.ends_with("/chat/completions") { url.into() } else { format!("{url}/chat/completions") }
     }
 
+    /// Long thinking makes help come too late. There is no common switch for it: these are the two names that self-hosted services use,
+    /// and a model ignores the one that it does not know.
+    pub fn thinks(&self) -> bool {
+        !THINKING.iter().any(|k| self.body.get("chat_template_kwargs").and_then(|t| t.get(k)) == Some(&Value::Bool(false)))
+    }
+
+    pub fn set_thinking(&mut self, on: bool) {
+        let mut switches = self.body.remove("chat_template_kwargs").and_then(|t| t.as_object().cloned()).unwrap_or_default();
+        for k in THINKING {
+            if on {
+                switches.remove(k)
+            } else {
+                switches.insert(k.into(), false.into())
+            };
+        }
+        if !switches.is_empty() {
+            self.body.insert("chat_template_kwargs".into(), switches.into());
+        }
+    }
+
     pub fn check(&self) -> Result<(), String> {
         let url = reqwest::Url::parse(&self.url).map_err(|_| "The address of the model is not a valid URL.".to_string())?;
         if !matches!(url.scheme(), "http" | "https") {
@@ -99,6 +121,9 @@ impl Llm {
         }
         if self.model.is_empty() {
             return Err("The name of the model is missing.".into());
+        }
+        if self.timeout_seconds > 600 {
+            return Err("timeout_seconds must be at most 600.".into());
         }
         if self.parallel == 0 || self.timeout_seconds == 0 {
             return Err("parallel and timeout_seconds must be at least 1.".into());

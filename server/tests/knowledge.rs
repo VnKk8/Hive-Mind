@@ -411,7 +411,7 @@ async fn what_is_known_there_reaches_the_agent() {
     assert_eq!((base.asked[0].0.as_str(), base.asked[0].1["question"].as_str().unwrap()), ("a", "shipping is free: expected 0, received 4.90"));
     let seen = l.hive.with(|s| s.mine("pA"));
     assert_eq!(seen["agents"][0]["rooms"][0]["knows"][0]["from"], "Knowledge base");
-    assert_eq!(l.hive.with(|s| s.overview(None, "pA"))["results"]["kept"], 1);
+    assert_eq!(l.hive.with(|s| s.overview(None, "pA", std::time::Instant::now()))["results"]["kept"], 1);
 }
 
 #[tokio::test]

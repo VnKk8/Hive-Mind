@@ -158,7 +158,7 @@ const since = (unix) => Date.now() / 1000 - unix
 const many = (n, one, more = one + "s") => `${n.toLocaleString()} ${n === 1 ? one : more}`
 const list = (names) => names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`
 const crowd = (teams) => list(Object.entries(teams).map(([t, n]) => n > 1 ? `${t} (${n})` : t))
-const ROOM = { waiting: "Nobody has spoken yet", talking: "They are talking", settled: "Settled", closed: "Closed" }
+const ROOM = { waiting: "Nobody has spoken yet", talking: "They are talking", quiet: "All of them have finished for now", settled: "Settled", closed: "Closed" }
 const ALONE = { searching: "Hive is looking for somebody", maybe: "Hive found a possible link, the agent can ask", nobody: "Nobody online knows about it yet", open: "Not looked at yet" }
 
 /** Long lists start short, until somebody wants to see everything. */
@@ -188,13 +188,14 @@ function grow(key, way, wide, [W, H], wait, ...strokes) {
   return [el("mask", { id, class: "grow", maskUnits: "userSpaceOnUse", x: 0, y: 0, width: W, height: H }, path), el("g", { mask: `url(#${id})` }, strokes)]
 }
 
+const count = (t) => [t.working && `${t.working} working`, t.sessions > t.working && `${t.sessions - t.working} idle`].filter(Boolean).join(", ")
 const MOST = 12, weight = (r) => (roomFits(r) ? 4 : 0) + (r.mine ? 2 : 0) + (r.state === "talking" ? 1 : 0)
 /** Teams as cells of a comb on a ring, with their agents inside, and the open rooms between them. */
 function map(data, open) {
-  const n = data.teams.length, rooms = [...open].sort((a, b) => weight(b) - weight(a)).slice(0, MOST), size = n > 12 ? 30 : n > 8 ? 42 : 54, slim = phone.matches, W = slim ? 620 : 900, H = (n > 12 ? 860 : n > 8 ? 720 : 600) + (slim ? 160 : 0), box = [W, H]
+  const n = data.teams.length, rooms = [...open].sort((a, b) => weight(b) - weight(a)).slice(0, MOST), slim = phone.matches, size = n > 12 ? 30 : n > 8 ? 42 : n > 5 || slim ? 54 : n > 2 ? 66 : 84, W = slim ? 620 : 900, H = n === 1 ? 440 : (n > 12 ? 860 : n > 8 ? 720 : 600) + (slim ? 160 : 0), box = [W, H]
   const svg = el("svg", { class: "map", viewBox: `0 0 ${W} ${H}`, role: "group", "aria-label": `${many(n, "team")} online, ${many(open.length, "open room")}` })
   const place = {}
-  data.teams.forEach((t, i) => { const a = i / n * 2 * Math.PI - (n === 2 ? Math.PI : Math.PI / 2); place[t.name] = n === 1 ? [W / 2, H * .3] : [W / 2 + (slim ? 212 : 335) * Math.cos(a), H / 2 + (H / 2 - size - 64) * Math.sin(a)] })
+  data.teams.forEach((t, i) => { const a = i / n * 2 * Math.PI - (n === 2 ? Math.PI : Math.PI / 2); place[t.name] = n === 1 ? [W / 2, H * .46] : [W / 2 + (slim ? 212 : 335) * Math.cos(a), H / 2 + (H / 2 - size - 64) * Math.sin(a)] })
   // The names stand on the outer side, so nothing crosses them on its way to a room.
   const side = (y) => (y < H / 2 ? -1 : 1)
   // Every room starts between its teams. Then they push each other apart until none covers another.
@@ -225,12 +226,12 @@ function map(data, open) {
     const dots = Array.from({ length: Math.min(19, t.sessions) }, (_, k) => k < (t.sessions === 1 ? 1 : t.sessions < 6 ? 0 : 1) ? [0, 0] : null), tight = t.sessions > 7
     const first = dots.filter(Boolean).length, inner = Math.min(6, t.sessions - first), dot = size * (tight ? .115 : .15)
     for (let k = first; k < dots.length; k++) { const o = k - first, outer = o >= inner, count = outer ? dots.length - first - inner : inner, a = ((outer ? o - inner : o) / count + (outer ? .04 : 0)) * 2 * Math.PI - Math.PI / 2, e = size * (outer ? .6 : tight ? .32 : t.sessions === 2 ? .24 : .4); dots[k] = [Math.cos(a) * e, Math.sin(a) * e] }
-    svg.append(el("g", button(`team-${t.name}`, () => pick("team", t.name), { class: `pick ${near ? "" : "away"}`, "aria-label": `${t.name}${mine ? ", your team" : ""}, ${t.working} of ${many(t.sessions, "agent")} working${t.open ? `, ${many(t.open, "open problem")}` : ""}`, "aria-pressed": String(isPicked("team", t.name)) }),
+    svg.append(el("g", button(`team-${t.name}`, () => pick("team", t.name), { class: `pick ${near ? "" : "away"}`, "aria-label": `${t.name}${mine ? ", your team" : ""}, ${count(t)}${t.open ? `, ${many(t.open, "open problem")}` : ""}`, "aria-pressed": String(isPicked("team", t.name)) }),
       el("path", { class: "ground", d: line(comb(x, y, size, 0, 6), true) }), grow(`team-${t.name}`, way, wide, box, i * 70, stroke(way, wide, INK, seed, t.working ? .5 : .95)),
       dots.map(([dx, dy], k) => k < t.working ? dab(x + dx, y + dy, dot, INK, seed + k, 2) : el("path", { class: "idle", d: line(comb(x + dx, y + dy, dot, 0, 6), true) })),
       el("text", { x, y: head }, t.name.length > 16 ? t.name.slice(0, 15) + "…" : t.name),
       mine && grow("home", [[x - 44, under], [x + 46, under - 2]], 7, box, 700, stroke([[x - 44, under], [x + 46, under - 2]], 6, HONEY, seed, .5)),
-      el("text", { x, y: head + (mine ? 34 : 26), class: "small" }, `${t.working} of ${t.sessions}${slim ? "" : " working"}${t.open ? `, ${t.open} open` : ""}`)))
+      el("text", { x, y: head + (mine ? 34 : 26), class: "small" }, `${count(t)}${t.open ? `, ${t.open} open` : ""}`)))
   })
   spots.forEach(({ r, people, size: own, x, y }, i) => {
     const key = `room-${r.id}`, waits = r.state === "waiting", ring = Array.from({ length: 50 }, (_, k) => { const a = (k / 52 + (seedOf(r.id) >>> 0) % 7 / 7) * 2 * Math.PI; return [x + Math.cos(a) * own, y + Math.sin(a) * own] })
@@ -302,21 +303,24 @@ async function live() {
     isPicked("room", r.id) && el("div", { class: "inside" }, events.length > 0 && log(events, 6), r.mine ? el("a", { href: "#mine", onclick: () => { goal = r.id } }, "Read what is said there") : el("small", {}, "Only the people whose agents are in this room can read what is said there.")))
   const problem = (p) => el("li", {}, el("button", { class: `card ${p.state}`, "data-key": `problem-${p.team}`, onclick: () => { if (p.mine) location.hash = "#mine"; else if (!isPicked("team", p.team)) pick("team", p.team) } }, el("span", {}, `${p.team}: ${p.question ? "a question" : "a failed check"}`, p.mine && el("em", {}, "from your agent")), el("small", {}, `${ALONE[p.state] ?? p.state}, ${openFor(p.seconds)}`)))
   const own = data.problems.filter((p) => p.mine), ownFree = own.filter((p) => p.state !== "room").length
+  const happened = el("div", { class: "happened" }, el("h2", {}, picked ? `What just happened, only ${only()}` : "What just happened"), events.length ? log(events) : el("p", { class: "soft" }, "Nothing yet."))
   redraw({ ...data, picked, whole }, () => show(
-    title(!online ? "Nobody is connected right now" : working ? `${many(working, "agent")} ${working === 1 ? "is" : "are"} working` : `${many(online, "agent")} connected, none is working`,
+    title(!online ? data.resting ? "Nobody is working right now" : "Nobody is connected right now" : working ? `${many(working, "agent")} ${working === 1 ? "is" : "are"} working` : `${many(online, "agent")} connected, none is working`,
       online > 0 && (data.problems.length ? [talked && `${many(talked, "problem")} ${talked === 1 ? "is" : "are"} being discussed`, free.length && `${talked ? free.length : many(free.length, "problem")} ${free.length === 1 ? "has" : "have"} no help yet`].filter(Boolean).join(", ") + "." : "No problem is open.")),
     !s.set && el("div", { class: "say bad", role: "status" }, "Hive has no search model yet, so it cannot bring anybody together. ", me.admin ? el("a", { href: "#model" }, "Set the search model") : "Your admin can set one."),
-    s.problem && since(s.problem.at) < 900 && say(`The search model has a problem: ${s.problem.text}`),
+    s.problem && since(s.problem.at) < 900 && el("div", { class: "say bad", role: "status" }, `The search model has a problem: ${s.problem.text} `, me.admin && el("a", { href: "#model" }, "See the settings")),
     k.problem && since(k.problem.at) < 900 && el("div", { class: "say bad", role: "status" }, `${k.problem.text} Hive goes on without it${k.waiting ? ` and keeps ${many(k.waiting, "answer")} until it works again` : ""}. `, el("a", { href: "#knowledge" }, "See the settings")),
-    !data.mine ? el("p", { class: "yours" }, "None of your agents is connected. ", el("a", { href: "#connect" }, "Connect your agent"), online ? "" : ", then your team appears here.")
+    !data.mine && data.mine_resting ? el("p", { class: "yours" }, "Your agent has been quiet for over 30 minutes. It is back here as soon as you write to it. ", el("a", { href: "#mine" }, "See my agents"))
+      : !data.mine ? el("p", { class: "yours" }, "None of your agents is connected. ", el("a", { href: "#connect" }, "Connect your agent"), online ? "" : ", then your team appears here.")
       : el("p", { class: "yours" }, `You have ${many(data.mine, "agent")} here${own.length ? ` with ${many(own.length, "open problem")}${ownFree ? `, ${ownFree === own.length ? "" : `${ownFree} of them `}without help yet` : ownFree === 0 ? ", and all of them have help" : ""}` : " and no open problem"}. `.replace("open problem, and all of them have help", "open problem, and it has help"), el("a", { href: "#mine" }, "See my agents")),
-    online > 0 && el("div", { class: "live" }, el("div", {}, map(data, open), el("p", { class: "soft center" }, picked ? [`Only ${only()} is shown. `, el("button", { class: "quiet", "data-key": "all", onclick: () => pick() }, "Show everything")] : `Each cell is a team${data.teams.some((t) => t.name === me.team) ? ", yours is underlined" : ""}, and each dot is an agent. A full dot is working. ${open.length ? `Honey shows a room, with the number of agents in it. It is a ring until somebody speaks.${open.length > MOST ? ` The map shows ${MOST} of ${open.length} rooms, yours first.` : ""}` : "Honey appears between them as soon as agents meet in a room."}`)),
+    online > 0 && el("div", { class: "live" }, el("div", {}, map(data, open), el("p", { class: "soft center" }, picked ? [`Only ${only()} is shown. `, el("button", { class: "quiet", "data-key": "all", onclick: () => pick() }, "Show everything")] : `Each cell is a team${data.teams.some((t) => t.name === me.team) ? ", yours is underlined" : ""}, and each dot is an agent. A full dot is working, an empty one waits for its person.${data.resting ? ` ${data.resting} more ${data.resting === 1 ? "has" : "have"} been quiet for over 30 minutes and ${data.resting === 1 ? "is" : "are"} not shown.` : ""} ${open.length ? `Honey shows a room, with the number of agents in it. It is a ring until somebody speaks${open.some((r) => r.state === "quiet") ? ", and pale while all of them have finished" : ""}.${open.length > MOST ? ` The map shows ${MOST} of ${open.length} rooms, yours first.` : ""}` : "Honey appears between them as soon as agents meet in a room."}`)),
       el("div", {},
         alone.length > 0 && [el("h2", {}, "No help yet"), el("ul", { class: "cards" }, some(alone).map(problem))],
         el("h2", {}, "Rooms"), rooms.length ? el("ul", { class: "cards" }, some(rooms).map(room)) : el("p", { class: "soft" }, picked ? "This team is in no room right now." : "No room is open. One opens as soon as somebody can help."),
-        !picked && Math.max(rooms.length, alone.length) > FEW && el("button", { class: "quiet more", "data-key": "more", onclick: () => { whole = !whole; seen = ""; live() } }, whole ? "Show less" : `Show all ${many(rooms.length + alone.length, "entry", "entries")}`))),
+        !picked && Math.max(rooms.length, alone.length) > FEW && el("button", { class: "quiet more", "data-key": "more", onclick: () => { whole = !whole; seen = ""; live() } }, whole ? "Show less" : `Show all ${many(rooms.length + alone.length, "entry", "entries")}`)),
+      happened),
+    !online && happened,
     results(data.results),
-    el("h2", {}, picked ? `What just happened, only ${only()}` : "What just happened"), events.length ? log(events) : el("p", { class: "soft" }, "Nothing yet."),
     s.set && el("p", { class: "soft foot" }, `Search model: ${many(s.calls, "request")} and ${s.tokens.toLocaleString()} tokens since the server started${s.usual_ms ? `, usually ${(s.usual_ms / 1000).toFixed(1)} s each` : ""}${s.failed ? `, ${s.failed} failed` : ""}.`), k.set && k.asked !== undefined && el("p", { class: "soft foot" }, `Knowledge base: ${written(k)}`)))
 }
 
@@ -452,7 +456,9 @@ async function people(note) {
 async function model(note) {
   const d = await api("/v1/admin/llm")
   const url = el("input", { type: "url", required: true, value: d.url ?? "", placeholder: "https://models.example.com/v1", disabled: d.fixed }), name = el("input", { required: true, value: d.model ?? "", disabled: d.fixed }), key = el("input", { type: "password", autocomplete: "off", disabled: d.fixed, placeholder: d.has_key ? "Stored. Leave empty to keep it." : "" })
-  const input = () => ({ url: url.value, model: name.value, api_key: key.value, keep_key: d.has_key && !key.value }), out = el("div", {}, note ?? "")
+  const calm = el("input", { type: "checkbox", disabled: d.fixed }), wait = el("input", { type: "number", min: 1, max: 600, required: true, value: d.timeout_seconds ?? 25, disabled: d.fixed })
+  calm.checked = !d.thinking
+  const input = () => ({ url: url.value, model: name.value, api_key: key.value, keep_key: d.has_key && !key.value, thinking: !calm.checked, timeout_seconds: +wait.value }), out = el("div", {}, note ?? "")
   const test = el("button", { type: "button", class: "quiet", onclick: async () => {
     test.disabled = true; out.replaceChildren(el("p", { class: "say", role: "status" }, "Asking the model a small example question…"))
     try { const r = await api("/v1/admin/llm/test", "POST", d.fixed ? null : input()); out.replaceChildren(say(`${r.text} (${(r.ms / 1000).toFixed(1)} s)`, r.ok)) } catch (x) { out.replaceChildren(say(x.message)) }
@@ -460,7 +466,10 @@ async function model(note) {
   } }, "Test")
   show(...title("Search model", "Hive uses this model for one thing only: to find out who can help whom. Any service with a chat completions address works, on your own server or from a provider. The agents keep their own models."),
     d.fixed && el("p", { class: "say" }, "The model is set in the configuration of the server, so it cannot be changed here."),
-    el("form", { class: "tall", onsubmit: async (e) => { e.preventDefault(); try { await api("/v1/admin/llm", "PUT", input()); await model(say("Saved.", true)) } catch (x) { out.replaceChildren(say(x.message)) } } }, el("label", {}, "Address", url), el("label", {}, "Model name", name), el("label", {}, "API key", key), el("div", {}, !d.fixed && el("button", {}, "Save"), " ", test)), out)
+    el("form", { class: "tall", onsubmit: async (e) => { e.preventDefault(); try { await api("/v1/admin/llm", "PUT", input()); await model(say("Saved.", true)) } catch (x) { out.replaceChildren(say(x.message)) } } }, el("label", {}, "Address", url), el("label", {}, "Model name", name), el("label", {}, "API key", key),
+      el("h2", {}, "If it is slow"), el("p", { class: "soft" }, "Help only counts while the agent is still at work. Press Test: it shows how long one small question takes. Under 10 seconds is good."),
+      el("label", { class: "check" }, calm, "Turn off long thinking (for models on your own server)"), el("label", {}, "Longest wait for an answer, in seconds", wait),
+      el("div", {}, !d.fixed && el("button", {}, "Save"), " ", test)), out)
 }
 
 // ---- knowledge base
@@ -517,7 +526,7 @@ async function route() {
   document.title = `${NAMES[at]}, Hive`
   const turned = at !== shownPage
   if (turned) scrollTo(0, 0)
-  shownPage = at
+  shownPage = document.body.dataset.page = at
   try { await pages[at](); lost(false) } catch (x) { if (me) x.lost ? lost(true) : show(say(x.message)) }
   // Whoever listens to the page or uses the keyboard starts at the top of the new one.
   if (turned && !page.contains(document.activeElement)) { const h = page.querySelector("h1"); h?.setAttribute("tabindex", "-1"); h?.focus({ preventScroll: true }) }

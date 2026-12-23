@@ -17,6 +17,8 @@ export type Options = {
 
 /** How often in a row Hive lets an agent go on that wanted to finish. */
 export const LOOKS = 3
+/** Said along with what wakes an agent that wanted to finish. */
+export const ANSWERED = "[Hive] You have already given your answer, and the user has read it. If this does not change it, do not repeat it: finish with one short sentence."
 
 export function included(directory: string, projects?: string[]) {
   if (!projects?.length) return true

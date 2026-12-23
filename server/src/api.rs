@@ -223,7 +223,7 @@ struct Progress {
 
 async fn progress(State(app): State<Arc<App>>, Extension(p): Extension<Person>, Path(id): Path<String>, Json(b): Json<Progress>) -> Result<StatusCode, Fail> {
     own(&app, &p, &id)?;
-    app.hive.with(|s| s.progress(&id, b.steps, b.idle, &b.seen, Instant::now()));
+    app.hive.moved(&id, b.steps, b.idle, &b.seen);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -258,7 +258,7 @@ async fn me(Extension(p): Extension<Person>) -> Json<Value> {
 }
 
 async fn overview(State(app): State<Arc<App>>, Extension(p): Extension<Person>) -> Json<Value> {
-    let mut all = app.hive.with(|s| s.overview((!p.admin).then_some(p.team.as_str()), &p.name));
+    let mut all = app.hive.with(|s| s.overview((!p.admin).then_some(p.team.as_str()), &p.name, Instant::now()));
     let u = app.llm.usage.lock().unwrap();
     all["search"] = json!({
         "set": app.llm.settings().is_some(), "calls": u.calls, "tokens": u.tokens, "failed": u.failed, "usual_ms": u.usual_ms(),
@@ -426,7 +426,8 @@ async fn remove_team(State(app): State<Arc<App>>, Path(name): Path<String>) -> A
 async fn show_llm(State(app): State<Arc<App>>) -> Json<Value> {
     let l = app.llm.settings();
     Json(
-        json!({ "fixed": app.llm_fixed, "url": l.as_ref().map(|l| &l.url), "model": l.as_ref().map(|l| &l.model), "has_key": l.as_ref().is_some_and(|l| !l.api_key.is_empty()) }),
+        json!({ "fixed": app.llm_fixed, "url": l.as_ref().map(|l| &l.url), "model": l.as_ref().map(|l| &l.model), "has_key": l.as_ref().is_some_and(|l| !l.api_key.is_empty()),
+            "timeout_seconds": l.as_ref().map(|l| l.timeout_seconds), "thinking": l.as_ref().is_none_or(|l| l.thinks()) }),
     )
 }
 
@@ -438,6 +439,8 @@ struct NewLlm {
     api_key: String,
     #[serde(default)]
     keep_key: bool,
+    timeout_seconds: Option<u64>,
+    thinking: Option<bool>,
 }
 
 impl NewLlm {
@@ -451,6 +454,12 @@ impl NewLlm {
         llm.model = self.model.trim().into();
         if !self.keep_key {
             llm.api_key = self.api_key.trim().into()
+        }
+        if let Some(t) = self.timeout_seconds {
+            llm.timeout_seconds = t
+        }
+        if let Some(on) = self.thinking {
+            llm.set_thinking(on)
         }
         llm.check().map_err(bad)?;
         Ok(llm)

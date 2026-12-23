@@ -6,7 +6,7 @@ import pkg from "../package.json" with { type: "json" }
 import type { Agent } from "../core/agent.ts"
 import { Hive } from "../core/hive.ts"
 import { start } from "../core/newest.ts"
-import { included, LOOKS, type Options, readPatterns, reports } from "../core/options.ts"
+import { ANSWERED, included, LOOKS, type Options, readPatterns, reports } from "../core/options.ts"
 import { tools } from "../core/tools.ts"
 
 type State = { hive: Hive; roots: Map<string, string>; voices: Map<string, string>; looks: Map<string, number> }
@@ -104,7 +104,8 @@ export const run: Setup = async (ctx) => {
     if (event.background.some((b) => b.sessionID === id && b.kind === "subagent")) return
     const n = looks.get(id) ?? 0
     let news = n < LOOKS ? await agent.lastLook() : []
-    if (!news.length) {
+    if (news.length) news.push(ANSWERED)
+    else {
       const last = (await ctx.session.context({ sessionID: event.sessionID })).findLast((m) => m.type === "assistant")
       const doubt = agent.doubt(last?.type === "assistant" ? plain(last.content.filter((c) => c.type === "text")) : "")
       if (doubt) news = [doubt]

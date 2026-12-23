@@ -10,7 +10,7 @@ There is no boss agent, no shared notes file, and nothing extra to do for the en
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/live-dark.webp">
-  <img src="docs/images/live-light.webp" alt="The dashboard: six teams as painted cells with their agents inside, and honey-coloured rooms between the teams that are talking">
+  <img src="docs/images/live-light.webp" alt="The dashboard: five teams as painted cells with their agents inside, and honey-coloured rooms between the teams that are talking">
 </picture>
 
 *The dashboard, shown with made-up data.*

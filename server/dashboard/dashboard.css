@@ -13,20 +13,23 @@ header[hidden] { display: none }
 nav { display: flex; flex-wrap: wrap; gap: .25rem; flex: 1 }
 nav a { padding: .35rem .8rem; color: var(--soft); text-decoration: none; border-radius: 1.2rem .9rem 1.3rem .8rem } nav a:hover { color: var(--text) } nav a[aria-current] { background: var(--raised); color: var(--link) }
 #who { color: var(--soft) } #theme { display: grid; place-items: center; width: 2.4rem; height: 2.4rem; padding: 0; border-radius: 50% } #theme svg { width: 1.3rem; fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round }
-main { padding: 1rem clamp(1rem, 4vw, 3rem) 4rem; max-width: 82rem }
+/* Centred on wide screens. Live is a picture and uses the width, the other pages are for reading and stay narrow. */
+main { padding: 1rem clamp(1rem, 4vw, 3rem) 4rem; margin: 0 auto; max-width: 70rem } [data-page=live] main { max-width: 125rem } [data-page=mine] main { max-width: 86rem } :is([data-page=model], [data-page=knowledge]) main { max-width: 50rem }
 h1 { font-size: 2.1rem; font-weight: 400; line-height: 1.2; margin: .5rem 0 .25rem } h2 { font-size: 1.35rem; font-weight: 400; margin: 2.2rem 0 .6rem } h3 { font-size: 1.05rem; font-weight: 400; color: var(--soft); margin: 1.2rem 0 .4rem } p { max-width: 68ch; margin: .4rem 0 1rem } .soft { color: var(--soft) }
 a { color: var(--link) }
 .brush { display: block; width: 11rem; height: .7rem; margin: .2rem 0 1rem; fill: var(--honey) }
 .live { display: grid; grid-template-columns: minmax(0, 3fr) minmax(19rem, 2fr); gap: 2rem 3rem }
 @media (max-width: 60rem) { .live { grid-template-columns: minmax(0, 1fr) } }
-.live h2:first-child { margin-top: .5rem } .more { margin-top: .7rem } .center { text-align: center }
+@media (min-width: 60.01rem) and (max-width: 99.99rem) { .live .happened { grid-column: 1 / -1 } }
+@media (min-width: 100rem) { .live { grid-template-columns: minmax(0, 11fr) minmax(0, 7fr) minmax(0, 6fr) } }
+.live h2:first-child { margin-top: .5rem } .live p { max-width: none } .live .center { max-width: 46rem; margin-inline: auto } .more { margin-top: .7rem } .center { text-align: center }
 .map { width: 100%; height: auto; display: block }
 .map text { fill: var(--text); font: inherit; font-size: 22px; font-variant-numeric: lining-nums; text-anchor: middle } .map .small { fill: var(--soft); font-size: 19px; paint-order: stroke; stroke: var(--page); stroke-width: 5px }
 @media (max-width: 75rem) { .map text { font-size: 26px } .map .small { font-size: 22px } }
 @media (max-width: 40rem) { .map text { font-size: 24px } .map .small { font-size: 21px } }
 .hair { fill: none; stroke-linecap: round; stroke-linejoin: round } .map .ground { fill: var(--deep) } .map .idle { fill: none; stroke: var(--ink); stroke-width: 1.6; opacity: .6 }
 .map .pick { cursor: pointer; outline: none } .map .pick:hover .ground, .map [aria-pressed=true] .ground { fill: var(--raised) } .map .pick:focus-visible .ground { stroke: var(--text); stroke-width: 26 } .map .room:focus-visible .ground { stroke-width: 12 }
-.map .room.talking text { fill: #1f2130 } .map g { transition: opacity .25s } .map .away { opacity: .16 }
+.map .room.talking text { fill: #1f2130 } .map .quiet > :not(text) { opacity: .4 } .map .room.quiet .ground { opacity: 1 } .map g { transition: opacity .25s } .map .away { opacity: .16 }
 .grow path { fill: none; stroke: #fff; stroke-dasharray: 1; animation: grow .9s cubic-bezier(.45, .1, .3, 1) both } @keyframes grow { from { stroke-dashoffset: 1 } to { stroke-dashoffset: 0 } }
 .map .new { transform-box: fill-box; transform-origin: center; animation: arrive .5s cubic-bezier(.2, .9, .3, 1.2) both } @keyframes arrive { from { opacity: 0; transform: scale(.3) } }
 .facts { list-style: none; padding: 0; margin: 0 } .facts li { display: flex; justify-content: space-between; gap: 1rem; padding: .45rem 0; border-bottom: 1px solid var(--line) } .facts b { font-weight: 400; color: var(--link); font-variant-numeric: lining-nums tabular-nums }
@@ -39,7 +42,7 @@ button { font: inherit; cursor: pointer; color: #1f2130; background: var(--honey
 button.quiet { color: var(--soft); background: none; border: 1px solid var(--edge); padding: .35rem .9rem } button.quiet:hover { color: var(--text); border-color: var(--soft) } button.danger:hover { color: var(--rose); border-color: var(--rose) }
 button.link { font: inherit; color: var(--link); background: none; border: 0; border-radius: .2rem; padding: 0; text-decoration: underline } button.link:hover { background: none; color: var(--text) }
 :focus-visible { outline: 3px solid var(--honey); outline-offset: 2px }
-.say { padding: .7rem 1rem; border-radius: .6rem; background: var(--raised); max-width: 68ch } .say.bad { color: var(--rose) } .say.good { color: var(--mint) }
+.say { padding: .7rem 1rem; border-radius: .6rem; background: var(--raised); max-width: 68ch } .say.bad { color: var(--rose) } .say.good { color: var(--mint) } .say + p, .say + .say { margin-top: 1rem }
 pre { background: var(--deep); border: 1px solid var(--line); border-radius: .6rem; padding: .9rem 1rem; overflow-x: auto; font: .95rem/1.5 Consolas, ui-monospace, monospace; max-width: 60rem }
 .token { display: flex; flex-wrap: wrap; align-items: center; gap: .8rem } .token code { font: 1rem Consolas, ui-monospace, monospace; background: var(--deep); padding: .5rem .8rem; border-radius: .5rem; overflow-wrap: anywhere }
 .door { max-width: 30rem; margin: 14vh auto 0 }
@@ -48,8 +51,8 @@ dialog { color: var(--text); background: var(--raised); border: 1px solid var(--
 .cards { list-style: none; padding: 0; margin: 0; display: grid; gap: .5rem } .cards.plain li { display: grid; padding: .35rem 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere }
 .card { display: grid; gap: .1rem; width: 100%; text-align: left; color: var(--text); background: var(--deep); border: 1px solid var(--line); border-left: 4px solid var(--line); border-radius: .5rem; padding: .55rem .9rem }
 button.card:hover { background: var(--raised) } .card[aria-pressed=true] { background: var(--raised); border-color: var(--honey) }
-.card.talking, .card.waiting { border-left-color: var(--honey) } .card.nobody { border-left-color: var(--rose) } .card.maybe { border-left-color: var(--blue) }
-.results { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); gap: 1.5rem 3rem; align-items: start } .results h3 { margin-top: 0 }
+.card.talking, .card.waiting { border-left-color: var(--honey) } .card.quiet { border-left-color: var(--bar) } .card.nobody { border-left-color: var(--rose) } .card.maybe { border-left-color: var(--blue) }
+.results { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); gap: 1.5rem 3rem; align-items: start } .results h3 { margin-top: 0 } .results > * { max-width: 44rem }
 .steps { list-style: none; padding: 0; margin: 0; display: grid; gap: .7rem } .steps li { display: grid; grid-template-columns: 1fr auto } .steps b { font-weight: 400; color: var(--link) }
 .swipe { grid-column: 1 / -1; width: 100%; height: auto; display: block; background: linear-gradient(var(--line), var(--line)) 0 50% / 100% 1px no-repeat }
 .hours { width: 100%; height: auto; display: block } .hours line { stroke: var(--line) } .hours text { fill: var(--soft); font: inherit; font-size: 13px; text-anchor: middle } .hours g:hover rect { fill: var(--deep) }

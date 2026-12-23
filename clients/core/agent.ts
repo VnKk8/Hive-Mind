@@ -125,7 +125,7 @@ export class Agent {
       return
     }
     this.#seen.add(push.id)
-    this.#inbox.push({ id: push.id, room: push.room, text: push.text })
+    this.#inbox.push({ id: push.id, room: push.room, text: push.text, note: push.note })
   }
 
   // ---- what the agent does
@@ -206,7 +206,8 @@ export class Agent {
   /** The agent wants to finish or to report a bug: what is new, and is help still on the way? Waits at most 45 seconds, and only if it is worth it. */
   async lastLook(): Promise<string[]> {
     await this.#look()
-    return this.#take()
+    // Notes alone are no reason to go on. They come along with the next step.
+    return this.#inbox.every((m) => m.note) ? [] : this.#take()
   }
 
   async #look() {

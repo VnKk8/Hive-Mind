@@ -351,6 +351,27 @@ async fn whoever_finishes_with_help_but_without_an_answer_is_asked_for_it_once()
 }
 
 #[tokio::test]
+async fn the_question_for_the_answer_comes_with_the_word_of_a_colleague() {
+    let l = lab(Script { rules: vec![("fee", "fee", true)], ..Script::default() });
+    let long = Duration::from_secs(45);
+    let (a, b) = (l.join("A", &["own"]), l.join("B", &["the fee rule"]));
+    l.fail(&a, "fee", "fee x");
+    l.quiet(&[&a]).await;
+    // At first there is only what Hive has found. The agent has to compare it before anybody asks for an answer.
+    let (news, _) = l.hive.last_look(&a, long).await;
+    assert!(news.len() == 1 && news[0].text.contains("You are in room r1"), "{news:?}");
+    l.read(&a, 2);
+    l.tool(&b, "hive_say", json!({ "room": "r1", "text": "it covers you" }));
+    // Two wake-ups for this would be one too many: its person has read the answer already.
+    let (news, _) = l.hive.last_look(&a, long).await;
+    assert_eq!(news.len(), 2, "{news:?}");
+    has(&news[0].text, &["it covers you"]);
+    has(&news[1].text, &["Not settled yet: room r1 (fee)"]);
+    l.read(&a, 3);
+    assert!(l.hive.last_look(&a, long).await.0.is_empty(), "only once");
+}
+
+#[tokio::test]
 async fn a_full_memory_forgets_the_oldest_answer() {
     let l = lab(Script::default());
     let (a, b) = (l.join("A", &["own"]), l.join("B", &["rule"]));
@@ -442,6 +463,131 @@ async fn a_closed_session_stays_closed_and_a_silent_one_ends() {
     assert!(l.hive.with(|s| s.session(&c).unwrap().online));
     l.hive.with(|s| s.tidy(Instant::now() + Duration::from_secs(3 * 3600)));
     assert!(l.hive.with(|s| s.session(&b).is_none() && s.session(&c).is_none()), "after the time for profiles both are forgotten");
+}
+
+#[tokio::test]
+async fn a_note_is_marked_because_it_changes_no_answer() {
+    let notes = |l: &Lab, id: &str| l.hive.with(|s| s.unread(id)).iter().map(|m| m.note).collect::<Vec<_>>();
+    let down = lab(Script { broken: true, ..Script::default() });
+    let (a, _b) = (down.join("A", &["own"]), down.join("B", &["maps"]));
+    down.fail(&a, "fee", "x");
+    down.quiet(&[&a]).await;
+    has(&down.inbox(&a), &["The search does not work right now"]);
+    assert_eq!(notes(&down, &a), [true]);
+    let l = lab(Script { rules: vec![("fee", "fee rule", true)], ..Script::default() });
+    let (a, _b) = (l.join("A", &["own"]), l.join("B", &["fee rule"]));
+    l.tool(&a, "hive_ask", json!({ "text": "Who knows the maps?" }));
+    l.quiet(&[&a]).await;
+    has(&l.inbox(&a), &["Nobody online"]);
+    l.fail(&a, "fee", "x");
+    l.quiet(&[&a]).await;
+    assert_eq!(notes(&l, &a), [true, false], "{}", l.inbox(&a));
+    // A failed check without help asks for something, so it is more than a note.
+    l.fail(&a, "zone", "y");
+    l.quiet(&[&a]).await;
+    assert_eq!(notes(&l, &a), [true, false, false], "{}", l.inbox(&a));
+}
+
+#[tokio::test]
+async fn live_shows_only_whoever_is_there() {
+    // OpenCode keeps every conversation connected until its background service stops.
+    let l = lab(Script { rules: vec![("fee", "fee rule", true)], ..Script::default() });
+    let (_a, old, b) = (l.join("A", &["a"]), l.join("A", &["maps"]), l.join("B", &["fee rule"]));
+    l.fail(&old, "one", "fee is wrong");
+    l.quiet(&[&old]).await;
+    l.hive.with(|s| s.progress(&old, 1, true, &[], Instant::now()));
+    let at = |minutes: u64| Instant::now() + Duration::from_secs(minutes * 60);
+    let teams =
+        |v: &serde_json::Value| v["teams"].as_array().unwrap().iter().map(|t| json!([t["name"], t["sessions"], t["working"], t["open"]])).collect::<Vec<_>>();
+    let live = |minutes| l.hive.with(|s| s.overview(None, "pA", at(minutes)));
+    // It has just stopped: it can still be asked.
+    assert_eq!(teams(&live(29)), [json!(["A", 2, 1, 1]), json!(["B", 1, 1, 0])]);
+    assert_eq!((&live(29)["rooms"][0]["open"], &live(29)["problems"][0]["state"]), (&json!(true), &json!("room")));
+    assert_eq!((live(29)["mine"].clone(), live(29)["resting"].clone(), live(29)["mine_resting"].clone()), (json!(2), json!(0), json!(0)));
+    // Nobody has written to it for a long time: neither it nor its problem is something that happens now.
+    let late = live(31);
+    assert_eq!(teams(&late), [json!(["A", 1, 1, 0]), json!(["B", 1, 1, 0])]);
+    assert_eq!(
+        (late["mine"].clone(), late["resting"].clone(), late["mine_resting"].clone(), late["problems"].clone()),
+        (json!(1), json!(1), json!(1), json!([]))
+    );
+    assert_eq!(late["rooms"][0]["open"], false);
+    // The room itself is still there, with everything its person has not read yet.
+    l.hive.with(|s| s.tidy(at(31)));
+    assert_eq!(l.tool(&b, "hive_say", json!({ "room": "r1", "text": "since Monday" })), "SENT.");
+    has(&l.inbox(&old), &["You are in room r1", "since Monday"]);
+    // A laptop that wakes up does not bring all its old conversations back.
+    l.hive.with(|s| {
+        s.connected("pA", "client-A", false, at(20));
+        s.connected("pA", "client-A", true, at(25));
+        s.progress(&old, 1, true, &[], at(25))
+    });
+    assert_eq!(teams(&live(31))[0], json!(["A", 1, 1, 0]));
+    // Its person writes to it again, and it stops again.
+    l.hive.with(|s| s.progress(&old, 2, false, &[], at(40)));
+    assert_eq!((teams(&live(90))[0].clone(), &live(90)["rooms"][0]["open"]), (json!(["A", 2, 2, 1]), &json!(true)));
+    l.hive.with(|s| s.progress(&old, 3, true, &[], at(50)));
+    assert_eq!(teams(&live(79))[0], json!(["A", 2, 1, 1]));
+    assert_eq!(teams(&live(81))[0], json!(["A", 1, 1, 0]));
+    // Its team sees that it exists, a team that is kept apart does not.
+    l.hive.people.write().unwrap().set_meets("B", Some([].into())).unwrap();
+    assert_eq!(l.hive.with(|s| s.overview(Some("B"), "pB", at(81)))["resting"], 0);
+    // Its program is closed: that is seen at once.
+    l.hive.with(|s| [&old, &b].map(|x| (s.here(x, at(85)), s.progress(x, 4, false, &[], at(85)))));
+    assert_eq!(live(85)["rooms"][0]["open"], true);
+    l.hive.with(|s| s.connected("pA", "client-A", false, at(86)));
+    l.hive.with(|s| s.tidy(at(88)));
+    assert_eq!((teams(&live(88)), &live(88)["rooms"][0]["open"]), (vec![json!(["B", 1, 1, 0])], &json!(false)));
+}
+
+#[tokio::test]
+async fn a_room_is_shown_as_long_as_somebody_still_needs_it() {
+    let l = lab(Script { rules: vec![("fee", "fee rule", true)], ..Script::default() });
+    let (a, b, c) = (l.join("A", &["own"]), l.join("B", &["fee rule"]), l.join("C", &["maps"]));
+    l.fail(&a, "one", "fee same: 7");
+    l.quiet(&[&a]).await;
+    l.fail(&c, "two", "fee same: 7");
+    l.quiet(&[&c]).await;
+    let at = |minutes: u64| Instant::now() + Duration::from_secs(minutes * 60);
+    let room = |minutes| l.hive.with(|s| s.overview(None, "pA", at(minutes)))["rooms"][0].clone();
+    assert_eq!(l.tool(&b, "hive_say", json!({ "room": "r1", "text": "since Monday" })), "SENT.");
+    assert_eq!((&room(0)["teams"], &room(0)["state"]), (&json!({ "A": 1, "B": 1, "C": 1 }), &json!("talking")));
+    // All of them have finished for now: nobody is talking, but one of them may come back any moment.
+    l.hive.with(|s| [&a, &b, &c].map(|x| s.progress(x, 1, true, &[], at(0))));
+    assert_eq!((&room(1)["state"], &room(1)["open"]), (&json!("quiet"), &json!(true)));
+    // One of the two who asked goes on and settles its own problem. The other one is gone for a long time.
+    l.hive.with(|s| s.progress(&a, 2, false, &[], at(40)));
+    assert_eq!((&room(40)["state"], &room(40)["open"]), (&json!("talking"), &json!(true)));
+    l.tool(&a, "hive_solved", json!({ "room": "r1", "answer": "It changed on Monday." }));
+    l.hive.with(|s| s.progress(&a, 3, false, &[], at(41)));
+    assert_eq!(room(41)["open"], false, "nobody who still needs it is there");
+    l.hive.with(|s| s.progress(&c, 2, false, &[], at(50)));
+    assert_eq!(room(50)["open"], true, "it is needed again");
+}
+
+#[tokio::test]
+async fn an_open_problem_waits_for_hours_until_somebody_knows() {
+    let l = lab(Script { rules: vec![("fee", "fee rule", true), ("fee", "vague", false)], ..Script::default() });
+    let (a, _b) = (l.join("A", &["own"]), l.join("B", &["vague"]));
+    l.fail(&a, "one", "fee is wrong");
+    l.quiet(&[&a]).await;
+    has(&l.read(&a, 1), &["Only possible links"]);
+    let ago = |minutes: u64| Instant::now() - Duration::from_secs(minutes * 60);
+    // Its person went for lunch, and in the meantime somebody came who knows. Nobody brings the two together then.
+    l.hive.with(|s| s.progress(&a, 2, true, &[], ago(45)));
+    let c = l.join("C", &["the fee rule is 20"]);
+    l.quiet(&[&a, &c]).await;
+    assert_eq!(l.inbox(&a), "");
+    // It goes on: now it is looked for again, without a new failure.
+    l.hive.moved(&a, 3, false, &[]);
+    l.quiet(&[&a]).await;
+    has(&l.inbox(&a), &["the fee rule is 20"]);
+    // Only a long rest counts, not every pause between two prompts.
+    let asked = l.script.asked.lock().unwrap().len();
+    l.hive.moved(&a, 4, true, &[]);
+    l.hive.moved(&a, 5, false, &[]);
+    l.quiet(&[&a]).await;
+    assert_eq!(l.script.asked.lock().unwrap().len(), asked);
 }
 
 #[tokio::test]
@@ -606,17 +752,17 @@ async fn the_overview_shows_no_words() {
     l.fail(&a, "fee secret", "x secret");
     l.quiet(&[&a]).await;
     l.tool(&b, "hive_say", json!({ "room": "r1", "text": "secret" }));
-    let all = l.hive.with(|s| s.overview(None, "")).to_string();
+    let all = l.hive.with(|s| s.overview(None, "", Instant::now())).to_string();
     assert!(!all.contains("secret") && !all.contains("pA") && !all.contains("project-"), "{all}");
     has(&all, &["\"id\":\"r1\"", "\"messages\":1"]);
     // Everybody finds their own agents in it, and nobody else learns whose they are.
-    let seen = |p: &str| l.hive.with(|s| s.overview(None, p));
+    let seen = |p: &str| l.hive.with(|s| s.overview(None, p, Instant::now()));
     let marks = |v: &serde_json::Value| (v["mine"].clone(), v["problems"][0]["mine"].clone(), v["rooms"][0]["mine"].clone());
     assert_eq!(marks(&seen("pA")), (json!(1), json!(true), json!(true)));
     assert_eq!(marks(&seen("pB")), (json!(1), json!(false), json!(true)));
     assert_eq!(marks(&seen("pC")), (json!(1), json!(false), json!(false)));
     l.hive.people.write().unwrap().set_meets("C", Some([].into())).unwrap();
-    let theirs = l.hive.with(|s| s.overview(Some("C"), "pC")).to_string();
+    let theirs = l.hive.with(|s| s.overview(Some("C"), "pC", Instant::now())).to_string();
     assert!(!theirs.contains("\"A\"") && !theirs.contains("r1"), "{theirs}");
 }
 
@@ -629,26 +775,26 @@ async fn the_dashboard_says_what_became_of_every_problem() {
     l.fail(&a, "two", "zone is wrong");
     l.fail(&a, "three", "nobody knows this");
     l.quiet(&[&a]).await;
-    let all = l.hive.with(|s| s.overview(None, ""));
+    let all = l.hive.with(|s| s.overview(None, "", Instant::now()));
     let states: Vec<_> = all["problems"].as_array().unwrap().iter().map(|p| p["state"].as_str().unwrap()).collect();
     assert_eq!(states, ["room", "maybe", "nobody"]);
     assert_eq!((all["rooms"][0]["state"].as_str(), all["rooms"][0]["stuck"].as_u64()), (Some("waiting"), Some(1)));
     l.tool(&b, "hive_say", json!({ "room": "r1", "text": "since Monday" }));
-    assert_eq!(l.hive.with(|s| s.overview(None, ""))["rooms"][0]["state"], "talking");
+    assert_eq!(l.hive.with(|s| s.overview(None, "", Instant::now()))["rooms"][0]["state"], "talking");
     // The possible link becomes a room as soon as the agent asks there.
     l.tool(&a, "hive_say", json!({ "room": "r2", "text": "does it reach me?" }));
-    assert_eq!(l.hive.with(|s| s.overview(None, ""))["problems"][1]["state"], "room");
+    assert_eq!(l.hive.with(|s| s.overview(None, "", Instant::now()))["problems"][1]["state"], "room");
     l.tool(&a, "hive_solved", json!({ "room": "r1", "answer": "the rule changed" }));
     // Later somebody else has the same problem, and Hive itself knows the answer.
     l.fail(&c, "four", "again");
     l.quiet(&[&c]).await;
-    let r = l.hive.with(|s| s.overview(None, ""))["results"].clone();
+    let r = l.hive.with(|s| s.overview(None, "", Instant::now()))["results"].clone();
     assert_eq!((&r["problems"], &r["found"], &r["kept"], &r["settled"]), (&json!(4), &json!(3), &json!(1), &json!(1)), "{r}");
     assert_eq!(r["helped"], json!([{ "from": "B", "to": "A", "times": 2 }, { "from": "A", "to": "C", "times": 1 }]));
     assert_eq!(r["hours"].as_array().unwrap().iter().map(|h| h["problems"].as_u64().unwrap()).sum::<u64>(), 4);
     // Who may not meet the others sees nothing of it, not even a number.
     l.hive.people.write().unwrap().set_meets("D", Some([].into())).unwrap();
-    let d = l.hive.with(|s| s.overview(Some("D"), "pD"));
+    let d = l.hive.with(|s| s.overview(Some("D"), "pD", Instant::now()));
     assert_eq!((&d["problems"], &d["results"]["problems"], &d["results"]["helped"]), (&json!([]), &json!(0), &json!([])));
 }
 
@@ -671,7 +817,7 @@ async fn people_read_their_own_agents_and_take_things_back() {
     let c = l.join("C", &[]);
     l.fail(&c, "two", "fee again");
     l.quiet(&[&c]).await;
-    assert_eq!(l.hive.with(|s| s.overview(None, ""))["results"]["found"], 1);
+    assert_eq!(l.hive.with(|s| s.overview(None, "", Instant::now()))["results"]["found"], 1);
 }
 
 #[tokio::test]

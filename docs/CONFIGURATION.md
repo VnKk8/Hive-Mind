@@ -27,7 +27,7 @@ A proxy must pass on long answers without collecting them first. For nginx: `pro
 | `body` | | Added to every request |
 | `thorough_body` | | Added on top for the second, more careful look |
 | `parallel` | | Requests at the same time, by default 20 |
-| `timeout_seconds` | | By default 25 |
+| `timeout_seconds` | | The longest wait for an answer, by default 25, at most 600. Also on the page **Search model** |
 
 What is set here wins over the dashboard, which then shows it but cannot change it.
 
@@ -57,13 +57,13 @@ node tests/model/run.mjs theatre    # deliberate changes, and some that only sou
 
 It needs the source code, Node.js 24, a [built server](../INSTALL.md#build-it-yourself) and OpenCode 2.6. At the end it says which answers were right. Nothing of your own work is used, and your OpenCode settings stay as they are.
 
-**Turn long thinking off.** Help has to arrive while the agent is still at work. The switch differs between services. Many self-hosted ones use:
+**Turn long thinking off.** Help has to arrive while the agent is still at work. On the page **Search model** you can tick **Turn off long thinking**. It sends the two switches that most self-hosted services know, `enable_thinking` and `thinking`. In the file it looks like this:
 
 ```toml
 [llm]
 url = "https://models.example.com/v1"
 model = "your-model"
-body = { temperature = 0, chat_template_kwargs = { enable_thinking = false } }
+body = { temperature = 0, chat_template_kwargs = { enable_thinking = false, thinking = false } }
 ```
 
 **A different header**, for example for a gateway:

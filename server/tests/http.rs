@@ -173,8 +173,8 @@ async fn a_question_travels_to_a_colleague_and_back() {
     let text = l.post("ben", &format!("/v1/sessions/{b}/tools/hive_say"), json!({ "room": "r1", "text": "covers every shop" })).await.1["text"].clone();
     assert_eq!(text, "SENT.");
     let (_, news) = l.post("ann", &format!("/v1/sessions/{a}/last-look"), json!({})).await;
-    assert_eq!(news["messages"].as_array().unwrap().len(), 1, "{news}");
-    assert!(news["messages"][0]["text"].as_str().unwrap().contains("covers every shop"));
+    let texts: Vec<_> = news["messages"].as_array().unwrap().iter().map(|m| m["text"].as_str().unwrap()).collect();
+    assert!(texts.len() == 2 && texts[0].contains("covers every shop") && texts[1].contains("Not settled yet: room r1"), "{news}");
     let calls = l.seen.lock().unwrap();
     assert_eq!(calls[0].0["authorization"], "Bearer key-1");
     assert_eq!(calls[0].1["model"], "small");
@@ -345,7 +345,7 @@ async fn a_slow_request_does_not_bring_back_the_old_team() {
     });
     let (r, moved) = tokio::join!(raw(&l.at, &parts), admin);
     assert!(moved.is_success() && r.contains("\"team\":\"C\""), "{moved} {r}");
-    assert!(l.hive.with(|s| s.overview(None, ""))["teams"].as_array().unwrap().iter().all(|t| t["name"] != "B"));
+    assert!(l.hive.with(|s| s.overview(None, "", std::time::Instant::now()))["teams"].as_array().unwrap().iter().all(|t| t["name"] != "B"));
 }
 
 #[tokio::test]
@@ -434,4 +434,28 @@ async fn a_model_that_refuses_for_long_is_left_alone() {
     client.set(client.settings());
     assert!(client.ask("s", "p", llm::Look::Quick, true, "fits").await.is_err());
     assert_eq!(*asked.lock().unwrap(), 4);
+}
+
+#[tokio::test]
+async fn an_admin_helps_a_slow_model_on_the_dashboard() {
+    let l = lab(false).await;
+    let set = async |b: Value| l.call("ann", Method::PUT, "/v1/admin/llm", b).await;
+    let model = |more: Value| {
+        let mut b = json!({ "url": "http://models.example/v1", "model": "m" });
+        b.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        b
+    };
+    let shown = set(model(json!({}))).await.1;
+    assert_eq!((&shown["timeout_seconds"], &shown["thinking"]), (&json!(25), &json!(true)));
+    let shown = set(model(json!({ "timeout_seconds": 60, "thinking": false }))).await.1;
+    assert_eq!((&shown["timeout_seconds"], &shown["thinking"]), (&json!(60), &json!(false)));
+    let body = |l: &Lab| serde_json::from_str::<Value>(&std::fs::read_to_string(l.dir.path().join("llm.json")).unwrap()).unwrap()["body"].clone();
+    assert_eq!(body(&l), json!({ "chat_template_kwargs": { "enable_thinking": false, "thinking": false } }));
+    // Without these fields nothing changes, and thinking can be turned on again.
+    assert_eq!(set(model(json!({}))).await.1["timeout_seconds"], 60);
+    assert_eq!(set(model(json!({ "thinking": true }))).await.1["thinking"], true);
+    assert_eq!(body(&l), Value::Null);
+    for wrong in [0, 601] {
+        assert_eq!(set(model(json!({ "timeout_seconds": wrong }))).await.0, StatusCode::BAD_REQUEST, "{wrong}");
+    }
 }
