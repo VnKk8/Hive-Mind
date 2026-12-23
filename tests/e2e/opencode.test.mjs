@@ -110,7 +110,9 @@ describe("Hive in OpenCode", { concurrency: 3 }, () => {
     const line = "wind is calm: the check is outdated, the wind rule is new."
     const asker = await a.start("weather", "Test the weather", (n) => [profile("own"), failing("wind is calm", "storm")][n - 1] ?? say(`Report ${n}.`))
     asides.set(asker, (messages) => JSON.stringify({ say: [], solved: [], tell: text(messages.slice(-1)).includes("the wind rule is new") ? line : "" }))
-    await until(() => model.of(asker).length >= 3, 30_000, () => a.output().slice(-800))
+    // One more report after it has heard that nobody was found.
+    await until(() => model.of(asker).length >= 4, 30_000, () => a.output().slice(-800))
+    assert.ok(a.seen(asker).includes("Nobody found yet"))
     await a.idle(asker)
     const steps = model.of(asker).length, before = await session(a, asker)
     await b.start("sensors", "Read the sensors", (n) => (n === 1 ? profile("the wind rule is new") : say("Finished.")))
@@ -119,7 +121,7 @@ describe("Hive in OpenCode", { concurrency: 3 }, () => {
     await sleep(1000)
     assert.equal(model.of(asker).length, steps, "the agent was not started")
     assert.ok(!(asker in ((await a.api("GET", "/api/session/active")).data ?? {})), "and does not look busy")
-    assert.deepEqual((await session(a, asker)).filter((t) => t !== "synthetic"), before)
+    assert.deepEqual((await session(a, asker)).filter((t) => t !== "synthetic"), before.filter((t) => t !== "synthetic"))
     await a.prompt(asker, "Go on")
     await until(() => model.of(asker).length > steps, 20_000, "the next prompt")
     const next = a.seen(asker)

@@ -19,7 +19,7 @@ pub enum Look {
     Thorough,
 }
 
-/// Who goes first while the model is busy. Within one of these, whoever came first.
+/// Who goes first while the model is busy. Whoever has waited too long is not overtaken any more.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Turn {
     /// The last step before somebody gets help.
@@ -30,6 +30,19 @@ pub enum Turn {
     Rest,
     /// Nobody waits for it at this moment.
     Later,
+}
+
+impl Turn {
+    /// Whatever is due first goes first.
+    fn due(self, came: Instant) -> Instant {
+        let after = match self {
+            Self::Now => 0,
+            Self::Likely => 2,
+            Self::Rest => 8,
+            Self::Later => 20,
+        };
+        came + Duration::from_secs(after)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -64,7 +77,8 @@ struct Places(Mutex<Queue>);
 struct Queue {
     free: usize,
     came: u64,
-    waiting: BTreeMap<(Turn, u64), oneshot::Sender<Place>>,
+    /// By when they are due, then in the order in which they came.
+    waiting: BTreeMap<(Instant, u64), oneshot::Sender<Place>>,
 }
 struct Place(Arc<Places>);
 
@@ -82,7 +96,7 @@ impl Places {
             }
             let (give, place) = oneshot::channel();
             q.came += 1;
-            let key = (turn, q.came);
+            let key = (turn.due(Instant::now()), q.came);
             q.waiting.insert(key, give);
             place
         };
@@ -379,6 +393,17 @@ mod tests {
         }
         assert_eq!(*order.lock().unwrap(), ["now", "one", "two", "rest", "later"]);
         assert_eq!(places.0.lock().unwrap().free, 1);
+    }
+
+    #[test]
+    fn nobody_waits_behind_the_others_forever() {
+        let now = Instant::now();
+        let ago = |s| now - Duration::from_secs(s);
+        assert!(Turn::Now.due(now) < Turn::Likely.due(ago(1)));
+        assert!(Turn::Likely.due(now) < Turn::Rest.due(ago(5)));
+        assert!(Turn::Rest.due(now) < Turn::Later.due(ago(10)));
+        assert!(Turn::Rest.due(ago(9)) < Turn::Likely.due(now), "everybody has had the first look by then");
+        assert!(Turn::Later.due(ago(21)) < Turn::Now.due(now));
     }
 
     #[test]

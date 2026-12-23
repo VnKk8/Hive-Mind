@@ -5,7 +5,7 @@ use crate::{
     llm::Look,
     people::People,
     search::{Asker, Card, Hit, Hits, Search, Trouble, Turn, Verdict, likely_first},
-    swarm::{Kept, Message, Push, Swarm, ToKeep},
+    swarm::{Kept, Message, Push, Return, Since, Swarm, ToKeep},
 };
 use futures::FutureExt;
 use serde_json::Value;
@@ -52,6 +52,16 @@ impl Drop for Looking<'_> {
     fn drop(&mut self) {
         self.0.with(|s| s.looks(self.1, false))
     }
+}
+
+/// What the problems of an agent are held against.
+#[derive(Clone, Copy)]
+enum Against {
+    Everybody,
+    /// Everybody else was asked before.
+    KnowledgeBase,
+    /// Only what has come since this moment.
+    New(Since),
 }
 
 /// Counts a running search, also if it ends early.
@@ -107,30 +117,39 @@ impl Hive {
         let key = (person.to_string(), client.to_string());
         self.streams.lock().unwrap().insert(key.clone(), (number, tx));
         let back = self.with(|s| {
-            let back = s.connected(person, client, true, Instant::now());
-            back.into_iter().map(|id| (s.alone(&id), id)).collect::<Vec<_>>()
+            let now = Instant::now();
+            let back = s.connected(person, client, true, now);
+            back.into_iter().map(|id| (s.is_back(&id, now), id)).collect::<Vec<_>>()
         });
-        for (keys, id) in back {
-            self.start(&id, keys)
+        for (what, id) in back {
+            self.go_on(&id, what)
         }
         (Connected { hive: self.clone(), key, number }, rx)
     }
 
     /// A sign of life. Whoever was away gets the search that did not happen in the meantime.
     pub fn here(self: &Arc<Self>, me: &str) {
-        let keys = self.with(|s| if s.here(me, Instant::now()) { s.alone(me) } else { vec![] });
-        self.start(me, keys)
+        let now = Instant::now();
+        let what = self.with(|s| if s.here(me, now) { s.is_back(me, now) } else { Return::default() });
+        self.go_on(me, what)
     }
 
     /// An agent took a step, or finished. Nobody was brought to it while it rested, so what is still open is looked for again.
     pub fn moved(self: &Arc<Self>, me: &str, steps: u64, idle: bool, read: &[u64]) {
-        let keys = self.with(|s| {
+        let what = self.with(|s| {
             let now = Instant::now();
             let back = !idle && !s.is_around(me, now);
             s.progress(me, steps, idle, read, now);
-            if back { s.without_help(me) } else { vec![] }
+            if back { s.goes_on_again(me, now) } else { Return::default() }
         });
-        self.start(me, keys)
+        self.go_on(me, what)
+    }
+
+    fn go_on(self: &Arc<Self>, me: &str, what: Return) {
+        if let Some((keys, since)) = what.news {
+            self.search(me, keys, Against::New(since))
+        }
+        self.start(me, what.open)
     }
 
     // ---- searching
@@ -171,7 +190,10 @@ impl Hive {
                 missed.iter().for_each(|m| s.search_started(&m.0));
                 missed
             });
-            futures::future::join_all(missed.into_iter().map(|(me, keys)| self.clone().look(me.clone(), keys, true, Running(self.clone(), me)))).await;
+            futures::future::join_all(
+                missed.into_iter().map(|(me, keys)| self.clone().look(me.clone(), keys, Against::KnowledgeBase, Running(self.clone(), me))),
+            )
+            .await;
         }
     }
 
@@ -187,15 +209,25 @@ impl Hive {
     }
 
     /// A failing check or a question: against everybody. First a quick look, a few profiles per question. Then a thorough one, only for what is still unexplained.
-    /// `late`: only against the knowledge base, everybody else was asked before.
-    async fn look(self: Arc<Self>, me: String, keys: Vec<String>, late: bool, run: Running) {
+    async fn look(self: Arc<Self>, me: String, keys: Vec<String>, against: Against, run: Running) {
         let _run = run;
         let known = self.known(&me, &keys).await;
         let ids: Vec<u64> = known.iter().flat_map(|k| k.1.clone()).collect();
         let mut hints: HashMap<String, Vec<Hit>> = HashMap::new();
         for (size, look) in [(QUICK, Look::Quick), (THOROUGH, Look::Thorough)] {
-            let left: Vec<String> = self.with(|s| keys.iter().filter(|k| !s.has_help(&me, k)).cloned().collect());
-            let (asker, cards) = self.with(|s| (s.asker(&me, &left), [if late { vec![] } else { s.cards(&me, &ids) }, s.known_cards(&ids)].concat()));
+            let news = matches!(against, Against::New(_));
+            if news && look == Look::Thorough {
+                break;
+            }
+            let left: Vec<String> = self.with(|s| keys.iter().filter(|k| news || !s.has_help(&me, k)).cloned().collect());
+            let (asker, cards) = self.with(|s| {
+                let cards = match against {
+                    Against::Everybody => [s.cards(&me, &ids), s.known_cards(&ids)].concat(),
+                    Against::KnowledgeBase => s.known_cards(&ids),
+                    Against::New(since) => s.new_cards(&me, &left, &ids, since),
+                };
+                (s.asker(&me, &left), cards)
+            });
             let Some(asker) = asker else { return };
             if cards.is_empty() {
                 break;
@@ -235,7 +267,7 @@ impl Hive {
                 }
             }
             s.settle_in(&me, &keys);
-            if !late {
+            if matches!(against, Against::Everybody) {
                 s.nobody(&me, &keys)
             }
         });
@@ -287,8 +319,12 @@ impl Hive {
         if keys.is_empty() {
             return;
         }
+        self.search(me, keys, Against::Everybody)
+    }
+
+    fn search(self: &Arc<Self>, me: &str, keys: Vec<String>, against: Against) {
         self.with(|s| s.search_started(me));
-        tokio::spawn(self.clone().look(me.into(), keys, false, Running(self.clone(), me.into())));
+        tokio::spawn(self.clone().look(me.into(), keys, against, Running(self.clone(), me.into())));
     }
 
     /// Something new was learned: somebody may have been waiting for exactly this. One waiting agent per question, because short questions are quick and miss less.
@@ -487,7 +523,10 @@ impl Hive {
                 self.start(me, vec![key]);
                 "SENT. Whoever may know is brought into a room with you. Keep working, answers arrive on their own.".into()
             }),
-            "hive_say" => self.with(|s| s.say(me, &text("room"), &text("text"), now)).map(|()| "SENT.".into()),
+            "hive_say" => self.with(|s| s.say(me, &text("room"), &text("text"), now)).map(|needed| match needed {
+                None => "SENT.".into(),
+                Some(room) => format!("SENT. That room is over, so it went to room {room}, where the same is still needed."),
+            }),
             "hive_solved" => self.with(|s| s.solved(me, &text("room"), &text("answer"), now)).map(|()| {
                 self.keep_soon();
                 "SENT. Hive keeps the answer for the next one.".into()
