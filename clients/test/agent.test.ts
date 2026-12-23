@@ -128,6 +128,54 @@ test("the last look ends at once when the person goes on, and is taken again lat
   assert.deepEqual(await agent.lastLook(), ["it was changed on purpose"].slice(1), "only a look that is running can be ended")
 })
 
+test("the person does not wait for a held bug report either, and nothing in it is lost", async () => {
+  const lab = await server(), { agent } = start(lab.url)
+  await agent.join()
+  lab.waits = 5000
+  lab.news = [{ id: 7, room: "r1", text: "it was changed on purpose" }]
+  const from = Date.now(), held = agent.report("The fee is wrong")
+  await until(() => lab.of("/last-look").length, "a look")
+  agent.release()
+  assert.equal(await held, undefined, "not filed yet: nobody has looked, and its person may have said something about it")
+  assert.ok(Date.now() - from < 1500)
+  await until(() => lab.streams.size, "connected")
+  lab.push({ type: "message", session: agent.session, id: 7, room: "r1", text: "it was changed on purpose" })
+  await wait(50)
+  assert.deepEqual(agent.step(), ["it was changed on purpose"])
+})
+
+test("the person does not wait for a server that hangs", async () => {
+  const lab = await server(), { agent } = start(lab.url)
+  agent.output(FAIL)
+  await agent.join()
+  await until(() => lab.streams.size, "connected")
+  lab.push({ type: "message", session: agent.session, id: 1, room: "r1", text: "x" })
+  await wait(50)
+  lab.lost = true
+  agent.step()
+  await wait(100)
+  lab.hang = true
+  lab.lost = false
+  const from = Date.now(), look = agent.lastLook()
+  await wait(100)
+  agent.release()
+  assert.equal(await look, undefined)
+  assert.ok(Date.now() - from < 1000)
+})
+
+test("an agent that is gone does not come back to the server", async () => {
+  const lab = await server(), { agent, hive, logs } = start(lab.url)
+  agent.output(FAIL)
+  await agent.join()
+  await wait(50)
+  lab.known.clear()
+  agent.idle()
+  hive.remove("one")
+  await wait(300)
+  assert.equal(lab.of("/v1/sessions").length, 1)
+  assert.deepEqual(logs, ["Connected to Hive."])
+})
+
 test("a note wakes nobody who is done, and comes along with the next step", async () => {
   const lab = await server(), { agent } = start(lab.url)
   agent.output(FAIL)

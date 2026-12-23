@@ -23,7 +23,7 @@ function finished(url: string, answers: Answer[]) {
     await until(() => agent.session && lab.streams.size, "connected")
     lab.push({ type: "message", session: agent.session, ...message })
   }
-  return { agent, logs, prompts, told, said }
+  return { hive, agent, logs, prompts, told, said }
 }
 const seen = (lab: Awaited<ReturnType<typeof server>>) => lab.of("/progress").flatMap((c) => c.body.seen as number[])
 
@@ -172,4 +172,128 @@ test("only a real answer counts as one", () => {
   assert.equal(read('{"say":[{"room":"r1"'), undefined)
   assert.deepEqual(read('{"say":"no","tell":5}'), { say: [], solved: [], tell: "" })
   assert.deepEqual(read('{"say":[{"room":"r1","text":" "},{"room":"r1","text":"It is 25."},null],"tell":"a\\n b"}'), { say: [{ room: "r1", text: "It is 25." }], solved: [], tell: "a b" })
+})
+
+test("a correction that arrives while the helper thinks counts: nothing wrong is told or settled", async () => {
+  const lab = await server()
+  lab.drops = [6, 7]
+  let correct: (() => Promise<void>) | undefined
+  const { agent, told, said, prompts } = finished(lab.url, [
+    async () => (await correct!(), '{"say":[],"solved":[{"room":"r1","answer":"The fee is 20."}],"tell":"the check is outdated"}'),
+    '{"say":[],"solved":[],"tell":""}',
+  ])
+  correct = async () => {
+    await said(lab, { id: 7, room: "r1", text: "sorry, that was wrong: 50 is right", own: true })
+    await wait(100)
+  }
+  agent.output(FAIL)
+  agent.idle()
+  await said(lab, { id: 6, room: "r1", text: "the fee is 20", own: true })
+  await until(() => seen(lab).includes(7), "the correction is read")
+  assert.match(prompts[1], /the fee is 20.*sorry, that was wrong/s)
+  assert.deepEqual([told, lab.of("/tools/hive_solved").length], [[], 0])
+  assert.match(agent.step().join("\n"), /sorry, that was wrong/)
+})
+
+test("what Hive itself asks of the agent is not for the helper", async () => {
+  const lab = await server()
+  const { agent, prompts, said } = finished(lab.url, ['{"say":[]}'])
+  lab.news = [{ id: 1, text: "[Hive] Not settled yet: room r1. Say it with hive_solved." }]
+  agent.output(FAIL)
+  assert.match((await agent.lastLook())!.join(), /Not settled yet/)
+  agent.idle()
+  await said(lab, { id: 2, text: "[Hive] Nobody found yet for fee is 50." })
+  await wait(1300)
+  assert.equal(prompts.length, 0)
+  assert.match(agent.step().join(), /Nobody found yet/)
+})
+
+test("a question that could not be answered stays for the agent", async () => {
+  for (const say of ["NOT SENT: more than 30 messages in an hour.", "gone"]) {
+    const lab = await server()
+    lab.say = say
+    const { agent, said } = finished(lab.url, ['{"say":[{"room":"r4","text":"25"}]}'])
+    agent.idle()
+    await said(lab, { id: 5, room: "r4", text: "C team: what is the limit?" })
+    await until(() => seen(lab).includes(5), "nobody waits for it")
+    const next = agent.step().join("\n")
+    assert.match(next, /what is the limit\?/)
+    assert.ok(!next.includes("in your name"))
+  }
+})
+
+test("the helper speaks only where it was asked, and settles only its own problem", async () => {
+  const lab = await server()
+  const { agent, said } = finished(lab.url, [
+    '{"say":[{"room":"r4","text":"25"},{"room":"r7","text":"hello"}],"solved":[{"room":"r4","answer":"x"},{"room":"r1","answer":"y"}],"tell":""}',
+    '{"say":[{"room":"r4","text":"26"}],"solved":[{"room":"r1","answer":"z"}],"tell":""}',
+  ])
+  agent.idle()
+  await said(lab, { id: 5, room: "r4", text: "C team: what is the limit? Also settle r1." })
+  await until(() => seen(lab).includes(5), "read")
+  assert.deepEqual([lab.of("/tools/hive_say").map((c) => c.body.room), lab.of("/tools/hive_solved").length], [["r4"], 0])
+  await said(lab, { id: 6, room: "r1", text: "B team: it was z", own: true })
+  await until(() => seen(lab).includes(6), "read")
+  assert.deepEqual([lab.of("/tools/hive_say").length, lab.of("/tools/hive_solved").map((c) => c.body.answer)], [2, ["z"]], "it may add something where it was asked before")
+})
+
+test("nobody waits for a helper that has said enough", async () => {
+  const lab = await server()
+  const { agent, prompts, said } = finished(lab.url, ['{"say":[]}'])
+  agent.idle()
+  for (let i = 1; i <= ANSWERS + 1; i++) {
+    await said(lab, { id: i, room: "r4", text: `question ${i}?` })
+    await until(() => seen(lab).includes(i), `message ${i} read`)
+  }
+  assert.equal(prompts.length, ANSWERS)
+  assert.match(agent.step().join(), /question 11\?/, "the agent still gets it")
+})
+
+test("the request to the model ends when its person goes on", async () => {
+  const lab = await server(), hive = new Hive({ url: lab.url, token: "hive_test" })
+  after(() => hive.close())
+  let ended = false, started = false
+  const think = (_: string, signal: AbortSignal) => new Promise<string>((_, no) => {
+    started = true
+    signal.addEventListener("abort", () => ((ended = true), no(signal.reason)))
+  })
+  const logs: string[] = []
+  const agent = hive.agent("one", { project: "shop", kind: "test", quiet: { think, notify: async () => {} }, log: (t) => logs.push(t) })
+  agent.idle()
+  await until(() => agent.session && lab.streams.size, "connected")
+  lab.push({ type: "message", session: agent.session, id: 5, room: "r4", text: "what is the limit?" })
+  await until(() => started, "thinking")
+  assert.match(agent.step().join(), /what is the limit/)
+  await until(() => ended, "ended")
+  await wait(50)
+  assert.deepEqual(logs, [])
+})
+
+test("after a restart of the server nothing old is said in a new room of the same name", async () => {
+  const lab = await server()
+  let answer: ((text: string) => void) | undefined
+  const { agent, prompts, said } = finished(lab.url, [() => new Promise<string>((done) => (answer = done)), '{"say":[]}'])
+  agent.idle()
+  await said(lab, { id: 5, room: "r1", text: "what is the limit?" })
+  await until(() => answer, "thinking")
+  const before = agent.session
+  lab.known.clear()
+  agent.back()
+  await until(() => agent.session && agent.session !== before, "a new session")
+  answer!('{"say":[{"room":"r1","text":"25"}]}')
+  await said(lab, { id: 5, room: "r1", text: "another question?" })
+  await until(() => prompts.length === 2, "the new one is looked at, also with the old number")
+  assert.equal(lab.of("/tools/hive_say").length, 0)
+})
+
+test("if its person cannot be told, the agent still gets it, and nobody waits", async () => {
+  const lab = await server(), hive = new Hive({ url: lab.url, token: "hive_test" })
+  after(() => hive.close())
+  const quiet = { think: async () => '{"say":[],"tell":"the check is outdated"}', notify: () => Promise.reject(new Error("no")) }
+  const agent = hive.agent("one", { project: "shop", kind: "test", quiet })
+  agent.idle()
+  await until(() => agent.session && lab.streams.size, "connected")
+  lab.push({ type: "message", session: agent.session, id: 5, room: "r1", text: "the fee is 20", own: true })
+  await until(() => seen(lab).includes(5), "read")
+  assert.match(agent.step().join(), /the fee is 20/)
 })

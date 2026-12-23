@@ -56,7 +56,7 @@ export const run: Setup = async (ctx) => {
   }
   /** Neither of the two starts the agent or keeps its person waiting. The line is shown at once, the text comes along with the next prompt. */
   const quiet = (sessionID: never): Quiet => ({
-    think: async (prompt) => (await ctx.session.generate({ sessionID, prompt })).text,
+    think: async (prompt, signal) => (await ctx.session.generate({ sessionID, prompt }, { signal })).text,
     notify: async (text, line) => void (await ctx.session.synthetic({ sessionID, text, description: `Hive: ${line}`, metadata: { hive: true }, resume: false })),
   })
 
@@ -97,11 +97,12 @@ export const run: Setup = async (ctx) => {
 
   const reported = reports(options.reportTools)
   await ctx.tool.hook("execute.before", async (event) => {
-    let news: string[] = []
+    let news: string[] | undefined = []
     await safely(async () => {
       const report = reported(event.tool, event.input)
       if (report) news = await (await agentOf(event.sessionID)).agent.report(report.title)
     })(undefined)
+    if (!news) throw new Error("Not run yet. Your user has written something in the meantime. Read it first; if the report is still right, run the same call again.")
     if (news.length) throw new Error(`Not run yet. Hive has news that may matter for this report. Read it first; if the report is still right, run the same call again.\n\n${news.join("\n\n")}`)
   })
 
@@ -141,9 +142,16 @@ export const run: Setup = async (ctx) => {
 
   const gone = new AbortController()
   void (async () => {
-    for await (const event of ctx.event.subscribe({ types: ["session.deleted", "session.execution.interrupted", "session.execution.failed"], signal: gone.signal })) {
+    for await (const event of ctx.event.subscribe({ types: ["session.deleted", "session.inbox.enqueued", "session.execution.interrupted", "session.execution.failed"], signal: gone.signal })) {
       const id = event.data.sessionID
+      if (event.type === "session.inbox.enqueued") {
+        // Its person wants something else than a prompt, like /compact.
+        if (event.data.item.type !== "synthetic") hive.known(id)?.release()
+        continue
+      }
       if (event.type !== "session.deleted") {
+        // The idle hook does not run now. A subagent that has stopped reads nothing for its agent any more.
+        for (const [of, voice] of voices) if (of === id || voice === id) voices.delete(of)
         // Stopped by its person or by an error. It does not go on by itself, so nobody waits for it, and Hive does not start it.
         hive.known(id)?.release()
         hive.known(id)?.idle()

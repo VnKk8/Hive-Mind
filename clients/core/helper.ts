@@ -5,7 +5,7 @@ import type { Message } from "./connection.ts"
 /** What a program can do for an agent without touching what it works on. */
 export type Quiet = {
   /** The model answers once with everything the agent knows. Nothing of it stays in the session. */
-  think: (prompt: string) => Promise<string>
+  think: (prompt: string, end: AbortSignal) => Promise<string>
   /** One line for the person. The text is for the agent, when it goes on. It must not start the agent. */
   notify: (text: string, line: string) => Promise<void>
 }
@@ -48,15 +48,22 @@ export function read(text: string): Answer | undefined {
   if (!all || typeof all !== "object" || !("say" in all || "solved" in all || "tell" in all)) return
   const string = (v: unknown) => (typeof v === "string" ? v.trim() : "")
   const list = (v: unknown) => (Array.isArray(v) ? v.slice(0, 5) : [])
+  // "room r4" is meant as r4.
+  const room = (v: unknown) => string(v).replace(/^\W*room\s+/i, "")
   return {
-    say: list(all.say).map((x) => ({ room: string(x?.room), text: string(x?.text) })).filter((x) => x.room && x.text),
-    solved: list(all.solved).map((x) => ({ room: string(x?.room), answer: string(x?.answer) })).filter((x) => x.room && x.answer),
+    say: list(all.say).map((x) => ({ room: room(x?.room), text: string(x?.text) })).filter((x) => x.room && x.text),
+    solved: list(all.solved).map((x) => ({ room: room(x?.room), answer: string(x?.answer) })).filter((x) => x.room && x.answer),
     tell: string(all.tell).replace(/\s+/g, " ").slice(0, 400),
   }
 }
 
-export function within<T>(ms: number, what: Promise<T>): Promise<T> {
-  let timer: ReturnType<typeof setTimeout>
-  const late = new Promise<never>((_, no) => (timer = setTimeout(() => no(new Error("the model took too long")), ms)))
-  return Promise.race([what, late]).finally(() => clearTimeout(timer))
+/** Settles at the latest when the signal does, whatever `what` makes of it. */
+export function until<T>(end: AbortSignal, what: Promise<T>): Promise<T> {
+  let stop = () => {}
+  const over = new Promise<never>((_, no) => {
+    stop = () => no(end.reason)
+    if (end.aborted) stop()
+    else end.addEventListener("abort", stop, { once: true })
+  })
+  return Promise.race([what, over]).finally(() => end.removeEventListener("abort", stop))
 }

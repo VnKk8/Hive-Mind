@@ -2,7 +2,7 @@
 // Nothing in here knows which program the agent runs in. An adapter calls these methods at the right moments.
 import { type Connection, type Message, type Push, Unknown } from "./connection.ts"
 import { type Failure, findFailures, groupFailures } from "./detect.ts"
-import { ANSWERS, GATHER, type Quiet, question, read, STAYS, THINKS, within } from "./helper.ts"
+import { type Answer, ANSWERS, GATHER, type Quiet, question, read, STAYS, THINKS, until } from "./helper.ts"
 import { redact, redactAll } from "./redact.ts"
 
 /** About 1,500 tokens. What does not fit comes with the next step. */
@@ -39,7 +39,8 @@ export class Agent {
   #doubted = false
   /** Something new to wait for since the last look. */
   #waiting = false
-  #leaving: AbortController | undefined
+  /** Ends every wait for Hive, because its person goes on. */
+  #released = new AbortController()
   #introduced = 0
   #closed = false
   #idle = false
@@ -48,7 +49,10 @@ export class Agent {
   #since = 0
   #helping = false
   #answers = 0
+  #thinking: AbortController | undefined
   readonly #looked = new Set<number>()
+  /** Where it was asked something since it has finished, and whether the problem there is its own. */
+  readonly #places = new Map<string, boolean>()
   /** What was said since the agent has finished, and the part of it that was said in its name. */
   #aside: string[] = []
   #spoke: string[] = []
@@ -87,6 +91,8 @@ export class Agent {
 
   async #call(path: string, body?: unknown, seconds?: number, end?: AbortSignal): Promise<Record<string, any>> {
     for (let again = false; ; again = true) {
+      // Otherwise the server would get somebody back who is gone.
+      if (this.#closed) throw new Error("This agent is gone.")
       const session = await this.join()
       try {
         return await this.#hive.call("POST", `/v1/sessions/${session}${path}`, body, seconds, end)
@@ -119,11 +125,16 @@ export class Agent {
     this.#session = this.#joining = undefined
     this.#inbox = []
     this.#read = []
+    // Rooms and messages are counted anew there.
+    this.#looked.clear()
+    this.#places.clear()
   }
 
   /** Without waiting: the agent must not become slower because of Hive. */
   #later(sent: Promise<unknown>) {
-    sent.catch((error) => this.#options.log?.(String(error?.message ?? error)))
+    sent.catch((error) => {
+      if (!this.#closed) this.#options.log?.(String(error?.message ?? error))
+    })
   }
 
   receive(push: Push) {
@@ -175,8 +186,9 @@ export class Agent {
     return fresh
   }
 
-  /** The agent is about to file a bug. If it found it without a failed check, Hive has not looked for anybody yet: it does so now, with the title of the report. */
-  async report(title: string): Promise<string[]> {
+  /** The agent is about to file a bug. If it found it without a failed check, Hive has not looked for anybody yet: it does so now, with the title of the report.
+   *  Undefined: its person did not want to wait. The report waits then, because nobody has looked yet and its person may have said something about it. */
+  async report(title: string): Promise<string[] | undefined> {
     const name = redact(title).replace(/\s+/g, " ").trim().slice(0, 300), again = this.#held || this.#reports.has(name)
     this.#reports.add(name)
     if (!again && this.#unreported > 0) this.#unreported--
@@ -186,7 +198,7 @@ export class Agent {
       this.#waiting = true
       await this.#call("/problems", { problems: [problem] }).catch((error) => this.#options.log?.(String(error?.message ?? error)))
     }
-    await this.#look()
+    if (!(await this.#wait())) return void (this.#held = true)
     // That nobody knows anything is no reason to hold a report back. It comes with the next step.
     this.#held = this.#inbox.some((m) => m.room && this.#matters(m))
     return this.#held ? this.#take() : []
@@ -196,6 +208,7 @@ export class Agent {
   step(read = true): string[] {
     this.#steps++
     this.#idle = false
+    this.#thinking?.abort(new Error("its person goes on"))
     this.#looked.clear()
     const texts = read ? this.#take() : []
     if (read && this.#spoke.length) texts.push(`[Hive] After you had finished, colleagues asked, and this was said in your name:\n${this.#spoke.splice(0).join("\n")}`)
@@ -207,9 +220,9 @@ export class Agent {
     return texts
   }
 
-  /** Whether an agent should hear it before it finishes. What others need is up to its helper, if it has one. */
+  /** Whether an agent should hear it before it finishes. What others need is up to its helper, if it has one. Without a room it is Hive itself that asks for something. */
   #matters(m: Message) {
-    return !m.note && (!!m.own || !this.#quiet)
+    return !m.note && (!!m.own || !m.room || !this.#quiet)
   }
 
   /** Help for its own problems comes first. */
@@ -233,19 +246,26 @@ export class Agent {
   /** The agent wants to finish or to report a bug: what is new, and is help still on the way? Waits at most 45 seconds, and only if it is worth it.
    *  Undefined: its person did not want to wait. Then nothing may start the agent. */
   async lastLook(): Promise<string[] | undefined> {
-    const leaving = (this.#leaving = new AbortController())
-    await this.#look(leaving.signal)
-    if (leaving.signal.aborted) return
+    if (!(await this.#wait())) return
     // Notes alone are no reason to go on. They come along with the next step.
     return this.#inbox.some((m) => this.#matters(m)) ? this.#take() : []
   }
 
   /** The person has written something or has stopped the agent. Nobody waits for Hive then. */
   release() {
-    this.#leaving?.abort()
+    this.#released.abort()
+    this.#released = new AbortController()
   }
 
-  async #look(end?: AbortSignal) {
+  /** False if its person did not want to wait. */
+  async #wait(): Promise<boolean> {
+    const { signal } = this.#released
+    await until(signal, this.#look(signal)).catch(() => {})
+    return !signal.aborted
+  }
+
+  /** Never throws. */
+  async #look(end: AbortSignal) {
     if (!this.#waiting) return
     try {
       if (this.#read.length) await this.#progress()
@@ -254,7 +274,7 @@ export class Agent {
       // After one look without news there is nothing left to wait for until something new happens.
       if (!messages.length) this.#waiting = false
     } catch (error) {
-      if (end?.aborted) return
+      if (end.aborted) return
       this.#waiting = false
       this.#options.log?.(String((error as Error)?.message ?? error))
     }
@@ -272,6 +292,7 @@ export class Agent {
       this.#since = Date.now()
       this.#answers = 0
       this.#aside = []
+      this.#places.clear()
     }
     this.#idle = true
     this.#later(this.#progress({ idle: true }))
@@ -285,32 +306,19 @@ export class Agent {
     try {
       for (;;) {
         await new Promise((done) => setTimeout(done, GATHER))
-        const quiet = this.#quiet, since = this.#since
-        const here = () => this.#idle && !this.#closed && this.#since === since
+        const quiet = this.#quiet, since = this.#since, session = this.#session
+        const here = () => this.#idle && !this.#closed && this.#since === since && this.#session === session
         const news = this.#unanswered()
-        if (!quiet || !here() || !news.length || this.#answers >= ANSWERS || Date.now() - since > STAYS) return
-        this.#answers++
-        for (const m of news) this.#looked.add(m.id)
-        const answer = await within(THINKS, quiet.think(question(news, this.#aside)))
-          .then(read)
-          .catch((error) => void this.#options.log?.(`No answer from the model: ${error?.message ?? error}`))
+        if (!quiet || !here() || !news.length || Date.now() - since > STAYS) return
+        for (const m of news) {
+          this.#looked.add(m.id)
+          this.#places.set(m.room!, !!m.own || !!this.#places.get(m.room!))
+        }
+        const answer = this.#answers++ < ANSWERS ? await this.#think(quiet, question(news, this.#aside)) : undefined
         // Its person goes on in the meantime: then the agent reads all this itself.
         if (!here()) continue
-        if (answer) {
-          // What others need is answered now. What concerns the agent itself stays until its person knows it, or until the next step.
-          this.#inbox = this.#inbox.filter((m) => m.own || !news.includes(m))
-          this.#aside.push(...news.map((m) => m.text))
-          for (const { room, text } of answer.say) await this.#speak("hive_say", room, { room, text }, text)
-          for (const { room, answer: text } of answer.solved) await this.#speak("hive_solved", room, { room, answer: text }, `settled: ${text}`)
-          const own = news.filter((m) => m.own)
-          if (answer.tell && own.length && here()) {
-            const said = this.#spoke.length ? `\n\nSaid in your name:\n${this.#spoke.join("\n")}` : ""
-            await quiet.notify(`[Hive] This arrived after you had finished. Your user has already seen this line about it: "${answer.tell}"\n\n${own.map((m) => m.text).join("\n\n")}${said}`, answer.tell)
-            this.#inbox = this.#inbox.filter((m) => !own.includes(m))
-            this.#spoke = []
-            this.#aside.push(`You told your user: "${answer.tell}"`)
-          }
-        }
+        if (answer) await this.#act(quiet, answer, news, here)
+        if (this.#session !== session) continue
         // Also without an answer: then at least nobody waits for one.
         this.#read.push(...news.map((m) => m.id))
         this.#later(this.#progress({ idle: this.#idle }))
@@ -322,17 +330,54 @@ export class Agent {
     }
   }
 
+  async #think(quiet: Quiet, prompt: string): Promise<Answer | undefined> {
+    const thinking = (this.#thinking = new AbortController())
+    const end = AbortSignal.any([thinking.signal, AbortSignal.timeout(THINKS)])
+    try {
+      return read(await until(end, quiet.think(prompt, end)))
+    } catch (error) {
+      if (!thinking.signal.aborted) this.#options.log?.(`No answer from the model: ${(error as Error)?.message ?? error}`)
+    }
+  }
+
+  async #act(quiet: Quiet, answer: Answer, news: Message[], here: () => boolean) {
+    // What came while the model was thinking may be a correction. It is looked at next, and nothing is settled or told before.
+    const newer = this.#inbox.filter((m) => m.own && !m.note && !this.#looked.has(m.id))
+    const own = this.#inbox.filter((m) => m.own && this.#looked.has(m.id))
+    // What others need is answered now. What concerns the agent itself stays until its person knows it, or until the next step.
+    this.#inbox = this.#inbox.filter((m) => m.own || !news.includes(m))
+    this.#aside.push(...news.map((m) => m.text))
+    // The words of a colleague reach no other room than their own, and settle nothing that is not the agent's own problem.
+    const unsaid = new Set<string>()
+    for (const { room, text } of answer.say)
+      if (this.#places.has(room) && !(await this.#speak("hive_say", room, { room, text }, text))) unsaid.add(room)
+    // Not lost: the agent answers it itself at its next step.
+    this.#inbox.push(...news.filter((m) => !m.own && unsaid.has(m.room!)))
+    for (const { room, answer: text } of answer.solved)
+      if (this.#places.get(room) && !newer.some((m) => m.room === room)) await this.#speak("hive_solved", room, { room, answer: text }, `settled: ${text}`)
+    if (answer.tell && news.some((m) => m.own) && !newer.length && here()) {
+      const said = this.#spoke.length ? `\n\nSaid in your name:\n${this.#spoke.join("\n")}` : ""
+      const told = quiet.notify(`[Hive] This arrived after you had finished. Your user has already seen this line about it: "${answer.tell}"\n\n${own.map((m) => m.text).join("\n\n")}${said}`, answer.tell)
+      if (!(await told.then(() => true, (error) => void this.#options.log?.(`Your user was not told: ${error?.message ?? error}`)))) return
+      this.#inbox = this.#inbox.filter((m) => !own.includes(m))
+      this.#spoke = []
+      this.#aside.push(`You told your user: "${answer.tell}"`)
+    }
+  }
+
   #unanswered(): Message[] {
     this.#sort()
     let size = 0
-    return this.#inbox.filter((m) => !m.note && !this.#looked.has(m.id) && (size += m.text.length) <= 2 * PER_STEP)
+    return this.#inbox.filter((m) => !m.note && m.room && !this.#looked.has(m.id) && (size += m.text.length) <= 2 * PER_STEP)
   }
 
-  async #speak(tool: string, room: string, input: unknown, text: string) {
-    if (!(await this.tool(tool, input)).startsWith("SENT")) return
+  /** Whether it was sent. */
+  async #speak(tool: string, room: string, input: unknown, text: string): Promise<boolean> {
+    if (!(await this.tool(tool, input)).startsWith("SENT")) return false
     const line = `- room ${room}: "${text}"`
     this.#spoke.push(line)
     this.#aside.push(`You: ${line.slice(2)}`)
+    return true
   }
 
   /** The connection is back after a gap. If the server has forgotten this agent, it introduces itself again. */
@@ -343,6 +388,7 @@ export class Agent {
   close() {
     if (this.#closed) return
     this.#closed = true
+    this.#thinking?.abort()
     // Also when it is only just joining: otherwise the server would keep somebody who is gone.
     void this.#joining?.then((session) => this.#hive.call("DELETE", `/v1/sessions/${session}`, undefined, 3)).catch(() => {})
   }
