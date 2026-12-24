@@ -497,8 +497,8 @@ async fn a_finished_agent_hears_what_it_could_still_keep() {
         assert_eq!(l.post("ann", &format!("/v1/sessions/{id}/progress"), json!({ "steps": 2 })).await.0, StatusCode::NO_CONTENT);
         let (status, body) = l.post("ann", &format!("/v1/sessions/{id}/progress"), json!({ "steps": 2, "idle": true })).await;
         // Only checks, and only of an agent that has a helper to ask.
-        assert_eq!((status, &body["alone"]), (StatusCode::OK, &if quiet { json!(["logo"]) } else { json!([]) }));
+        assert_eq!((status, &body["unsettled"]), (StatusCode::OK, &if quiet { json!(["logo"]) } else { json!([]) }));
         l.post("ann", &format!("/v1/sessions/{id}/tools/hive_solved"), json!({ "room": "logo", "answer": "It was renamed." })).await;
-        assert_eq!(l.post("ann", &format!("/v1/sessions/{id}/progress"), json!({ "steps": 2, "idle": true })).await.1["alone"], json!([]));
+        assert_eq!(l.post("ann", &format!("/v1/sessions/{id}/progress"), json!({ "steps": 2, "idle": true })).await.1["unsettled"], json!([]));
     }
 }

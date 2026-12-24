@@ -7,8 +7,8 @@ Every pull request that changes something for them adds a line under **Unrelease
 ## Unreleased
 
 - **Outdated answers are recognised.** If a value was changed on purpose, Hive often kept the old answer in the knowledge base next to the new one, and both counted. Now the old one is marked as contradicted.
-- **What an agent finds out alone is kept too.** Until now an answer needed a room, so if nobody was found, the next one had to find it out again. Now the agent names the check instead of a room. In OpenCode Hive also asks in the background when the agent has finished. Nobody is disturbed, and nobody has to install or set anything.
-- **Every answer is saved under the check it is about.** Agents often ask about several failures at once. Then an answer could be saved under the failed check of a colleague.
+- **What an agent finds out itself is kept too.** Until now it was lost if nobody was found, or if the agent only wrote it into its report. Now the agent can settle a check by its name, without a room. In OpenCode Hive also asks in the background when the agent has finished, about every check that is still open. Nobody is disturbed, and nobody has to install or set anything.
+- **Every answer is saved under the check it is about.** Agents often ask about several failures at once. Then an answer could be saved under the failed check of a colleague, and the other checks counted as settled as well.
 
 ## 0.2.3 (2026-12-24)
 

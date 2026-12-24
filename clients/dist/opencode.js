@@ -524,14 +524,20 @@ Your whole reply is one JSON object, nothing before or after it:
 "solved": only if the new messages settle a problem of your own that was still open: what the answer is and what it rests on.
 "tell": ${own ? 'only if your user has to know now that your report is wrong: a verdict in it changes, or something you left open is settled. Then one or two short sentences for your user, in the language of your report: which check, what is right now, and why. If your verdict stays as it is, or if your user knows it already, "": a better explanation alone is no reason to disturb somebody.' : 'always "", because these messages are not about your own problem.'}`;
 }
-function alone(checks) {
-  return `[Hive] You have finished, and your user is not looking at this. This request does not come from your user, and it is not part of your work: use no tool, and do not continue your report. Hive found nobody for these failing checks of yours, so nobody else knows what you have found out about them:
+function unsettled(checks) {
+  return `[Hive] You have finished, and your user is not looking at this. This request does not come from your user, and it is not part of your work: use no tool, and do not continue your report. These failing checks of yours are still open in Hive, so nobody else knows what you have found out about them:
 ${checks.map((c) => `- ${c}`).join("\n")}
 
 Your whole reply is one JSON object, nothing before or after it:
 {"solved": [{"room": "<the name of the check>", "answer": "..."}]}
 
-"solved": only checks whose cause you have really established, also if the fault is in your own service: what it is and what it rests on, with the exact values, in one or two sentences. The next one who runs into it reads this instead of looking for it again. Leave out every check whose cause is still open or only a guess: an empty list is a good answer. No passwords, keys, customer data or source code.`;
+"solved": every check for which your final answer to your user names the cause, also if the fault is in your own service: what it is, what that rests on with the exact values, and what you could not find out about it, in one to three sentences. The next one who runs into it reads this instead of looking for it again. Say it no surer than you told your user. Leave out every check that your final answer leaves open: an empty list is a good answer. No passwords, keys, customer data or source code.`;
+}
+function meant(name, names) {
+  if (names.includes(name)) return name;
+  const plain2 = (n) => n.replace(/\[/g, "(").replace(/\]/g, ")").replace(/^[\s"'`]+|[\s"'`]+$/g, "").replace(/\s+/g, " ").toLowerCase();
+  const fits = names.filter((n) => plain2(n) === plain2(name));
+  return fits.length === 1 ? fits[0] : void 0;
 }
 function read(text2) {
   const from = text2.indexOf("{"), to = text2.lastIndexOf("}");
@@ -547,7 +553,7 @@ function read(text2) {
   const room = (v) => string(v).replace(/^\W*room\s+/i, "");
   return {
     say: list(all.say).map((x) => ({ room: room(x?.room), text: string(x?.text) })).filter((x) => x.room && x.text),
-    solved: list(all.solved).map((x) => ({ room: room(x?.room), answer: string(x?.answer) })).filter((x) => x.room && x.answer),
+    solved: list(all.solved).map((x) => ({ room: room(x?.room), name: string(x?.room), answer: string(x?.answer) })).filter((x) => x.room && x.answer),
     tell: string(all.tell).replace(/\s+/g, " ").slice(0, 400)
   };
 }
@@ -692,9 +698,10 @@ var Agent = class {
   #quiet;
   #since = 0;
   #helping = false;
+  #keeping = false;
   #answers = 0;
-  /** Failing checks that nobody was found for, and how often this agent was asked about each. */
-  #alone = [];
+  /** Its failing checks that are still open in Hive, and how often this agent was asked about each. */
+  #unsettled = [];
   #askedAbout = /* @__PURE__ */ new Map();
   #thinking;
   #looked = /* @__PURE__ */ new Set();
@@ -787,7 +794,9 @@ var Agent = class {
     }
     this.#seen.add(push.id);
     this.#inbox.push({ id: push.id, room: push.room, text: push.text, note: push.note, own: push.own });
-    if (this.#idle) void this.#help();
+    if (!this.#idle) return;
+    if (this.#keeping && !push.note && push.room) this.#thinking?.abort(new Error("a colleague has written"));
+    void this.#help();
   }
   // ---- what the agent does
   /** The answer of a Hive tool. Never throws: without Hive the agent goes on alone. */
@@ -798,7 +807,11 @@ var Agent = class {
       if (text2.startsWith("SAVED") && name === "hive_profile") this.#profile = clean;
       if (text2.startsWith("SENT") && name !== "hive_solved") this.#waiting = true;
       if (name === "hive_ask") this.#asked = true;
-      if (text2.startsWith("SENT") && name === "hive_solved") this.#problems.clear();
+      if (text2.startsWith("SENT") && name === "hive_solved") {
+        const check = meant(String(input?.room ?? ""), [...this.#problems.keys()]);
+        if (check) this.#problems.delete(check);
+        else this.#problems.clear();
+      }
       return text2;
     } catch (error) {
       return `${error instanceof Error && error.message ? error.message : "Hive cannot be reached right now."} Go on with your work without it.`;
@@ -917,13 +930,13 @@ ${this.#spoke.splice(0).join("\n")}`);
       this.#answers = 0;
       this.#aside = [];
       this.#places.clear();
-      this.#alone = [];
+      this.#unsettled = [];
     }
     this.#idle = true;
     const since = this.#since;
     this.#later(this.#progress({ idle: true }).then((answer) => {
-      if (!first || !this.#idle || this.#since !== since || !Array.isArray(answer?.alone)) return;
-      this.#alone = answer.alone.filter((name) => typeof name === "string" && (this.#askedAbout.get(name) ?? 0) < ASKED).slice(0, 5);
+      if (!first || !this.#idle || this.#since !== since || !Array.isArray(answer?.unsettled)) return;
+      this.#unsettled = answer.unsettled.filter((name) => typeof name === "string" && (this.#askedAbout.get(name) ?? 0) < ASKED).slice(0, 5);
       void this.#help();
     }));
     void this.#help();
@@ -940,8 +953,8 @@ ${this.#spoke.splice(0).join("\n")}`);
         const news = this.#unanswered();
         if (!quiet || !here()) return;
         if (!news.length) {
-          if (!this.#alone.length) return;
-          await this.#keep(quiet, this.#alone.splice(0), here);
+          if (!this.#unsettled.length) return;
+          await this.#keep(quiet, this.#unsettled.splice(0), here);
           continue;
         }
         if (Date.now() - since > STAYS) return this.#tooLate();
@@ -962,15 +975,20 @@ ${this.#spoke.splice(0).join("\n")}`);
       this.#helping = false;
     }
   }
-  /** What it has found out alone was never said in a room, so the next one would have to find it out again. */
+  /** What it has found out itself is only in its report, so the next one would have to find it out again. */
   async #keep(quiet, checks, here) {
-    const answer = await this.#think(quiet, alone(checks));
-    if (!answer || !here()) return;
     for (const name of checks) this.#askedAbout.set(name, (this.#askedAbout.get(name) ?? 0) + 1);
-    const plain2 = (name) => name.replace(/^\W*room\s+/i, "").trim().toLowerCase();
-    for (const name of checks) {
-      const text2 = answer.solved.find((x) => plain2(x.room) === plain2(name))?.answer;
-      if (text2 && here()) await this.#speak("hive_solved", name, { room: name, answer: text2 }, `settled: ${text2}`);
+    this.#keeping = true;
+    const answer = await this.#think(quiet, unsettled(checks)).finally(() => this.#keeping = false);
+    if (!here()) return;
+    if (!answer) {
+      if (this.#unanswered().length) this.#unsettled = checks.filter((name) => (this.#askedAbout.get(name) ?? 0) < ASKED);
+      return;
+    }
+    const left = new Set(checks);
+    for (const { name, room, answer: text2 } of answer.solved) {
+      const check = meant(name, checks) ?? meant(room, checks);
+      if (check && left.delete(check) && here()) await this.#speak("hive_solved", check, { room: check, answer: text2 }, `settled: ${text2}`);
     }
   }
   /** Nobody should wait for an answer now. Help for the agent itself stays unread: the server keeps it until the agent goes on. */

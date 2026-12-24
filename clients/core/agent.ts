@@ -2,7 +2,7 @@
 // Nothing in here knows which program the agent runs in. An adapter calls these methods at the right moments.
 import { type Connection, type Message, type Push, Unknown } from "./connection.ts"
 import { type Failure, findFailures, groupFailures } from "./detect.ts"
-import { alone, type Answer, ANSWERS, ASKED, GATHER, type Quiet, question, read, STAYS, THINKS, until } from "./helper.ts"
+import { type Answer, ANSWERS, ASKED, GATHER, meant, type Quiet, question, read, STAYS, THINKS, unsettled, until } from "./helper.ts"
 import { redact, redactAll } from "./redact.ts"
 
 /** About 1,500 tokens. What does not fit comes with the next step. */
@@ -48,9 +48,10 @@ export class Agent {
   #quiet: Quiet | undefined
   #since = 0
   #helping = false
+  #keeping = false
   #answers = 0
-  /** Failing checks that nobody was found for, and how often this agent was asked about each. */
-  #alone: string[] = []
+  /** Its failing checks that are still open in Hive, and how often this agent was asked about each. */
+  #unsettled: string[] = []
   readonly #askedAbout = new Map<string, number>()
   #thinking: AbortController | undefined
   readonly #looked = new Set<number>()
@@ -159,7 +160,10 @@ export class Agent {
     }
     this.#seen.add(push.id)
     this.#inbox.push({ id: push.id, room: push.room, text: push.text, note: push.note, own: push.own })
-    if (this.#idle) void this.#help()
+    if (!this.#idle) return
+    // A colleague waits for the answer, and what the agent has found out itself can wait.
+    if (this.#keeping && !push.note && push.room) this.#thinking?.abort(new Error("a colleague has written"))
+    void this.#help()
   }
 
   // ---- what the agent does
@@ -172,7 +176,11 @@ export class Agent {
       if (text.startsWith("SAVED") && name === "hive_profile") this.#profile = clean
       if (text.startsWith("SENT") && name !== "hive_solved") this.#waiting = true
       if (name === "hive_ask") this.#asked = true
-      if (text.startsWith("SENT") && name === "hive_solved") this.#problems.clear()
+      if (text.startsWith("SENT") && name === "hive_solved") {
+        const check = meant(String((input as { room?: unknown } | undefined)?.room ?? ""), [...this.#problems.keys()])
+        if (check) this.#problems.delete(check)
+        else this.#problems.clear()
+      }
       return text
     } catch (error) {
       return `${error instanceof Error && error.message ? error.message : "Hive cannot be reached right now."} Go on with your work without it.`
@@ -304,13 +312,13 @@ export class Agent {
       this.#answers = 0
       this.#aside = []
       this.#places.clear()
-      this.#alone = []
+      this.#unsettled = []
     }
     this.#idle = true
     const since = this.#since
     this.#later(this.#progress({ idle: true }).then((answer) => {
-      if (!first || !this.#idle || this.#since !== since || !Array.isArray(answer?.alone)) return
-      this.#alone = answer.alone.filter((name: unknown) => typeof name === "string" && (this.#askedAbout.get(name) ?? 0) < ASKED).slice(0, 5)
+      if (!first || !this.#idle || this.#since !== since || !Array.isArray(answer?.unsettled)) return
+      this.#unsettled = answer.unsettled.filter((name: unknown) => typeof name === "string" && (this.#askedAbout.get(name) ?? 0) < ASKED).slice(0, 5)
       void this.#help()
     }))
     void this.#help()
@@ -328,8 +336,8 @@ export class Agent {
         const news = this.#unanswered()
         if (!quiet || !here()) return
         if (!news.length) {
-          if (!this.#alone.length) return
-          await this.#keep(quiet, this.#alone.splice(0), here)
+          if (!this.#unsettled.length) return
+          await this.#keep(quiet, this.#unsettled.splice(0), here)
           continue
         }
         if (Date.now() - since > STAYS) return this.#tooLate()
@@ -353,15 +361,22 @@ export class Agent {
     }
   }
 
-  /** What it has found out alone was never said in a room, so the next one would have to find it out again. */
+  /** What it has found out itself is only in its report, so the next one would have to find it out again. */
   async #keep(quiet: Quiet, checks: string[], here: () => boolean) {
-    const answer = await this.#think(quiet, alone(checks))
-    if (!answer || !here()) return
+    // Counted before, because a request that is cut off costs as much.
     for (const name of checks) this.#askedAbout.set(name, (this.#askedAbout.get(name) ?? 0) + 1)
-    const plain = (name: string) => name.replace(/^\W*room\s+/i, "").trim().toLowerCase()
-    for (const name of checks) {
-      const text = answer.solved.find((x) => plain(x.room) === plain(name))?.answer
-      if (text && here()) await this.#speak("hive_solved", name, { room: name, answer: text }, `settled: ${text}`)
+    this.#keeping = true
+    const answer = await this.#think(quiet, unsettled(checks)).finally(() => (this.#keeping = false))
+    if (!here()) return
+    if (!answer) {
+      // A colleague comes first. Then it is asked again.
+      if (this.#unanswered().length) this.#unsettled = checks.filter((name) => (this.#askedAbout.get(name) ?? 0) < ASKED)
+      return
+    }
+    const left = new Set(checks)
+    for (const { name, room, answer: text } of answer.solved) {
+      const check = meant(name, checks) ?? meant(room, checks)
+      if (check && left.delete(check) && here()) await this.#speak("hive_solved", check, { room: check, answer: text }, `settled: ${text}`)
     }
   }
 

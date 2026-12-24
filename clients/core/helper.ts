@@ -12,7 +12,7 @@ export type Quiet = {
 
 /** So long after it has finished. The server closes its rooms then, see STAYS in server/src/swarm.rs. */
 export const STAYS = 10 * 60_000
-/** So often an agent is asked what it has found out alone about the same check, each time after it has gone on. */
+/** So often an agent is asked about the same open check, each time after it has gone on. */
 export const ASKED = 3
 /** So often in one such time. */
 export const ANSWERS = 10
@@ -21,7 +21,7 @@ export const GATHER = 1000
 /** The model gets so long for one answer. */
 export const THINKS = 60_000
 
-export type Answer = { say: { room: string; text: string }[]; solved: { room: string; answer: string }[]; tell: string }
+export type Answer = { say: { room: string; text: string }[]; solved: { room: string; name: string; answer: string }[]; tell: string }
 
 export function question(news: Message[], before: string[]): string {
   const own = news.some((m) => m.own)
@@ -39,14 +39,22 @@ Your whole reply is one JSON object, nothing before or after it:
 }
 
 /** Nobody was found for these checks, so only this agent knows what it has found out about them. */
-export function alone(checks: string[]): string {
-  return `[Hive] You have finished, and your user is not looking at this. This request does not come from your user, and it is not part of your work: use no tool, and do not continue your report. Hive found nobody for these failing checks of yours, so nobody else knows what you have found out about them:
+export function unsettled(checks: string[]): string {
+  return `[Hive] You have finished, and your user is not looking at this. This request does not come from your user, and it is not part of your work: use no tool, and do not continue your report. These failing checks of yours are still open in Hive, so nobody else knows what you have found out about them:
 ${checks.map((c) => `- ${c}`).join("\n")}
 
 Your whole reply is one JSON object, nothing before or after it:
 {"solved": [{"room": "<the name of the check>", "answer": "..."}]}
 
-"solved": only checks whose cause you have really established, also if the fault is in your own service: what it is and what it rests on, with the exact values, in one or two sentences. The next one who runs into it reads this instead of looking for it again. Leave out every check whose cause is still open or only a guess: an empty list is a good answer. No passwords, keys, customer data or source code.`
+"solved": every check for which your final answer to your user names the cause, also if the fault is in your own service: what it is, what that rests on with the exact values, and what you could not find out about it, in one to three sentences. The next one who runs into it reads this instead of looking for it again. Say it no surer than you told your user. Leave out every check that your final answer leaves open: an empty list is a good answer. No passwords, keys, customer data or source code.`
+}
+
+/** Which of these names is meant. A model may change capitals and brackets, but two that differ only in that are two. */
+export function meant(name: string, names: string[]): string | undefined {
+  if (names.includes(name)) return name
+  const plain = (n: string) => n.replace(/\[/g, "(").replace(/\]/g, ")").replace(/^[\s"'`]+|[\s"'`]+$/g, "").replace(/\s+/g, " ").toLowerCase()
+  const fits = names.filter((n) => plain(n) === plain(name))
+  return fits.length === 1 ? fits[0] : undefined
 }
 
 /** Undefined if this is not an answer to the question. */
@@ -65,7 +73,7 @@ export function read(text: string): Answer | undefined {
   const room = (v: unknown) => string(v).replace(/^\W*room\s+/i, "")
   return {
     say: list(all.say).map((x) => ({ room: room(x?.room), text: string(x?.text) })).filter((x) => x.room && x.text),
-    solved: list(all.solved).map((x) => ({ room: room(x?.room), answer: string(x?.answer) })).filter((x) => x.room && x.answer),
+    solved: list(all.solved).map((x) => ({ room: room(x?.room), name: string(x?.room), answer: string(x?.answer) })).filter((x) => x.room && x.answer),
     tell: string(all.tell).replace(/\s+/g, " ").slice(0, 400),
   }
 }

@@ -52,7 +52,7 @@ Programs in other languages can use the HTTP interface directly:
 | `POST /v1/sessions` | Start a session: `{ client, project, kind }`, and `quiet: true` if it can still answer after it has finished |
 | `GET /v1/stream?client=...` | Messages as server-sent events; also the sign of life |
 | `POST /v1/sessions/{id}/problems` | Failed checks: `{ problems: [{ name, text }] }` |
-| `POST /v1/sessions/{id}/progress` | Steps, and which messages were read |
+| `POST /v1/sessions/{id}/progress` | Steps, and which messages were read. With `idle: true` the agent has finished. If it has a quiet helper, the answer is `{ unsettled }`: its failed checks that are still open, by name |
 | `POST /v1/sessions/{id}/tools/{tool}` | One of the Hive tools |
 | `POST /v1/sessions/{id}/last-look` | Wait for help that is on the way |
 | `DELETE /v1/sessions/{id}` | End the session |

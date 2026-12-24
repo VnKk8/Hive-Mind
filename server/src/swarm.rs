@@ -14,6 +14,8 @@ use std::{
 };
 
 pub const TEXT: usize = 600;
+/// Characters of the name of a check.
+const NAME: usize = 200;
 const LEARNED: usize = 10;
 /// One fact fits easily. Several facts in one line are hard to find and hard to quote.
 const LINE: usize = 400;
@@ -40,11 +42,27 @@ const QUIET_ROOM: Duration = Duration::from_secs(2 * 3600);
 pub const STAYS: Duration = Duration::from_secs(10 * 60);
 const OLD_TROUBLE: Duration = Duration::from_secs(8 * 3600);
 const SEARCH_AGAIN: Duration = Duration::from_secs(10 * 60);
-/// Whether a text has this name in it, as words of its own: "fee" is not in "coffee".
-fn speaks_of(text: &str, name: &str) -> bool {
-    let (text, name) = (text.to_lowercase(), name.to_lowercase());
+/// The names that a text has in it as words of their own: "fee" is not in "coffee", and in "the express fee" it is not meant if there is a check "express fee".
+fn spoken_of<'a>(text: &str, names: impl Iterator<Item = &'a str>) -> Vec<String> {
+    let mut text = text.to_lowercase();
+    let mut names: Vec<(String, &str)> = names.map(|n| (n.to_lowercase(), n)).filter(|n| !n.0.is_empty()).collect();
+    names.sort_by_key(|n| std::cmp::Reverse(n.0.len()));
     let apart = |c: Option<char>| c.is_none_or(|c| !c.is_alphanumeric());
-    !name.is_empty() && text.match_indices(&name).any(|(i, _)| apart(text[..i].chars().next_back()) && apart(text[i + name.len()..].chars().next()))
+    let mut found: Vec<String> = vec![];
+    let mut last = String::new();
+    for (small, name) in names {
+        // The same name once more, or the same in other letters.
+        if small == last {
+            found.push(name.into());
+            continue;
+        }
+        if text.match_indices(&small).any(|(i, _)| apart(text[..i].chars().next_back()) && apart(text[i + small.len()..].chars().next())) {
+            text = text.replace(&small, "\0");
+            found.push(name.into());
+            last = small
+        }
+    }
+    found
 }
 
 /// Whoever has waited for its person this long is resting: nobody brings it into a room, and Live does not show it.
@@ -925,7 +943,7 @@ impl Swarm {
         let Some(s) = self.sessions.get_mut(id) else { return vec![] };
         let (mut fresh, mut opened, mut full) = (vec![], vec![], false);
         for (name, text) in checks {
-            let (name, text) = (clean(name, 200), clean(text, TEXT));
+            let (name, text) = (clean(name, NAME), clean(text, TEXT));
             if name.is_empty() {
                 continue;
             }
@@ -1019,10 +1037,10 @@ impl Swarm {
         (!a.own || a.team == team) && self.may_all(team, &a.teams)
     }
 
-    /// Failing checks that nobody could help with, by name. If the agent has found out more, only its helper can still say so.
-    pub fn found_alone(&self, me: &str) -> Vec<String> {
+    /// Failing checks of a finished agent that are still open, by name. What it has found out itself is only in its report, and its helper can still say so.
+    pub fn unsettled(&self, me: &str) -> Vec<String> {
         let Some(s) = self.sessions.get(me).filter(|s| s.quiet) else { return vec![] };
-        s.troubles.iter().filter(|t| t.nobody && !t.solved && !t.question && self.room_of(me, &t.key).is_none()).map(|t| t.name.clone()).collect()
+        s.troubles.iter().filter(|t| !t.solved && !t.question).map(|t| t.name.clone()).collect()
     }
 
     /// Everybody an agent may meet, and the answers it may see. Those that the knowledge base has just shown are left out: it knows best what became of them.
@@ -2066,11 +2084,19 @@ impl Swarm {
         }
     }
 
-    /// The agent names its own problem instead of a room: a failing check, or "question".
+    /// The agent names its own problem instead of a room: a failing check, or "question" for the one that nobody knew.
     fn named(&self, me: &str, name: &str) -> Option<Open> {
-        let plain = |t: &str| t.trim().trim_matches(['"', '\'', '`']).to_lowercase();
-        let name = plain(name);
-        self.sessions.get(me)?.troubles.iter().rev().find(|t| !t.solved && (plain(&t.name) == name || plain(&t.text) == name)).cloned()
+        let name = clean(name.trim().trim_matches(['"', '\'', '`']), TEXT);
+        let short = clean(&name, NAME);
+        let open: Vec<&Open> = self.sessions.get(me)?.troubles.iter().rev().filter(|t| !t.solved).collect();
+        if let Some(t) = open.iter().find(|t| !t.question && !name.is_empty() && t.name == short) {
+            return Some((*t).clone());
+        }
+        let same = |a: &str, b: &str| !b.is_empty() && a.to_lowercase() == b.to_lowercase();
+        let asked = |t: &Open| self.room_of(me, &t.key).is_none() && (same(&t.name, &name) || same(&t.text, &name));
+        let fits: Vec<_> = open.into_iter().filter(|t| if t.question { asked(t) } else { same(&t.name, &short) }).collect();
+        // Two that differ only in capitals, or two questions: the agent has to say which one.
+        if let [one] = fits[..] { Some(one.clone()) } else { None }
     }
 
     /// Where a problem is settled. If nobody was found for it, there is no room yet.
@@ -2079,19 +2105,37 @@ impl Swarm {
             let id = self.rooms[r].id.clone();
             return self.member(me, &id);
         }
+        // The answer may repeat what others have said to this agent in another room.
+        let heard = |r: &&Room| r.members.iter().any(|m| m == me);
+        let teams: Vec<String> =
+            self.rooms.iter().filter(heard).flat_map(|r| r.teams.iter().cloned().chain(r.maybe.iter().flat_map(|l| self.teams_of(l)))).collect();
+        let own = self.rooms.iter().filter(heard).any(|r| r.own);
         let r = self.problem_room(me, trouble, now);
+        self.rooms[r].teams.extend(teams);
+        self.rooms[r].own = own;
         self.move_in(me, &trouble.key, r);
         Ok(r)
     }
 
     /// What is still open without a room, for an agent that named something else.
-    fn unnamed(&self, me: &str, error: String) -> String {
+    fn unnamed(&self, me: &str, room: &str, error: String) -> String {
+        // That room is over. Its answer belongs to none of the others.
+        if self.last_of(room.trim()).is_some() {
+            return error;
+        }
         let open = self.sessions.get(me).into_iter().flat_map(|s| &s.troubles).filter(|t| !t.solved && self.room_of(me, &t.key).is_none());
-        let names: Vec<_> = open.map(|t| t.name.as_str()).collect();
+        let (questions, checks): (Vec<&Open>, Vec<&Open>) = open.partition(|t| t.question);
+        let mut names: Vec<String> = checks.iter().map(|t| t.name.clone()).collect();
+        match questions[..] {
+            [] => {}
+            [_] => names.push("question".into()),
+            _ => names.extend(questions.iter().map(|t| format!("\"{}\"", t.text))),
+        }
         if names.is_empty() {
             error
         } else {
-            format!("{error} For a problem without a room give the name of the failing check as the room: {}.", names.join(", "))
+            let which = if questions.len() > 1 { "the name of the failing check or the words of your question" } else { "the name of the failing check" };
+            format!("{error} For a problem without a room give {which} as the room: {}.", names.join(", "))
         }
     }
 
@@ -2262,22 +2306,26 @@ impl Swarm {
         if answer.is_empty() {
             return Err("NOT SENT: no answer.".into());
         }
-        let r = match self.member(me, room) {
+        let mut named_check = false;
+        let (r, only) = match self.member(me, room) {
             Ok(r) => {
                 self.count_post(me, now)?;
-                r
+                (r, None)
             }
             Err(e) => {
-                let own = self.named(me, room).ok_or_else(|| self.unnamed(me, e))?;
+                let own = self.named(me, room).ok_or_else(|| self.unnamed(me, room, e))?;
                 self.count_post(me, now)?;
-                self.room_for(me, &own, now)?
+                named_check = !own.question;
+                (self.room_for(me, &own, now)?, Some(own.key))
             }
         };
         self.stir(r, now);
         // A question about the same that is still being searched for is settled as well.
         let open: Vec<String> = self.sessions[me].troubles.iter().filter(|t| !t.solved).map(|t| t.key.clone()).collect();
         for key in open {
-            if !self.has_room(me, &key) && self.home(me, &key) == Some(r) {
+            // The answer to a question does not settle the check that it was about, and one check does not settle another.
+            let along = only.is_none() || named_check && self.trouble(me, &key).is_some_and(|t| t.question);
+            if along && !self.has_room(me, &key) && self.home(me, &key) == Some(r) {
                 self.move_in(me, &key, r)
             }
         }
@@ -2288,20 +2336,35 @@ impl Swarm {
         let id = self.rooms[r].id.clone();
         let s = self.sessions.get_mut(me).expect("member");
         let (my_team, project) = (s.team.clone(), s.project.clone());
-        let here: Vec<String> = s.rooms.iter().filter(|(_, x)| **x == id).map(|(k, _)| k.clone()).collect();
-        for t in &mut s.troubles {
-            if here.contains(&t.key) {
-                t.solved = true
-            }
+        // Agents ask about several things at once, so a room can hold more than one problem. The answer belongs to those of its own agent that it is about.
+        let here: Vec<&mut Open> = s.troubles.iter_mut().filter(|t| s.rooms.get(&t.key) == Some(&id)).collect();
+        let checks = || here.iter().filter(|t| !t.question);
+        let names = spoken_of(&answer, checks().map(|t| t.name.as_str()));
+        let mut about: Vec<String> = match &only {
+            Some(key) => vec![key.clone()],
+            None => checks().filter(|t| names.is_empty() || names.contains(&t.name)).map(|t| t.key.clone()).collect(),
+        };
+        // If one of them is still open, it is not about what was settled before. If not, it corrects that.
+        let open: Vec<String> = here.iter().filter(|t| !t.solved && about.contains(&t.key)).map(|t| t.key.clone()).collect();
+        if !open.is_empty() {
+            about = open
         }
+        // A question in it was about the checks. If the agent has named a check, it is over with the last of them.
+        if only.is_none() || checks().all(|t| t.solved || about.contains(&t.key)) {
+            let questions: Vec<String> = here.iter().filter(|t| t.question && !t.solved && !about.contains(&t.key)).map(|t| t.key.clone()).collect();
+            about.extend(questions)
+        }
+        let mut settled = vec![];
+        for t in here.into_iter().filter(|t| about.contains(&t.key)) {
+            t.solved = true;
+            settled.push(t.clone())
+        }
+        let about = settled;
         // An answer to a question about a problem is not yet the end of that problem.
-        for c in self.cases.iter_mut().filter(|c| c.session == me && here.contains(&c.key)) {
+        for c in self.cases.iter_mut().filter(|c| c.session == me && about.iter().any(|t| t.key == c.key)) {
             c.settled = true
         }
-        // Agents ask about several things at once, so a room can hold more than one problem. The answer belongs to the one of its own agent.
-        let own: Vec<&Open> = self.sessions[me].troubles.iter().filter(|t| here.contains(&t.key) && !t.question).collect();
-        let named: Vec<&Open> = own.iter().copied().filter(|t| speaks_of(&answer, &t.name)).collect();
-        let checks = if named.is_empty() { own } else { named };
+        let checks: Vec<&Open> = about.iter().filter(|t| !t.question).collect();
         let room = &self.rooms[r];
         let sure: Vec<&Line> = room.lines.iter().filter(|l| l.sure && matches!(l.from, Source::Session(_))).collect();
         let rests_on: Vec<String> = sure
@@ -2313,7 +2376,10 @@ impl Swarm {
             .collect();
         let rests = if rests_on.is_empty() { String::new() } else { format!(" Colleagues said: {}", rests_on.join(" / ")) };
         let (about, check, place) = if checks.is_empty() {
-            (room.text.clone(), room.check.clone(), room.project.clone())
+            match about.iter().find(|t| only.as_ref() == Some(&t.key)) {
+                Some(question) => (question.full(), None, project.clone()),
+                None => (room.text.clone(), room.check.clone(), room.project.clone()),
+            }
         } else {
             let all = |of: fn(&Open) -> String, by: &str| checks.iter().map(|t| of(t)).collect::<Vec<_>>().join(by);
             (all(Open::full, " / "), Some(all(|t| t.name.clone(), " and ")), project.clone())

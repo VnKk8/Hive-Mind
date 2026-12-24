@@ -2819,6 +2819,44 @@ async fn whoever_names_the_check_instead_of_its_room_settles_it_in_that_room() {
 }
 
 #[tokio::test]
+async fn a_finished_agent_is_asked_about_every_check_that_is_still_open() {
+    let l = lab(Script { rules: vec![("fee", "fee rule", true), ("door", "door", false)], ..Script::default() });
+    let (a, b) = (l.join("A", &["own"]), l.join("B", &["the fee rule", "a door somewhere"]));
+    let asked = || l.hive.with(|s| s.unsettled(&a));
+    for (name, text) in [("fee is 50", "20"), ("door shuts", "open"), ("logo", "404")] {
+        l.fail(&a, name, text)
+    }
+    l.tool(&a, "hive_ask", json!({ "text": "Who knows the logo?" }));
+    l.quiet(&[&a]).await;
+    assert!(asked().is_empty(), "without a helper there is nobody to ask");
+    l.hive.with(|s| s.answers_quietly(&a));
+    // One is in a room with a colleague, one has only a possible link, and nobody was found for the last one.
+    assert_eq!(asked(), ["fee is 50", "door shuts", "logo"]);
+    l.read(&b, 2);
+    l.tool(&a, "hive_solved", json!({ "room": "fee is 50", "answer": "Outdated check." }));
+    assert_eq!(asked(), ["door shuts", "logo"]);
+}
+
+#[tokio::test]
+async fn two_own_checks_in_one_room_are_settled_one_by_one() {
+    // The agent gives the name of the check, or the number of the room and an answer that names its check.
+    for room in ["fee in Varna", "r1"] {
+        let l = lab(Script { rules: vec![("fee", "fee rule", true)], ..Script::default() });
+        let (a, b) = (l.join("A", &["own"]), l.join("B", &["the fee rule"]));
+        l.fail(&a, "fee in Sofia", "20");
+        l.fail(&a, "fee in Varna", "30");
+        l.quiet(&[&a]).await;
+        l.read(&b, 2);
+        assert_eq!(l.problems("pA"), two("room", "r1"), "the same line explains both");
+        has(&l.tool(&a, "hive_solved", json!({ "room": room, "answer": "Fee in Varna: raised on purpose." })), &["SENT"]);
+        assert_eq!(l.problems("pA"), [("settled".into(), "r1".into()), ("room".into(), "r1".into())], "{room}");
+        has(&l.tool(&a, "hive_solved", json!({ "room": "fee in Sofia", "answer": "A defect, reported." })), &["SENT"]);
+        has(&l.hive.with(|s| s.answers(Some("A"))).to_string(), &["\"about\":\"fee in Varna: 30\"", "\"about\":\"fee in Sofia: 20\""]);
+        assert_eq!(l.problems("pA"), two("settled", "-"), "nothing is open in it any more");
+    }
+}
+
+#[tokio::test]
 async fn whoever_settles_without_a_room_hears_which_problems_are_open() {
     let l = lab(Script::default());
     let a = l.join("A", &["own"]);
@@ -2844,4 +2882,43 @@ async fn an_answer_found_alone_stays_with_those_who_may_meet_its_team() {
     l.quiet(&[&b, &c]).await;
     assert!(!l.inbox(&b).contains("renamed"));
     has(&l.inbox(&c), &["Settled: It was renamed."]);
+}
+
+#[tokio::test]
+async fn what_a_separated_team_said_stays_there_in_an_answer_about_another_check() {
+    // A meets both, B and C do not meet each other.
+    let l = lab(Script { rules: vec![("fee", "fee rule", true), ("late", "Settled", true)], ..Script::default() });
+    l.hive.people.write().unwrap().set_meets("B", Some(["A".to_string()].into())).unwrap();
+    let (a, b) = (l.join("A", &["own"]), l.join("B", &["fee rule: 20 euros"]));
+    l.hive.with(|s| s.answers_quietly(&a));
+    l.fail(&a, "fee", "50");
+    l.fail(&a, "total", "70 instead of 100");
+    l.quiet(&[&a]).await;
+    l.tool(&b, "hive_say", json!({ "room": "r1", "text": "Secret of B: the fee is 20 since the merger." }));
+    l.read(&a, 2);
+    // Settled in the room where B said it, it stays away from C.
+    l.tool(&a, "hive_solved", json!({ "room": "r1", "answer": "The fee is 20 since the merger." }));
+    let c = l.join("C", &["other"]);
+    l.fail(&c, "late fee", "x");
+    l.quiet(&[&c]).await;
+    assert!(!l.inbox(&c).contains("merger"), "{}", l.inbox(&c));
+    // The same words about its other check, for which there was no room.
+    assert_eq!(l.hive.with(|s| s.unsettled(&a)), ["total"]);
+    l.tool(&a, "hive_solved", json!({ "room": "total", "answer": "It follows from the fee: B says it is 20 since the merger." }));
+    l.fail(&c, "late total", "y");
+    l.quiet(&[&c]).await;
+    assert!(!l.inbox(&c).contains("merger"), "C reads: {}", l.inbox(&c));
+}
+
+#[tokio::test]
+async fn the_answer_to_a_side_question_does_not_settle_the_check() {
+    let l = lab(Script::default());
+    let (a, _b) = (l.join("A", &["own"]), l.join("B", &["other"]));
+    l.hive.with(|s| s.answers_quietly(&a));
+    l.fail(&a, "total", "70 instead of 100 about:total");
+    l.quiet(&[&a]).await;
+    l.tool(&a, "hive_ask", json!({ "text": "Is the test system on version 5? about:total" }));
+    l.quiet(&[&a]).await;
+    l.tool(&a, "hive_solved", json!({ "room": "question", "answer": "Yes, it is on version 5." }));
+    assert_eq!(l.hive.with(|s| s.unsettled(&a)), ["total"], "the reason of the check is still open");
 }
