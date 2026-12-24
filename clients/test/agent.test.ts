@@ -112,6 +112,25 @@ test("the last look is only taken while something is open", async () => {
   assert.equal(lab.of("/last-look").length, 2, "no third wait for the same thing")
 })
 
+test("the last look does not overtake the failed check on its way to the server", async () => {
+  const lab = await server(), { agent } = start(lab.url)
+  await agent.join()
+  lab.reporting = 400
+  lab.news = [{ id: 7, room: "r1", text: "it was changed on purpose" }]
+  agent.output(FAIL)
+  const look = agent.lastLook()
+  await until(() => lab.of("/problems").length, "reported")
+  await wait(200)
+  assert.equal(lab.of("/last-look").length, 0, "the server does not know the check yet, so it would find nothing to wait for")
+  assert.deepEqual(await look, ["it was changed on purpose"])
+  // The person waits for neither of the two.
+  agent.output(FAIL.replace("received 20", "received 30"))
+  const from = Date.now(), again = agent.lastLook()
+  agent.release()
+  assert.equal(await again, undefined)
+  assert.ok(Date.now() - from < 200)
+})
+
 test("the last look ends at once when the person goes on, and is taken again later", async () => {
   const lab = await server(), { agent } = start(lab.url)
   agent.output(FAIL)
