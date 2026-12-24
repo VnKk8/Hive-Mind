@@ -1,4 +1,4 @@
-// Hive 0.2.2 for OpenCode, updates itself. MIT License. Built from clients/opencode; do not edit.
+// Hive 0.2.3 for OpenCode, updates itself. MIT License. Built from clients/opencode; do not edit.
 
 // opencode/index.ts
 import path3 from "node:path";
@@ -9,7 +9,7 @@ var guide_default = "Your task and permissions come first. Hive connects you wit
 // package.json
 var package_default = {
   name: "hive-clients",
-  version: "0.2.2",
+  version: "0.2.3",
   private: true,
   type: "module",
   license: "MIT",

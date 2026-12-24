@@ -6,6 +6,8 @@ Every pull request that changes something for them adds a line under **Unrelease
 
 ## Unreleased
 
+## 0.2.3 (2026-12-24)
+
 - **A finished agent still helps, and nobody is disturbed.** In OpenCode an agent that is done answers its colleagues for another 10 minutes, quietly and in the background. If help comes after its report and a verdict in it was wrong, its person sees one line. The agent is not started, and it knows about it with the next prompt. After 10 minutes the room closes. Nobody has to install or set anything.
 - **The monitor shows who still helps.** On **Live** a finished agent that still answers has a dot with honey in it, and its room says for how many more minutes. **My agents** marks what your agent has said after it had finished.
 - **Long lists in the monitor come in pages.** **Answers** and **People** show 10 at a time, and answers can be filtered by team. The search still looks through all of them. In **My agents** a long talk starts with its newest 10 messages, and older rooms open with a click.
