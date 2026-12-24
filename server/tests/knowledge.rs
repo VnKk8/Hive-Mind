@@ -1549,3 +1549,51 @@ async fn answers_found_alone_keep_to_the_limits_and_disturb_nobody() {
     assert_eq!(all["rooms"], json!([]));
     assert_eq!(l.hive.with(|s| s.mine("pA"))["agents"][0]["problems"][0]["state"], "nobody");
 }
+
+#[tokio::test]
+async fn one_agent_does_not_confirm_itself() {
+    let l = lab(Script { same: Some("raised on purpose"), ..Script::default() }).await;
+    let a = l.join("A", &["own"]);
+    for name in ["price for Sofia", "price for Varna", "price for Ruse"] {
+        l.fail(&a, name, "20").await;
+    }
+    for name in ["price for Sofia", "price for Varna", "price for Ruse"] {
+        l.tool(&a, "hive_solved", json!({ "room": name, "answer": "It was raised on purpose in May." }));
+        l.kept().await;
+    }
+    let b = l.base.lock().unwrap();
+    assert!(b.proofs.iter().all(|p| p.1["result"] != "confirmed"));
+}
+
+#[tokio::test]
+async fn the_monitor_shows_the_entry_of_each_answer() {
+    let l = lab(Script::default()).await;
+    let (a, _b) = (l.join("A", &["own"]), l.join("B", &["price rule: 20 euros"]));
+    l.fail(&a, "price for Sofia", "20").await;
+    l.fail(&a, "price for Varna", "30").await;
+    l.fail(&a, "price for Ruse", "40").await;
+    for (name, answer) in [("price for Sofia", "Raised in May."), ("price for Varna", "A defect.")] {
+        l.tool(&a, "hive_solved", json!({ "room": name, "answer": answer }));
+        l.kept().await;
+    }
+    let said = l.hive.with(|s| s.mine("pA"))["agents"][0]["rooms"][0]["said"].clone();
+    let entries: Vec<_> = said.as_array().unwrap().iter().filter(|p| p["settled"] == true).map(|p| p["entry"].clone()).collect();
+    assert_eq!(entries, [json!(1), json!(2)]);
+}
+
+#[tokio::test]
+async fn late_help_corrects_what_the_report_has_said() {
+    let l = lab(Script { against: Some("A defect"), ..Script::default() }).await;
+    let a = l.join("A", &["own"]);
+    l.fail(&a, "fee", "20 instead of 50").await;
+    l.tool(&a, "hive_solved", json!({ "room": "fee", "answer": "A defect: it charges 20.", "report": true }));
+    l.kept().await;
+    l.tool(&a, "hive_solved", json!({ "room": "fee", "answer": "On purpose since May." }));
+    l.kept().await;
+    let saved = l.saved();
+    assert_eq!(saved.iter().map(|s| s.1["about"].clone()).collect::<Vec<_>>(), ["failure:project-A/fee"; 2]);
+    assert_eq!(saved[1].1["overrides"], json!([1]), "the first one is marked as contradicted");
+    let kept = l.hive.with(|s| s.answers(None));
+    has(&kept.to_string(), &["On purpose since May."]);
+    assert_eq!(kept["answers"].as_array().unwrap().len(), 1, "{kept}");
+}

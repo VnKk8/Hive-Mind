@@ -167,7 +167,7 @@ impl Hive {
                 }
                 vec![]
             });
-            (t.key.clone(), self.with(|s| s.learn(&asker.team, found, &names)))
+            (t.key.clone(), self.with(|s| s.learn(&asker.team, s.of_others(me, found), &names)))
         });
         futures::future::join_all(ask).await
     }
@@ -528,10 +528,13 @@ impl Hive {
                 "SENT. Whoever may know is brought into a room with you. Keep working, answers arrive on their own.".into()
             }),
             "hive_say" => self.with(|s| s.say(me, &text("room"), &text("text"), now)),
-            "hive_solved" => self.with(|s| s.solved(me, &text("room"), &text("answer"), now)).map(|()| {
+            "hive_solved" => {
+                let (room, answer) = (text("room"), text("answer"));
+                // Only the helper of a finished agent says that, for what is in its report.
+                let done = self.with(|s| if input["report"] == true { s.reported(me, &room, &answer, now) } else { s.solved(me, &room, &answer, now) });
                 self.keep_soon();
-                "SENT. Hive keeps the answer for the next one.".into()
-            }),
+                done
+            }
             _ => Err(format!("There is no such tool. Tools: {}.", TOOLS.join(", "))),
         };
         done.unwrap_or_else(|e| e)

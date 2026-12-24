@@ -2,6 +2,7 @@
 import { createServer, type ServerResponse } from "node:http"
 import type { AddressInfo } from "node:net"
 import { after } from "node:test"
+import { Hive } from "../core/hive.ts"
 
 export const FAIL = `[qa-result] {"check":"fee is 50","status":"FAIL","observed":"received 20 for kim@example.com"}`
 export const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
@@ -19,7 +20,7 @@ export async function server() {
   const calls: Call[] = [], streams = new Set<ServerResponse>()
   let sessions = 0
   const lab = {
-    calls, streams, known: new Set<string>(), news: [] as { id: number; room?: string; text: string; note?: boolean; own?: boolean }[], drops: [] as number[], unsettled: [] as string[], waits: 0, slow: 0, say: "SENT.", hang: false, refuse: false, lost: false, team: "A",
+    calls, streams, known: new Set<string>(), news: [] as { id: number; room?: string; text: string; note?: boolean; own?: boolean }[], drops: [] as number[], unsettled: [] as string[], open: [] as string[], waits: 0, slow: 0, say: "SENT.", hang: false, refuse: false, lost: false, team: "A",
     of: (end: string) => calls.filter((c) => c.path.endsWith(end)),
     push: (push: unknown) => streams.forEach((s) => s.write(`data: ${JSON.stringify(push)}\n\n`)),
     url: "",
@@ -43,12 +44,19 @@ export async function server() {
     }
     if (!lab.known.has(path.split("/")[3])) return answer(404, { error: "unknown_session" })
     // A settled room closes, and what was unread in it is taken back.
-    if (path.endsWith("hive_solved")) lab.push({ type: "drop", session: path.split("/")[3], ids: lab.drops })
+    const body = calls.at(-1)!.body
+    if (path.endsWith("hive_solved") && !body.report) lab.push({ type: "drop", session: path.split("/")[3], ids: lab.drops })
+    if (path.endsWith("/problems")) for (const p of body.problems) if (!lab.open.includes(p.name)) lab.open.push(p.name)
+    if (path.endsWith("hive_solved") && !body.report) {
+      // The check that is given as the room, those that the answer names, or all.
+      const named = lab.open.filter((name) => name === body.room || body.answer.includes(name))
+      lab.open = lab.open.filter((name) => named.length && !named.includes(name))
+    }
     if (lab.hang) return
     if (path.endsWith("/hive_say") && lab.say !== "SENT.") return answer(200, { text: lab.say })
-    if (path.includes("/tools/")) return setTimeout(() => answer(200, { text: path.endsWith("hive_profile") ? "SAVED." : "SENT." }), path.endsWith("hive_solved") ? 50 : path.endsWith("hive_say") ? lab.slow : 0)
+    if (path.includes("/tools/")) return setTimeout(() => answer(200, { text: path.endsWith("hive_profile") ? "SAVED." : "SENT.", open: path.endsWith("hive_solved") ? lab.open : null }), path.endsWith("hive_solved") ? 50 : path.endsWith("hive_say") ? lab.slow : 0)
     if (lab.lost && path.endsWith("/progress")) return void request.socket.destroy()
-    if (path.endsWith("/progress") && calls.at(-1)!.body.idle) return answer(200, { unsettled: lab.unsettled })
+    if (path.endsWith("/progress") && body.idle) return answer(200, { unsettled: lab.unsettled })
     if (path.endsWith("/last-look")) return void setTimeout(() => answer(200, { messages: lab.news, waited_ms: lab.waits }), lab.waits)
     answer(204)
   })
@@ -56,4 +64,26 @@ export async function server() {
   lab.url = `http://127.0.0.1:${(http.address() as AddressInfo).port}`
   after(lab.stop)
   return lab
+}
+
+/** An agent with a helper that gives these answers, one after the other. */
+type Answer = string | ((prompt: string) => string | Promise<string>)
+export function finished(url: string, answers: Answer[]) {
+  const logs: string[] = [], prompts: string[] = [], told: { text: string; about: string }[] = []
+  const hive = new Hive({ url, token: "hive_test", log: (t) => logs.push(t) })
+  after(() => hive.close())
+  const quiet = {
+    think: async (prompt: string) => {
+      prompts.push(prompt)
+      const next = answers[Math.min(prompts.length, answers.length) - 1]
+      return typeof next === "string" ? next : next(prompt)
+    },
+    notify: async (text: string, about: string) => void told.push({ text, about }),
+  }
+  const agent = hive.agent("one", { project: "shop", kind: "test", quiet, log: (t) => logs.push(t) })
+  const said = async (lab: Awaited<ReturnType<typeof server>>, message: object) => {
+    await until(() => agent.session && lab.streams.size, "connected")
+    lab.push({ type: "message", session: agent.session, ...message })
+  }
+  return { hive, agent, logs, prompts, told, said }
 }

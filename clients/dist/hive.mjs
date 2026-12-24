@@ -630,6 +630,7 @@ function groupFailures(failures, limit = 5) {
 // core/helper.ts
 var STAYS = 10 * 6e4;
 var ASKED = 3;
+var AT_ONCE = 10;
 var ANSWERS = 10;
 var GATHER = 1e3;
 var THINKS = 6e4;
@@ -657,7 +658,7 @@ ${checks.map((c) => `- ${c}`).join("\n")}
 Your whole reply is one JSON object, nothing before or after it:
 {"solved": [{"room": "<the name of the check>", "answer": "..."}]}
 
-"solved": every check for which your final answer to your user names the cause, also if the fault is in your own service: what it is, what that rests on with the exact values, and what you could not find out about it, in one to three sentences. The next one who runs into it reads this instead of looking for it again. Say it no surer than you told your user. Leave out every check that your final answer leaves open: an empty list is a good answer. No passwords, keys, customer data or source code.`;
+"solved": every check on which your final answer to your user gives a verdict: the check is out of date, something else causes it, or what you work on has a fault. A fault counts as soon as your answer calls it one, also if nobody knows yet where it comes from: then say what happens, what should happen and according to what. One to three sentences: the verdict, what it rests on with the exact values, and what you could not find out. The next one who runs into it reads this instead of looking for it again. Say it no surer than you told your user. Leave out only the checks that your final answer calls open or unknown: an empty list is fine then. No passwords, keys, customer data or source code.`;
 }
 function meant(name, names) {
   if (names.includes(name)) return name;
@@ -825,6 +826,7 @@ var Agent = class {
   #since = 0;
   #helping = false;
   #keeping = false;
+  #cuts = 0;
   #answers = 0;
   /** Its failing checks that are still open in Hive, and how often this agent was asked about each. */
   #unsettled = [];
@@ -929,14 +931,14 @@ var Agent = class {
   async tool(name, input) {
     const clean = redactAll(input);
     try {
-      const { text: text3 } = await this.#call(`/tools/${name}`, clean);
+      const { text: text3, open } = await this.#call(`/tools/${name}`, clean);
       if (text3.startsWith("SAVED") && name === "hive_profile") this.#profile = clean;
       if (text3.startsWith("SENT") && name !== "hive_solved") this.#waiting = true;
       if (name === "hive_ask") this.#asked = true;
       if (text3.startsWith("SENT") && name === "hive_solved") {
-        const check = meant(String(input?.room ?? ""), [...this.#problems.keys()]);
-        if (check) this.#problems.delete(check);
-        else this.#problems.clear();
+        const still = (name2) => !Array.isArray(open) || !!meant(name2, open);
+        for (const name2 of this.#problems.keys()) if (!Array.isArray(open) || !still(name2)) this.#problems.delete(name2);
+        this.#unsettled = this.#unsettled.filter(still);
       }
       return text3;
     } catch (error) {
@@ -1057,12 +1059,15 @@ ${this.#spoke.splice(0).join("\n")}`);
       this.#aside = [];
       this.#places.clear();
       this.#unsettled = [];
+      this.#cuts = 0;
     }
     this.#idle = true;
     const since = this.#since;
     this.#later(this.#progress({ idle: true }).then((answer) => {
       if (!first || !this.#idle || this.#since !== since || !Array.isArray(answer?.unsettled)) return;
-      this.#unsettled = answer.unsettled.filter((name) => typeof name === "string" && (this.#askedAbout.get(name) ?? 0) < ASKED).slice(0, 5);
+      const asked = (name) => this.#askedAbout.get(name) ?? 0;
+      const open = answer.unsettled.filter((name) => typeof name === "string" && asked(name) < ASKED);
+      this.#unsettled = open.sort((a, b) => asked(a) - asked(b)).slice(0, AT_ONCE);
       void this.#help();
     }));
     void this.#help();
@@ -1103,18 +1108,22 @@ ${this.#spoke.splice(0).join("\n")}`);
   }
   /** What it has found out itself is only in its report, so the next one would have to find it out again. */
   async #keep(quiet, checks, here) {
-    for (const name of checks) this.#askedAbout.set(name, (this.#askedAbout.get(name) ?? 0) + 1);
+    const count = (by) => checks.forEach((name) => this.#askedAbout.set(name, (this.#askedAbout.get(name) ?? 0) + by));
+    count(1);
     this.#keeping = true;
     const answer = await this.#think(quiet, unsettled(checks)).finally(() => this.#keeping = false);
     if (!here()) return;
     if (!answer) {
-      if (this.#unanswered().length) this.#unsettled = checks.filter((name) => (this.#askedAbout.get(name) ?? 0) < ASKED);
+      if (this.#unanswered().length) {
+        count(-1);
+        if (++this.#cuts < ASKED) this.#unsettled = checks;
+      }
       return;
     }
     const left = new Set(checks);
-    for (const { name, room, answer: text3 } of answer.solved) {
-      const check = meant(name, checks) ?? meant(room, checks);
-      if (check && left.delete(check) && here()) await this.#speak("hive_solved", check, { room: check, answer: text3 }, `settled: ${text3}`);
+    for (const { name, answer: text3 } of answer.solved) {
+      const check = meant(name, checks);
+      if (check && left.delete(check) && here()) await this.#speak("hive_solved", check, { room: check, answer: text3, report: true }, `kept for the next one: ${text3}`);
     }
   }
   /** Nobody should wait for an answer now. Help for the agent itself stays unread: the server keeps it until the agent goes on. */

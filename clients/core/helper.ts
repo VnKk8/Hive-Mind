@@ -14,6 +14,8 @@ export type Quiet = {
 export const STAYS = 10 * 60_000
 /** So often an agent is asked about the same open check, each time after it has gone on. */
 export const ASKED = 3
+/** The most checks that are asked about after one report. */
+export const AT_ONCE = 10
 /** So often in one such time. */
 export const ANSWERS = 10
 /** Several messages often come together. */
@@ -46,7 +48,7 @@ ${checks.map((c) => `- ${c}`).join("\n")}
 Your whole reply is one JSON object, nothing before or after it:
 {"solved": [{"room": "<the name of the check>", "answer": "..."}]}
 
-"solved": every check for which your final answer to your user names the cause, also if the fault is in your own service: what it is, what that rests on with the exact values, and what you could not find out about it, in one to three sentences. The next one who runs into it reads this instead of looking for it again. Say it no surer than you told your user. Leave out every check that your final answer leaves open: an empty list is a good answer. No passwords, keys, customer data or source code.`
+"solved": every check on which your final answer to your user gives a verdict: the check is out of date, something else causes it, or what you work on has a fault. A fault counts as soon as your answer calls it one, also if nobody knows yet where it comes from: then say what happens, what should happen and according to what. One to three sentences: the verdict, what it rests on with the exact values, and what you could not find out. The next one who runs into it reads this instead of looking for it again. Say it no surer than you told your user. Leave out only the checks that your final answer calls open or unknown: an empty list is fine then. No passwords, keys, customer data or source code.`
 }
 
 /** Which of these names is meant. A model may change capitals and brackets, but two that differ only in that are two. */

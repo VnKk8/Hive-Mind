@@ -2,7 +2,7 @@
 // Nothing in here knows which program the agent runs in. An adapter calls these methods at the right moments.
 import { type Connection, type Message, type Push, Unknown } from "./connection.ts"
 import { type Failure, findFailures, groupFailures } from "./detect.ts"
-import { type Answer, ANSWERS, ASKED, GATHER, meant, type Quiet, question, read, STAYS, THINKS, unsettled, until } from "./helper.ts"
+import { type Answer, ANSWERS, ASKED, AT_ONCE, GATHER, meant, type Quiet, question, read, STAYS, THINKS, unsettled, until } from "./helper.ts"
 import { redact, redactAll } from "./redact.ts"
 
 /** About 1,500 tokens. What does not fit comes with the next step. */
@@ -49,6 +49,7 @@ export class Agent {
   #since = 0
   #helping = false
   #keeping = false
+  #cuts = 0
   #answers = 0
   /** Its failing checks that are still open in Hive, and how often this agent was asked about each. */
   #unsettled: string[] = []
@@ -172,14 +173,14 @@ export class Agent {
   async tool(name: string, input: unknown): Promise<string> {
     const clean = redactAll(input)
     try {
-      const { text } = await this.#call(`/tools/${name}`, clean)
+      const { text, open } = await this.#call(`/tools/${name}`, clean)
       if (text.startsWith("SAVED") && name === "hive_profile") this.#profile = clean
       if (text.startsWith("SENT") && name !== "hive_solved") this.#waiting = true
       if (name === "hive_ask") this.#asked = true
       if (text.startsWith("SENT") && name === "hive_solved") {
-        const check = meant(String((input as { room?: unknown } | undefined)?.room ?? ""), [...this.#problems.keys()])
-        if (check) this.#problems.delete(check)
-        else this.#problems.clear()
+        const still = (name: string) => !Array.isArray(open) || !!meant(name, open)
+        for (const name of this.#problems.keys()) if (!Array.isArray(open) || !still(name)) this.#problems.delete(name)
+        this.#unsettled = this.#unsettled.filter(still)
       }
       return text
     } catch (error) {
@@ -313,12 +314,15 @@ export class Agent {
       this.#aside = []
       this.#places.clear()
       this.#unsettled = []
+      this.#cuts = 0
     }
     this.#idle = true
     const since = this.#since
     this.#later(this.#progress({ idle: true }).then((answer) => {
       if (!first || !this.#idle || this.#since !== since || !Array.isArray(answer?.unsettled)) return
-      this.#unsettled = answer.unsettled.filter((name: unknown) => typeof name === "string" && (this.#askedAbout.get(name) ?? 0) < ASKED).slice(0, 5)
+      const asked = (name: string) => this.#askedAbout.get(name) ?? 0
+      const open: string[] = answer.unsettled.filter((name: unknown) => typeof name === "string" && asked(name) < ASKED)
+      this.#unsettled = open.sort((a, b) => asked(a) - asked(b)).slice(0, AT_ONCE)
       void this.#help()
     }))
     void this.#help()
@@ -363,20 +367,25 @@ export class Agent {
 
   /** What it has found out itself is only in its report, so the next one would have to find it out again. */
   async #keep(quiet: Quiet, checks: string[], here: () => boolean) {
-    // Counted before, because a request that is cut off costs as much.
-    for (const name of checks) this.#askedAbout.set(name, (this.#askedAbout.get(name) ?? 0) + 1)
+    // Counted before, because a request without an answer costs as much.
+    const count = (by: number) => checks.forEach((name) => this.#askedAbout.set(name, (this.#askedAbout.get(name) ?? 0) + by))
+    count(1)
     this.#keeping = true
     const answer = await this.#think(quiet, unsettled(checks)).finally(() => (this.#keeping = false))
     if (!here()) return
     if (!answer) {
-      // A colleague comes first. Then it is asked again.
-      if (this.#unanswered().length) this.#unsettled = checks.filter((name) => (this.#askedAbout.get(name) ?? 0) < ASKED)
+      // A colleague came first. That is no try, and then it is asked again, unless too many write: then after the next report.
+      if (this.#unanswered().length) {
+        count(-1)
+        if (++this.#cuts < ASKED) this.#unsettled = checks
+      }
       return
     }
     const left = new Set(checks)
-    for (const { name, room, answer: text } of answer.solved) {
-      const check = meant(name, checks) ?? meant(room, checks)
-      if (check && left.delete(check) && here()) await this.#speak("hive_solved", check, { room: check, answer: text }, `settled: ${text}`)
+    for (const { name, answer: text } of answer.solved) {
+      const check = meant(name, checks)
+      // The check stays open on the server, because a colleague who is still asked may know better.
+      if (check && left.delete(check) && here()) await this.#speak("hive_solved", check, { room: check, answer: text, report: true }, `kept for the next one: ${text}`)
     }
   }
 

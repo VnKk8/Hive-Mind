@@ -200,7 +200,10 @@ async fn tool(State(app): State<Arc<App>>, Extension(p): Extension<Person>, Path
     if !TOOLS.contains(&tool.as_str()) {
         return Err(Fail(StatusCode::NOT_FOUND, "unknown_tool".into()));
     }
-    Ok(Json(json!({ "text": app.hive.tool(&id, &tool, &input) })))
+    let text = app.hive.tool(&id, &tool, &input);
+    // After a restart of the server the plugin reports what is still open.
+    let open = (tool == "hive_solved").then(|| app.hive.with(|s| s.open_checks(&id)));
+    Ok(Json(json!({ "text": text, "open": open })))
 }
 
 #[derive(Deserialize)]
