@@ -40,6 +40,13 @@ const QUIET_ROOM: Duration = Duration::from_secs(2 * 3600);
 pub const STAYS: Duration = Duration::from_secs(10 * 60);
 const OLD_TROUBLE: Duration = Duration::from_secs(8 * 3600);
 const SEARCH_AGAIN: Duration = Duration::from_secs(10 * 60);
+/// Whether a text has this name in it, as words of its own: "fee" is not in "coffee".
+fn speaks_of(text: &str, name: &str) -> bool {
+    let (text, name) = (text.to_lowercase(), name.to_lowercase());
+    let apart = |c: Option<char>| c.is_none_or(|c| !c.is_alphanumeric());
+    !name.is_empty() && text.match_indices(&name).any(|(i, _)| apart(text[..i].chars().next_back()) && apart(text[i + name.len()..].chars().next()))
+}
+
 /// Whoever has waited for its person this long is resting: nobody brings it into a room, and Live does not show it.
 const LONG_IDLE: Duration = Duration::from_secs(30 * 60);
 /// A program whose connection broke is away after this time, one that never holds a connection after the longer one.
@@ -1012,6 +1019,12 @@ impl Swarm {
         (!a.own || a.team == team) && self.may_all(team, &a.teams)
     }
 
+    /// Failing checks that nobody could help with, by name. If the agent has found out more, only its helper can still say so.
+    pub fn found_alone(&self, me: &str) -> Vec<String> {
+        let Some(s) = self.sessions.get(me).filter(|s| s.quiet) else { return vec![] };
+        s.troubles.iter().filter(|t| t.nobody && !t.solved && !t.question && self.room_of(me, &t.key).is_none()).map(|t| t.name.clone()).collect()
+    }
+
     /// Everybody an agent may meet, and the answers it may see. Those that the knowledge base has just shown are left out: it knows best what became of them.
     pub fn cards(&self, me: &str, shown: &[u64]) -> Vec<Card> {
         let Some(mine) = self.sessions.get(me).map(|s| s.team.clone()) else { return vec![] };
@@ -1541,10 +1554,10 @@ impl Swarm {
             self.sessions.get_mut(me).expect("there").troubles.iter_mut().filter(|x| x.key == t.key).for_each(|x| x.nobody = true)
         }
         if left.iter().any(|t| t.question) {
-            self.mention(me, None, "[Hive] Nobody online seems to know about your question yet.".into())
+            self.mention(me, None, "[Hive] Nobody online seems to know about your question yet. If you find the answer yourself, say it with hive_solved, room \"question\", so that the next one gets it.".into())
         }
         if !names.is_empty() {
-            self.tell(me, None, format!("[Hive] Nobody found yet for: {}. The search can miss people, above all when they use other words. If what you know does not settle it, describe with hive_ask what you see.", names.join(", ")), [])
+            self.tell(me, None, format!("[Hive] Nobody found yet for: {}. The search can miss people, above all when they use other words. If what you know does not settle it, describe with hive_ask what you see. Once you know the answer yourself, say it with hive_solved, with the name of the check as the room: only then does the next one who runs into it find it.", names.join(", ")), [])
         }
     }
 
@@ -2053,6 +2066,35 @@ impl Swarm {
         }
     }
 
+    /// The agent names its own problem instead of a room: a failing check, or "question".
+    fn named(&self, me: &str, name: &str) -> Option<Open> {
+        let plain = |t: &str| t.trim().trim_matches(['"', '\'', '`']).to_lowercase();
+        let name = plain(name);
+        self.sessions.get(me)?.troubles.iter().rev().find(|t| !t.solved && (plain(&t.name) == name || plain(&t.text) == name)).cloned()
+    }
+
+    /// Where a problem is settled. If nobody was found for it, there is no room yet.
+    fn room_for(&mut self, me: &str, trouble: &Open, now: Instant) -> Result<usize, String> {
+        if let Some(r) = self.room_of(me, &trouble.key) {
+            let id = self.rooms[r].id.clone();
+            return self.member(me, &id);
+        }
+        let r = self.problem_room(me, trouble, now);
+        self.move_in(me, &trouble.key, r);
+        Ok(r)
+    }
+
+    /// What is still open without a room, for an agent that named something else.
+    fn unnamed(&self, me: &str, error: String) -> String {
+        let open = self.sessions.get(me).into_iter().flat_map(|s| &s.troubles).filter(|t| !t.solved && self.room_of(me, &t.key).is_none());
+        let names: Vec<_> = open.map(|t| t.name.as_str()).collect();
+        if names.is_empty() {
+            error
+        } else {
+            format!("{error} For a problem without a room give the name of the failing check as the room: {}.", names.join(", "))
+        }
+    }
+
     pub fn say(&mut self, me: &str, room: &str, text: &str, now: Instant) -> Result<String, String> {
         self.rouse(me, now);
         let needed = self.needed_elsewhere(me, room);
@@ -2216,12 +2258,21 @@ impl Swarm {
     /// The answer stays with Hive for the next one who runs into it.
     pub fn solved(&mut self, me: &str, room: &str, answer: &str, now: Instant) -> Result<(), String> {
         self.rouse(me, now);
-        let r = self.member(me, room)?;
         let (shown_answer, answer) = (lines(answer, TEXT), clean(answer, TEXT));
         if answer.is_empty() {
             return Err("NOT SENT: no answer.".into());
         }
-        self.count_post(me, now)?;
+        let r = match self.member(me, room) {
+            Ok(r) => {
+                self.count_post(me, now)?;
+                r
+            }
+            Err(e) => {
+                let own = self.named(me, room).ok_or_else(|| self.unnamed(me, e))?;
+                self.count_post(me, now)?;
+                self.room_for(me, &own, now)?
+            }
+        };
         self.stir(r, now);
         // A question about the same that is still being searched for is settled as well.
         let open: Vec<String> = self.sessions[me].troubles.iter().filter(|t| !t.solved).map(|t| t.key.clone()).collect();
@@ -2247,6 +2298,10 @@ impl Swarm {
         for c in self.cases.iter_mut().filter(|c| c.session == me && here.contains(&c.key)) {
             c.settled = true
         }
+        // Agents ask about several things at once, so a room can hold more than one problem. The answer belongs to the one of its own agent.
+        let own: Vec<&Open> = self.sessions[me].troubles.iter().filter(|t| here.contains(&t.key) && !t.question).collect();
+        let named: Vec<&Open> = own.iter().copied().filter(|t| speaks_of(&answer, &t.name)).collect();
+        let checks = if named.is_empty() { own } else { named };
         let room = &self.rooms[r];
         let sure: Vec<&Line> = room.lines.iter().filter(|l| l.sure && matches!(l.from, Source::Session(_))).collect();
         let rests_on: Vec<String> = sure
@@ -2257,7 +2312,12 @@ impl Swarm {
             })
             .collect();
         let rests = if rests_on.is_empty() { String::new() } else { format!(" Colleagues said: {}", rests_on.join(" / ")) };
-        let about = room.text.clone();
+        let (about, check, place) = if checks.is_empty() {
+            (room.text.clone(), room.check.clone(), room.project.clone())
+        } else {
+            let all = |of: fn(&Open) -> String, by: &str| checks.iter().map(|t| of(t)).collect::<Vec<_>>().join(by);
+            (all(Open::full, " / "), Some(all(|t| t.name.clone(), " and ")), project.clone())
+        };
         let text = told(&format!("{}, {project}", team(&my_team)), &about, &answer, &rests);
         // It may quote a possible link, and nobody else has seen that.
         let teams = room.teams.iter().cloned().chain(room.maybe.iter().flat_map(|l| self.teams_of(l))).collect();
@@ -2268,12 +2328,12 @@ impl Swarm {
             Source::Session(_) => None,
         };
         let shown: Vec<u64> = room.lines.iter().chain(&room.maybe).filter_map(entry).collect();
-        let head = format!("{} in {}", if room.check.is_some() { "Failed check" } else { "Question" }, room.project);
+        let head = format!("{} in {}", if check.is_some() { "Failed check" } else { "Question" }, place);
         let written = told(&head, &about, &answer, &rests);
-        let topic = match &room.check {
+        let topic = match &check {
             // "total, error: timeout" would look like two topics.
-            Some(name) => format!("failure:{}/{}", room.project, name.replace([',', ';'], " ").split_whitespace().collect::<Vec<_>>().join(" ")),
-            None => format!("question:{}", room.project),
+            Some(name) => format!("failure:{place}/{}", name.replace([',', ';'], " ").split_whitespace().collect::<Vec<_>>().join(" ")),
+            None => format!("question:{place}"),
         };
         let at = SystemTime::now();
         let link = format!("hive:{}-{}", room.id, unix(at));

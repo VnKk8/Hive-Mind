@@ -62,7 +62,7 @@ struct SayInput {
 }
 #[derive(Deserialize, JsonSchema)]
 struct SolvedInput {
-    /// The room, for example r3.
+    /// The room, for example r3. For a failing check that nobody was found for: its name.
     room: String,
     /// What the answer was and why, in one or two sentences.
     answer: String,

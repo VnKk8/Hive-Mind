@@ -26,6 +26,6 @@ export const tools = [
   {
     name: "hive_solved",
     description: "Tell a room how your problem was settled. Hive keeps the answer for the next one who runs into it.",
-    properties: { room: text("The room, for example r3."), answer: text("What the answer was and why, in one or two sentences.") },
+    properties: { room: text("The room, for example r3. For a failing check that nobody was found for: its name."), answer: text("What the answer was and why, in one or two sentences.") },
   },
 ] as const

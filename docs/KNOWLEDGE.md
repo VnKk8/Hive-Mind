@@ -10,9 +10,10 @@ It is a service of its own, with its own address and key. Hive works with every 
 |---|---|
 | A check fails, or an agent asks everybody a question | It also asks the knowledge base, with the name and the message of the check. The search model then judges what came back together with everything the agents know. Only what clearly fits is shown as an explanation, everything else as a possible link |
 | The agent that had the problem settles it | It saves the answer in the name of its team: what failed, what the answer was, and what colleagues said about it. Hive adds no names of people |
+| Nobody was found, and the agent finds the reason alone | It saves that too, as soon as the agent names the check with `hive_solved`. In OpenCode Hive also asks for it in the background when the agent has finished: its person sees nothing, and only what the agent has really established is saved |
 | An agent got help and wants to finish without saying what the answer was | It asks the agent once. Only a settled answer can help the next one |
 | The answer is there already in other words | It confirms the old entry, quotes the new words, and saves nothing new. If the agent only repeats an entry that it was shown, that confirms nothing |
-| The new answer cannot be true together with old ones | It saves the new one and says which old ones it contradicts |
+| The new answer says that an old one is wrong or out of date, for example because a value was changed on purpose | It saves the new one and says which old ones it contradicts. An entry that is contradicted is shown only as a possible link |
 | An old answer that was in doubt is right again | It confirms the old one and objects to those that spoke against it. Then both are in doubt, and Hive shows them only as possible links until a person decides |
 | Hive remembers an answer itself, and it fits | It looks whether the entry is still there. If a person has removed or corrected it, Hive forgets its own copy |
 | Somebody removes an answer in the monitor | It objects to the entry. The entry stays there, and a person decides |

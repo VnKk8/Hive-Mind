@@ -129,6 +129,20 @@ describe("Hive in OpenCode", { concurrency: 3 }, () => {
     assert.ok(next.indexOf("the wind rule is new") < next.lastIndexOf("Go on"), "before the question of its person")
   })
 
+  test("what an agent finds out alone reaches the next one, and its person sees nothing", async () => {
+    const [a, b] = await Promise.all([pc("cat"), pc("dan")])
+    const alone = await a.start("tides", "Test the tides", (n) => [profile("own"), failing("tide is high", "low")][n - 1] ?? say(`Report ${n}.`))
+    asides.set(alone, (messages) => JSON.stringify({ solved: text(messages.slice(-1)).includes("- tide is high") ? [{ room: "tide is high", answer: "The tide rule is new: low since May." }] : [] }))
+    await until(() => model.asides.some((x) => x.id === alone), 30_000, () => a.output().slice(-800))
+    await a.idle(alone)
+    const steps = model.of(alone).length, before = await session(a, alone)
+    const next = await b.start("beach", "Test the beach", (n) => [profile("other"), failing("tide at the beach", "low")][n - 1] ?? say("Report."))
+    await until(() => b.seen(next).includes("The tide rule is new: low since May."), 30_000, () => b.seen(next).slice(-2000))
+    await b.idle(next)
+    assert.equal(model.of(alone).length, steps, "the agent was not started")
+    assert.deepEqual(await session(a, alone), before)
+  })
+
   test("the person never waits for Hive: a new prompt is read at once, and a stopped agent stays stopped", async () => {
     const [a, b, c] = await Promise.all([pc("ann"), pc("ben"), pc("cat")])
     const helper = await b.start("tides", "Test the tides", (n) => (n === 1 ? profile("the tide rule is new") : say("Finished.")))

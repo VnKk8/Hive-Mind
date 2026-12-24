@@ -2770,3 +2770,78 @@ async fn an_unread_answer_outlives_an_old_problem() {
     l.hive.with(|s| s.tidy(Instant::now() + minutes(8 * 60 + 5)));
     has(&l.inbox(&a), &["2 euros since May"]);
 }
+
+#[tokio::test]
+async fn an_answer_found_alone_reaches_the_next_one() {
+    let l = lab(Script { rules: vec![("late", "renamed", true)], ..Script::default() });
+    let a = l.join("A", &["own"]);
+    l.fail(&a, "Logo of the form", "404");
+    l.quiet(&[&a]).await;
+    has(&l.inbox(&a), &["Nobody found yet for: Logo of the form", "hive_solved", "the name of the check as the room"]);
+    // There is no room, so the agent names the check. Capitals and quotation marks do not matter.
+    has(&l.tool(&a, "hive_solved", json!({ "room": "\"logo of the form\"", "answer": "It was renamed to brand.svg on purpose." })), &["SENT"]);
+    let b = l.join("B", &["other"]);
+    l.fail(&b, "late logo", "404");
+    l.quiet(&[&b]).await;
+    has(&l.inbox(&b), &["Hive remembers from an earlier room", "Settled: It was renamed to brand.svg on purpose."]);
+    // It is settled for the agent too, and the room has closed.
+    let mine = l.hive.with(|s| s.mine("pA"));
+    assert_eq!(mine["agents"][0]["problems"][0]["state"], "settled", "{mine}");
+    has(&l.tool(&a, "hive_solved", json!({ "room": "logo of the form", "answer": "Again." })), &["NOT SENT"]);
+}
+
+#[tokio::test]
+async fn a_question_that_nobody_could_answer_can_be_settled_too() {
+    let l = lab(Script { rules: vec![("late", "Friday", true)], ..Script::default() });
+    let a = l.join("A", &["own"]);
+    l.tool(&a, "hive_ask", json!({ "text": "Until when is the port closed?" }));
+    l.quiet(&[&a]).await;
+    has(&l.inbox(&a), &["Nobody online seems to know", "hive_solved, room \"question\""]);
+    has(&l.tool(&a, "hive_solved", json!({ "room": "question", "answer": "Until Friday." })), &["SENT"]);
+    let b = l.join("B", &["other"]);
+    l.fail(&b, "late port", "closed");
+    l.quiet(&[&b]).await;
+    has(&l.inbox(&b), &["Settled: Until Friday."]);
+}
+
+#[tokio::test]
+async fn whoever_names_the_check_instead_of_its_room_settles_it_in_that_room() {
+    let l = lab(Script { rules: vec![("fee", "fee", true)], ..Script::default() });
+    let (a, b) = (l.join("A", &["own"]), l.join("B", &["fee rule: 20"]));
+    l.fail(&a, "fee", "x");
+    l.quiet(&[&a]).await;
+    l.read(&b, 1);
+    has(&l.tool(&a, "hive_solved", json!({ "room": "fee", "answer": "The check is outdated." })), &["SENT"]);
+    // A colleague has no problem of that name, so nothing is opened for it.
+    has(&l.tool(&b, "hive_solved", json!({ "room": "fee", "answer": "y" })), &["NOT SENT"]);
+    let mine = l.hive.with(|s| s.mine("pA"));
+    assert_eq!((&mine["agents"][0]["problems"][0]["state"], mine["agents"][0]["rooms"].as_array().unwrap().len()), (&json!("settled"), 1), "{mine}");
+}
+
+#[tokio::test]
+async fn whoever_settles_without_a_room_hears_which_problems_are_open() {
+    let l = lab(Script::default());
+    let a = l.join("A", &["own"]);
+    l.fail(&a, "logo", "404");
+    l.quiet(&[&a]).await;
+    has(&l.tool(&a, "hive_solved", json!({ "room": "r9", "answer": "x" })), &["NOT SENT: you are not in that room", "name of the failing check", "logo"]);
+    has(&l.tool(&a, "hive_solved", json!({ "room": "logo", "answer": " " })), &["NOT SENT: no answer"]);
+    // Nothing was opened for an answer that was empty.
+    assert_eq!(l.hive.with(|s| s.mine("pA"))["agents"][0]["rooms"].as_array().unwrap().len(), 0);
+}
+
+#[tokio::test]
+async fn an_answer_found_alone_stays_with_those_who_may_meet_its_team() {
+    let l = lab(Script { rules: vec![("late", "renamed", true)], ..Script::default() });
+    l.hive.people.write().unwrap().set_meets("A", Some(["C".to_string()].into())).unwrap();
+    let a = l.join("A", &["own"]);
+    l.fail(&a, "logo", "404");
+    l.quiet(&[&a]).await;
+    l.tool(&a, "hive_solved", json!({ "room": "logo", "answer": "It was renamed." }));
+    let (b, c) = (l.join("B", &["other"]), l.join("C", &["other"]));
+    l.fail(&b, "late logo", "404");
+    l.fail(&c, "late logo", "404");
+    l.quiet(&[&b, &c]).await;
+    assert!(!l.inbox(&b).contains("renamed"));
+    has(&l.inbox(&c), &["Settled: It was renamed."]);
+}

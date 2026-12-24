@@ -228,10 +228,11 @@ struct Progress {
     seen: Vec<u64>,
 }
 
-async fn progress(State(app): State<Arc<App>>, Extension(p): Extension<Person>, Path(id): Path<String>, Json(b): Json<Progress>) -> Result<StatusCode, Fail> {
+async fn progress(State(app): State<Arc<App>>, Extension(p): Extension<Person>, Path(id): Path<String>, Json(b): Json<Progress>) -> Result<Response, Fail> {
     own(&app, &p, &id)?;
     app.hive.moved(&id, b.steps, b.idle, &b.seen);
-    Ok(StatusCode::NO_CONTENT)
+    // It has finished: what it found out without help is known to nobody else yet.
+    Ok(if b.idle { Json(json!({ "alone": app.hive.with(|s| s.found_alone(&id)) })).into_response() } else { StatusCode::NO_CONTENT.into_response() })
 }
 
 async fn last_look(State(app): State<Arc<App>>, Extension(p): Extension<Person>, Path(id): Path<String>) -> Answer {

@@ -413,3 +413,52 @@ test("a correction that arrives while the helper is speaking counts too", async 
   const next = agent.step().join("\n")
   assert.deepEqual({ told: told.map((t) => t.about), settled: lab.of("/hive_solved").length, corrected: /sorry, that was wrong/.test(next + told.map((t) => t.text).join()) }, { told: [], settled: 0, corrected: true })
 })
+
+test("what an agent found out alone is kept for the next one, and its person sees nothing", async () => {
+  const lab = await server()
+  lab.alone = ["fee is 50", "logo"]
+  const { agent, prompts, told } = finished(lab.url, ['{"solved":[{"room":"Fee is 50","answer":"The fee is 20 since May, seen in the price list."},{"room":"r9","answer":"Something else."}]}'])
+  await until(() => agent.session, "joined")
+  agent.step()
+  agent.idle()
+  const solved = await until(() => lab.of("/tools/hive_solved")[0], "kept")
+  assert.deepEqual(solved.body, { room: "fee is 50", answer: "The fee is 20 since May, seen in the price list." })
+  assert.match(prompts[0], /- fee is 50\n- logo/)
+  assert.match(prompts[0], /empty list/)
+  await wait(100)
+  assert.deepEqual([lab.of("/tools/hive_solved").length, prompts.length, told.length], [1, 1, 0], "only its own checks, asked once")
+  assert.match(agent.step().join(), /fee is 50.*The fee is 20 since May/s, "the agent knows what was said in its name")
+})
+
+test("an agent that does not know the cause yet is asked again only after it has gone on, and not for ever", async () => {
+  const lab = await server()
+  lab.alone = ["logo"]
+  const { agent, prompts } = finished(lab.url, ['{"solved":[]}'])
+  await until(() => agent.session, "joined")
+  for (let i = 1; i <= 5; i++) {
+    agent.step()
+    agent.idle()
+    agent.idle()
+    await until(() => prompts.length >= Math.min(i, 3), `question ${i}`)
+    await wait(i > 3 ? 1300 : 50)
+  }
+  assert.equal(prompts.length, 3)
+  assert.equal(lab.of("/tools/hive_solved").length, 0)
+})
+
+test("colleagues come before what the agent found out alone, and a person who goes on ends it", async () => {
+  const lab = await server()
+  lab.alone = ["logo"]
+  let release = (_: string) => {}
+  const { agent, prompts, said } = finished(lab.url, ['{"say":[{"room":"r4","text":"25."}]}', () => new Promise<string>((done) => (release = done))])
+  agent.step()
+  agent.idle()
+  await said(lab, { id: 5, room: "r4", text: "[Hive, room r4] C team: what is the limit?" })
+  await until(() => prompts.length === 2, "both")
+  assert.match(prompts[0], /what is the limit/)
+  assert.match(prompts[1], /- logo/)
+  agent.step()
+  release('{"solved":[{"room":"logo","answer":"Too late."}]}')
+  await wait(100)
+  assert.equal(lab.of("/tools/hive_solved").length, 0)
+})

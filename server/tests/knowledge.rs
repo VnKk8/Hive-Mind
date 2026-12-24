@@ -1287,3 +1287,48 @@ async fn a_possible_link_is_named_once() {
     has(&heard, &["doubtful, because a newer entry says something else"]);
     has_not(&heard, &["entry:9"]);
 }
+
+#[tokio::test]
+async fn an_answer_found_alone_is_saved() {
+    let l = lab(Script::default()).await;
+    let a = l.join("A", &["own"]);
+    l.fail(&a, "logo", "404").await;
+    assert!(l.tool(&a, "hive_solved", json!({ "room": "logo", "answer": "It was renamed to brand.svg." })).starts_with("SENT"));
+    l.kept().await;
+    let saved = l.saved();
+    assert_eq!(saved.len(), 1, "{saved:?}");
+    has(saved[0].1["text"].as_str().unwrap(), &["Failed check in", "logo: 404", "Settled: It was renamed to brand.svg."]);
+}
+
+#[tokio::test]
+async fn an_answer_is_saved_under_the_check_it_is_about() {
+    // Two stuck on the same thing share a room. It has the name of one check, and the agent of the other one settles its own.
+    let l = lab(Script::default()).await;
+    let (a, c) = (l.join("A", &["own"]), l.join("C", &["other"]));
+    l.fail(&a, "date for Sofia", "lock same: 1").await;
+    l.fail(&c, "pay 799", "lock same: 1").await;
+    let room = l.hive.with(|s| s.mine("pA"))["agents"][0]["rooms"][0].clone();
+    has(room["about"].as_str().unwrap(), &["pay 799"]);
+    assert!(l.tool(&a, "hive_solved", json!({ "room": room["id"], "answer": "The postcode is missing, bug A-77." })).starts_with("SENT"));
+    l.kept().await;
+    let saved = l.saved();
+    let text = saved[0].1["text"].as_str().unwrap();
+    has(text, &["Failed check in project-A: date for Sofia: lock", "Settled: The postcode is missing"]);
+    assert!(!text.contains("pay 799"), "{text}");
+    assert_eq!(saved[0].1["about"], "failure:project-A/date for Sofia");
+}
+
+#[tokio::test]
+async fn of_several_own_checks_in_a_room_the_named_one_counts() {
+    let l = lab(Script::default()).await;
+    let (a, c) = (l.join("A", &["own"]), l.join("C", &["other"]));
+    l.fail(&a, "pay 799", "lock same: 1").await;
+    l.fail(&c, "date for Sofia", "lock same: 1").await;
+    l.fail(&c, "date for Varna", "lock same: 1").await;
+    let room = l.hive.with(|s| s.mine("pC"))["agents"][0]["rooms"][0]["id"].as_str().unwrap().to_string();
+    l.tool(&c, "hive_solved", json!({ "room": room, "answer": "Date for Varna is right: three days since May. Sofiateam is not concerned." }));
+    l.kept().await;
+    let text = l.saved()[0].1["text"].as_str().unwrap().to_string();
+    has(&text, &["date for Varna: lock"]);
+    assert!(!text.contains("date for Sofia"), "{text}");
+}

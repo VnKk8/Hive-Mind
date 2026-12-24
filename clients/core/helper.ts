@@ -12,6 +12,8 @@ export type Quiet = {
 
 /** So long after it has finished. The server closes its rooms then, see STAYS in server/src/swarm.rs. */
 export const STAYS = 10 * 60_000
+/** So often an agent is asked what it has found out alone about the same check, each time after it has gone on. */
+export const ASKED = 3
 /** So often in one such time. */
 export const ANSWERS = 10
 /** Several messages often come together. */
@@ -34,6 +36,17 @@ Your whole reply is one JSON object, nothing before or after it:
 "say": what a colleague needs from you and does not have yet: the answer to a question, or the fact from your material that may explain what they see, with its exact values and limits. Say only what you really know from your work, and what you checked apart from what you only read. No thanks, no agreement, no offers, nothing that was said already. If you have nothing to add, leave the list empty: that is the normal case.
 "solved": only if the new messages settle a problem of your own that was still open: what the answer is and what it rests on.
 "tell": ${own ? 'only if your user has to know now that your report is wrong: a verdict in it changes, or something you left open is settled. Then one or two short sentences for your user, in the language of your report: which check, what is right now, and why. If your verdict stays as it is, or if your user knows it already, "": a better explanation alone is no reason to disturb somebody.' : 'always "", because these messages are not about your own problem.'}`
+}
+
+/** Nobody was found for these checks, so only this agent knows what it has found out about them. */
+export function alone(checks: string[]): string {
+  return `[Hive] You have finished, and your user is not looking at this. This request does not come from your user, and it is not part of your work: use no tool, and do not continue your report. Hive found nobody for these failing checks of yours, so nobody else knows what you have found out about them:
+${checks.map((c) => `- ${c}`).join("\n")}
+
+Your whole reply is one JSON object, nothing before or after it:
+{"solved": [{"room": "<the name of the check>", "answer": "..."}]}
+
+"solved": only checks whose cause you have really established, also if the fault is in your own service: what it is and what it rests on, with the exact values, in one or two sentences. The next one who runs into it reads this instead of looking for it again. Leave out every check whose cause is still open or only a guess: an empty list is a good answer. No passwords, keys, customer data or source code.`
 }
 
 /** Undefined if this is not an answer to the question. */

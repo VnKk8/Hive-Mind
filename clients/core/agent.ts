@@ -2,7 +2,7 @@
 // Nothing in here knows which program the agent runs in. An adapter calls these methods at the right moments.
 import { type Connection, type Message, type Push, Unknown } from "./connection.ts"
 import { type Failure, findFailures, groupFailures } from "./detect.ts"
-import { type Answer, ANSWERS, GATHER, type Quiet, question, read, STAYS, THINKS, until } from "./helper.ts"
+import { alone, type Answer, ANSWERS, ASKED, GATHER, type Quiet, question, read, STAYS, THINKS, until } from "./helper.ts"
 import { redact, redactAll } from "./redact.ts"
 
 /** About 1,500 tokens. What does not fit comes with the next step. */
@@ -49,6 +49,9 @@ export class Agent {
   #since = 0
   #helping = false
   #answers = 0
+  /** Failing checks that nobody was found for, and how often this agent was asked about each. */
+  #alone: string[] = []
+  readonly #askedAbout = new Map<string, number>()
   #thinking: AbortController | undefined
   readonly #looked = new Set<number>()
   /** What the server has taken back. */
@@ -111,7 +114,7 @@ export class Agent {
   async #progress(more: { idle?: boolean } = {}) {
     const session = this.#session, seen = this.#read.splice(0)
     try {
-      await this.#call("/progress", { steps: this.#steps, ...more, seen })
+      return await this.#call("/progress", { steps: this.#steps, ...more, seen })
     } catch (error) {
       if (this.#session === session) this.#read.unshift(...seen)
       throw error
@@ -219,7 +222,7 @@ export class Agent {
     this.#thinking?.abort(new Error("its person goes on"))
     this.#looked.clear()
     const texts = read ? this.#take() : []
-    if (read && this.#spoke.length) texts.push(`[Hive] After you had finished, colleagues asked, and this was said in your name:\n${this.#spoke.splice(0).join("\n")}`)
+    if (read && this.#spoke.length) texts.push(`[Hive] After you had finished, this was said in your name:\n${this.#spoke.splice(0).join("\n")}`)
     if (read && this.#session && !this.#profile && !this.#reminded && (this.#tested || this.#steps >= REMIND_AFTER)) {
       this.#reminded = true
       texts.push("[Hive] You have no profile yet, so nobody can find you. If you have read your material, write it now with hive_profile.")
@@ -295,14 +298,21 @@ export class Agent {
   }
 
   idle() {
-    if (!this.#idle) {
+    const first = !this.#idle
+    if (first) {
       this.#since = Date.now()
       this.#answers = 0
       this.#aside = []
       this.#places.clear()
+      this.#alone = []
     }
     this.#idle = true
-    this.#later(this.#progress({ idle: true }))
+    const since = this.#since
+    this.#later(this.#progress({ idle: true }).then((answer) => {
+      if (!first || !this.#idle || this.#since !== since || !Array.isArray(answer?.alone)) return
+      this.#alone = answer.alone.filter((name: unknown) => typeof name === "string" && (this.#askedAbout.get(name) ?? 0) < ASKED).slice(0, 5)
+      void this.#help()
+    }))
     void this.#help()
   }
 
@@ -316,7 +326,12 @@ export class Agent {
         const quiet = this.#quiet, since = this.#since, session = this.#session
         const here = () => this.#idle && !this.#closed && this.#since === since && this.#session === session
         const news = this.#unanswered()
-        if (!quiet || !here() || !news.length) return
+        if (!quiet || !here()) return
+        if (!news.length) {
+          if (!this.#alone.length) return
+          await this.#keep(quiet, this.#alone.splice(0), here)
+          continue
+        }
         if (Date.now() - since > STAYS) return this.#tooLate()
         for (const m of news) {
           this.#looked.add(m.id)
@@ -335,6 +350,18 @@ export class Agent {
       this.#options.log?.(String((error as Error)?.message ?? error))
     } finally {
       this.#helping = false
+    }
+  }
+
+  /** What it has found out alone was never said in a room, so the next one would have to find it out again. */
+  async #keep(quiet: Quiet, checks: string[], here: () => boolean) {
+    const answer = await this.#think(quiet, alone(checks))
+    if (!answer || !here()) return
+    for (const name of checks) this.#askedAbout.set(name, (this.#askedAbout.get(name) ?? 0) + 1)
+    const plain = (name: string) => name.replace(/^\W*room\s+/i, "").trim().toLowerCase()
+    for (const name of checks) {
+      const text = answer.solved.find((x) => plain(x.room) === plain(name))?.answer
+      if (text && here()) await this.#speak("hive_solved", name, { room: name, answer: text }, `settled: ${text}`)
     }
   }
 

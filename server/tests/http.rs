@@ -479,3 +479,26 @@ async fn an_admin_helps_a_slow_model_on_the_dashboard() {
         assert_eq!(set(model(json!({ "timeout_seconds": wrong }))).await.0, StatusCode::BAD_REQUEST, "{wrong}");
     }
 }
+
+#[tokio::test]
+async fn a_finished_agent_hears_what_it_could_still_keep() {
+    let l = lab(true).await;
+    let open = |quiet: bool| json!({ "client": if quiet { "one" } else { "two" }, "project": "shop", "kind": "test", "quiet": quiet });
+    for quiet in [true, false] {
+        let id = l.post("ann", "/v1/sessions", open(quiet)).await.1["session"].as_str().unwrap().to_string();
+        l.post("ann", &format!("/v1/sessions/{id}/problems"), json!({ "problems": [{ "name": "logo", "text": "404" }] })).await;
+        l.post("ann", &format!("/v1/sessions/{id}/tools/hive_ask"), json!({ "text": "Who knows the logo?" })).await;
+        for _ in 0..200 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            if l.hive.with(|s| s.session(&id).unwrap().searching == 0) {
+                break;
+            }
+        }
+        assert_eq!(l.post("ann", &format!("/v1/sessions/{id}/progress"), json!({ "steps": 2 })).await.0, StatusCode::NO_CONTENT);
+        let (status, body) = l.post("ann", &format!("/v1/sessions/{id}/progress"), json!({ "steps": 2, "idle": true })).await;
+        // Only checks, and only of an agent that has a helper to ask.
+        assert_eq!((status, &body["alone"]), (StatusCode::OK, &if quiet { json!(["logo"]) } else { json!([]) }));
+        l.post("ann", &format!("/v1/sessions/{id}/tools/hive_solved"), json!({ "room": "logo", "answer": "It was renamed." })).await;
+        assert_eq!(l.post("ann", &format!("/v1/sessions/{id}/progress"), json!({ "steps": 2, "idle": true })).await.1["alone"], json!([]));
+    }
+}

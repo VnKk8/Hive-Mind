@@ -19,7 +19,7 @@ export async function server() {
   const calls: Call[] = [], streams = new Set<ServerResponse>()
   let sessions = 0
   const lab = {
-    calls, streams, known: new Set<string>(), news: [] as { id: number; room?: string; text: string; note?: boolean; own?: boolean }[], drops: [] as number[], waits: 0, slow: 0, say: "SENT.", hang: false, refuse: false, lost: false, team: "A",
+    calls, streams, known: new Set<string>(), news: [] as { id: number; room?: string; text: string; note?: boolean; own?: boolean }[], drops: [] as number[], alone: [] as string[], waits: 0, slow: 0, say: "SENT.", hang: false, refuse: false, lost: false, team: "A",
     of: (end: string) => calls.filter((c) => c.path.endsWith(end)),
     push: (push: unknown) => streams.forEach((s) => s.write(`data: ${JSON.stringify(push)}\n\n`)),
     url: "",
@@ -48,6 +48,7 @@ export async function server() {
     if (path.endsWith("/hive_say") && lab.say !== "SENT.") return answer(200, { text: lab.say })
     if (path.includes("/tools/")) return setTimeout(() => answer(200, { text: path.endsWith("hive_profile") ? "SAVED." : "SENT." }), path.endsWith("hive_solved") ? 50 : path.endsWith("hive_say") ? lab.slow : 0)
     if (lab.lost && path.endsWith("/progress")) return void request.socket.destroy()
+    if (path.endsWith("/progress") && calls.at(-1)!.body.idle) return answer(200, { alone: lab.alone })
     if (path.endsWith("/last-look")) return void setTimeout(() => answer(200, { messages: lab.news, waited_ms: lab.waits }), lab.waits)
     answer(204)
   })
