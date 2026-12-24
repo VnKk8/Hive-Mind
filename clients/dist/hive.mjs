@@ -78,8 +78,8 @@ var Connection = class {
     }
     return response;
   }
-  async call(method, path5, body, seconds = 10) {
-    const signal = AbortSignal.any([this.#stop.signal, AbortSignal.timeout(seconds * 1e3)]);
+  async call(method, path5, body, seconds = 10, end2) {
+    const signal = AbortSignal.any([this.#stop.signal, AbortSignal.timeout(seconds * 1e3), ...end2 ? [end2] : []]);
     const response = await this.#fetch(path5, { method, signal, headers: body === void 0 ? {} : { "content-type": "application/json" }, body: body === void 0 ? void 0 : JSON.stringify(body) });
     const answer = response.status === 204 ? {} : await response.json().catch(() => ({}));
     if (response.status === 404 && answer.error === "unknown_session") throw new Unknown();
@@ -627,6 +627,57 @@ function groupFailures(failures, limit = 5) {
   return out;
 }
 
+// core/helper.ts
+var STAYS = 10 * 6e4;
+var ANSWERS = 10;
+var GATHER = 1e3;
+var THINKS = 6e4;
+function question(news, before) {
+  const own = news.some((m) => m.own);
+  return `[Hive] You have finished, and your user is not looking at this. This request does not come from your user, and it is not part of your work: use no tool, and do not continue your report. Colleagues have written in Hive${before.length ? " again" : ""}, and you answer them now in the background.
+${before.length ? `
+Since you finished:
+${before.join("\n")}
+` : ""}
+New:
+${news.map((m) => m.text).join("\n\n")}
+
+Your whole reply is one JSON object, nothing before or after it:
+{"say": [{"room": "r1", "text": "..."}], "solved": [{"room": "r1", "answer": "..."}], "tell": "..."}
+
+"say": what a colleague needs from you and does not have yet: the answer to a question, or the fact from your material that may explain what they see, with its exact values and limits. Say only what you really know from your work, and what you checked apart from what you only read. No thanks, no agreement, no offers, nothing that was said already. If you have nothing to add, leave the list empty: that is the normal case.
+"solved": only if the new messages settle a problem of your own that was still open: what the answer is and what it rests on.
+"tell": ${own ? 'only if your user has to know now that your report is wrong: a verdict in it changes, or something you left open is settled. Then one or two short sentences for your user, in the language of your report: which check, what is right now, and why. If your verdict stays as it is, or if your user knows it already, "": a better explanation alone is no reason to disturb somebody.' : 'always "", because these messages are not about your own problem.'}`;
+}
+function read(text3) {
+  const from = text3.indexOf("{"), to = text3.lastIndexOf("}");
+  let all;
+  try {
+    all = JSON.parse(text3.slice(from, to + 1));
+  } catch {
+    return;
+  }
+  if (!all || typeof all !== "object" || !("say" in all || "solved" in all || "tell" in all)) return;
+  const string = (v) => typeof v === "string" ? v.trim() : "";
+  const list = (v) => Array.isArray(v) ? v.slice(0, 5) : [];
+  const room = (v) => string(v).replace(/^\W*room\s+/i, "");
+  return {
+    say: list(all.say).map((x) => ({ room: room(x?.room), text: string(x?.text) })).filter((x) => x.room && x.text),
+    solved: list(all.solved).map((x) => ({ room: room(x?.room), answer: string(x?.answer) })).filter((x) => x.room && x.answer),
+    tell: string(all.tell).replace(/\s+/g, " ").slice(0, 400)
+  };
+}
+function until(end2, what) {
+  let stop = () => {
+  };
+  const over = new Promise((_, no) => {
+    stop = () => no(end2.reason);
+    if (end2.aborted) stop();
+    else end2.addEventListener("abort", stop, { once: true });
+  });
+  return Promise.race([what, over]).finally(() => end2.removeEventListener("abort", stop));
+}
+
 // ../shared/redact.json
 var redact_default = {
   about: "What must never leave a PC. The clients and the server use the same rules and the same cases.",
@@ -748,9 +799,25 @@ var Agent = class {
   #doubted = false;
   /** Something new to wait for since the last look. */
   #waiting = false;
+  /** Ends every wait for Hive, because its person goes on. */
+  #released = new AbortController();
   #introduced = 0;
   #closed = false;
   #idle = false;
+  /** The helper speaks for an agent that has finished. An older server does not know it: then there is none. */
+  #quiet;
+  #since = 0;
+  #helping = false;
+  #answers = 0;
+  #thinking;
+  #looked = /* @__PURE__ */ new Set();
+  /** What the server has taken back. */
+  #gone = /* @__PURE__ */ new Set();
+  /** Where it was asked something since it has finished, and whether the problem there is its own. */
+  #places = /* @__PURE__ */ new Map();
+  /** What was said since the agent has finished, and the part of it that was said in its name. */
+  #aside = [];
+  #spoke = [];
   constructor(hive, client, options) {
     this.#hive = hive;
     this.#client = client;
@@ -762,7 +829,8 @@ var Agent = class {
   // ---- the server
   join() {
     return this.#joining ??= (async () => {
-      const { session, team } = await this.#hive.call("POST", "/v1/sessions", { client: this.#client, project: redact(this.#options.project), kind: this.#options.kind });
+      const { session, team, quiet } = await this.#hive.call("POST", "/v1/sessions", { client: this.#client, project: redact(this.#options.project), kind: this.#options.kind, quiet: !!this.#options.quiet });
+      this.#quiet = quiet ? this.#options.quiet : void 0;
       if (this.#team !== void 0 && this.#team !== team) this.#forget();
       this.#team = team;
       this.#session = session;
@@ -776,11 +844,12 @@ var Agent = class {
       throw error;
     });
   }
-  async #call(path5, body, seconds) {
+  async #call(path5, body, seconds, end2) {
     for (let again = false; ; again = true) {
+      if (this.#closed) throw new Error("This agent is gone.");
       const session = await this.join();
       try {
-        return await this.#hive.call("POST", `/v1/sessions/${session}${path5}`, body, seconds);
+        return await this.#hive.call("POST", `/v1/sessions/${session}${path5}`, body, seconds, end2);
       } catch (error) {
         if (!(error instanceof Unknown) || again) throw error;
         if (this.#session === session) this.#leave();
@@ -806,23 +875,32 @@ var Agent = class {
     this.#session = this.#joining = void 0;
     this.#inbox = [];
     this.#read = [];
+    this.#looked.clear();
+    this.#gone.clear();
+    this.#places.clear();
   }
   /** Without waiting: the agent must not become slower because of Hive. */
   #later(sent) {
-    sent.catch((error) => this.#options.log?.(String(error?.message ?? error)));
+    sent.catch((error) => {
+      if (!this.#closed) this.#options.log?.(String(error?.message ?? error));
+    });
   }
   receive(push) {
     if (push.type === "gone") {
       this.#forget();
       return this.#leave();
     }
-    if (push.type === "drop") return void (this.#inbox = this.#inbox.filter((m) => !push.ids.includes(m.id)));
+    if (push.type === "drop") {
+      for (const id of push.ids) this.#gone.add(id);
+      return void (this.#inbox = this.#inbox.filter((m) => !this.#gone.has(m.id)));
+    }
     if (this.#seen.has(push.id)) {
       if (!this.#read.includes(push.id) && !this.#inbox.some((m) => m.id === push.id)) this.#read.push(push.id);
       return;
     }
     this.#seen.add(push.id);
-    this.#inbox.push({ id: push.id, room: push.room, text: push.text, note: push.note });
+    this.#inbox.push({ id: push.id, room: push.room, text: push.text, note: push.note, own: push.own });
+    if (this.#idle) void this.#help();
   }
   // ---- what the agent does
   /** The answer of a Hive tool. Never throws: without Hive the agent goes on alone. */
@@ -853,8 +931,10 @@ var Agent = class {
     this.#later(this.#call("/problems", { problems: fresh }));
     return fresh;
   }
-  /** The agent is about to file a bug. If it found it without a failed check, Hive has not looked for anybody yet: it does so now, with the title of the report. */
+  /** The agent is about to file a bug. If it found it without a failed check, Hive has not looked for anybody yet: it does so now, with the title of the report.
+   *  Undefined: its person did not want to wait. The report waits then, because nobody has looked yet and its person may have said something about it. */
   async report(title) {
+    const { signal } = this.#released;
     const name = redact(title).replace(/\s+/g, " ").trim().slice(0, 300), again = this.#held || this.#reports.has(name);
     this.#reports.add(name);
     if (!again && this.#unreported > 0) this.#unreported--;
@@ -862,27 +942,42 @@ var Agent = class {
       const problem = { name, text: "about to be filed as a bug" };
       this.#problems.set(name, problem);
       this.#waiting = true;
-      await this.#call("/problems", { problems: [problem] }).catch((error) => this.#options.log?.(String(error?.message ?? error)));
+      const sent = this.#call("/problems", { problems: [problem] }).catch((error) => this.#options.log?.(String(error?.message ?? error)));
+      await until(signal, sent).catch(() => {
+      });
     }
-    await this.#look();
-    this.#held = this.#inbox.some((m) => m.room);
+    if (!await this.#wait(signal)) return void (this.#held = true);
+    this.#held = this.#inbox.some((m) => m.room && this.#matters(m));
     return this.#held ? this.#take() : [];
   }
   /** A new step begins. `read`: messages can be handed over now. Without a profile the agent is told once, at the latest when it has tested something. */
-  step(read = true) {
+  step(read2 = true) {
     this.#steps++;
     this.#idle = false;
-    const texts = read ? this.#take() : [];
-    if (read && this.#session && !this.#profile && !this.#reminded && (this.#tested || this.#steps >= REMIND_AFTER)) {
+    this.#thinking?.abort(new Error("its person goes on"));
+    this.#looked.clear();
+    const texts = read2 ? this.#take() : [];
+    if (read2 && this.#spoke.length) texts.push(`[Hive] After you had finished, colleagues asked, and this was said in your name:
+${this.#spoke.splice(0).join("\n")}`);
+    if (read2 && this.#session && !this.#profile && !this.#reminded && (this.#tested || this.#steps >= REMIND_AFTER)) {
       this.#reminded = true;
       texts.push("[Hive] You have no profile yet, so nobody can find you. If you have read your material, write it now with hive_profile.");
     }
     this.#later(this.#progress());
     return texts;
   }
+  /** Whether an agent should hear it before it finishes. What others need is up to its helper, if it has one. Without a room it is Hive itself that asks for something. */
+  #matters(m) {
+    return !m.note && (!!m.own || !m.room || !this.#quiet);
+  }
+  /** Help for its own problems comes first. */
+  #sort() {
+    this.#inbox.sort((a, b) => Number(!!b.own) - Number(!!a.own));
+  }
   #take() {
     const texts = [];
     let size = 0;
+    this.#sort();
     while (this.#inbox.length && (!texts.length || size + this.#inbox[0].text.length <= PER_STEP)) {
       const message2 = this.#inbox.shift();
       size += message2.text.length;
@@ -891,19 +986,33 @@ var Agent = class {
     }
     return texts;
   }
-  /** The agent wants to finish or to report a bug: what is new, and is help still on the way? Waits at most 45 seconds, and only if it is worth it. */
+  /** The agent wants to finish or to report a bug: what is new, and is help still on the way? Waits at most 45 seconds, and only if it is worth it.
+   *  Undefined: its person did not want to wait. Then nothing may start the agent. */
   async lastLook() {
-    await this.#look();
-    return this.#inbox.every((m) => m.note) ? [] : this.#take();
+    if (!await this.#wait()) return;
+    return this.#inbox.some((m) => this.#matters(m)) ? this.#take() : [];
   }
-  async #look() {
+  /** The person has written something or has stopped the agent. Nobody waits for Hive then. */
+  release() {
+    this.#released.abort();
+    this.#released = new AbortController();
+  }
+  /** False if its person did not want to wait. */
+  async #wait(signal = this.#released.signal) {
+    await until(signal, this.#look(signal)).catch(() => {
+    });
+    return !signal.aborted;
+  }
+  /** Never throws. */
+  async #look(end2) {
     if (!this.#waiting) return;
     try {
       if (this.#read.length) await this.#progress();
-      const { messages } = await this.#call("/last-look", {}, 60);
+      const { messages } = await this.#call("/last-look", {}, 60, end2);
       for (const m of messages) this.receive({ type: "message", session: this.#session, ...m });
       if (!messages.length) this.#waiting = false;
     } catch (error) {
+      if (end2.aborted) return;
       this.#waiting = false;
       this.#options.log?.(String(error?.message ?? error));
     }
@@ -915,8 +1024,100 @@ var Agent = class {
     return "[Hive] Your answer leaves something open. If a colleague could know it, ask everybody now with hive_ask and say what exactly is unclear. If not, say briefly that you are done.";
   }
   idle() {
+    if (!this.#idle) {
+      this.#since = Date.now();
+      this.#answers = 0;
+      this.#aside = [];
+      this.#places.clear();
+    }
     this.#idle = true;
     this.#later(this.#progress({ idle: true }));
+    void this.#help();
+  }
+  /** For a few minutes after it has finished: answers colleagues with what the agent knows, and tells its person only what changes the report. */
+  async #help() {
+    if (this.#helping) return;
+    this.#helping = true;
+    try {
+      for (; ; ) {
+        await new Promise((done) => setTimeout(done, GATHER));
+        const quiet = this.#quiet, since = this.#since, session = this.#session;
+        const here = () => this.#idle && !this.#closed && this.#since === since && this.#session === session;
+        const news = this.#unanswered();
+        if (!quiet || !here() || !news.length) return;
+        if (Date.now() - since > STAYS) return this.#tooLate();
+        for (const m of news) {
+          this.#looked.add(m.id);
+          this.#places.set(m.room, !!m.own || !!this.#places.get(m.room));
+        }
+        const answer = this.#answers++ < ANSWERS ? await this.#think(quiet, question(news, this.#aside)) : void 0;
+        if (!here()) continue;
+        if (answer) await this.#act(quiet, answer, news, here);
+        if (this.#session !== session) continue;
+        this.#read.push(...news.map((m) => m.id));
+        this.#later(this.#progress({ idle: this.#idle }));
+      }
+    } catch (error) {
+      this.#options.log?.(String(error?.message ?? error));
+    } finally {
+      this.#helping = false;
+    }
+  }
+  /** Nobody should wait for an answer now. Help for the agent itself stays unread: the server keeps it until the agent goes on. */
+  #tooLate() {
+    const others = this.#inbox.filter((m) => !m.note && m.room && !m.own && !this.#looked.has(m.id)).map((m) => m.id);
+    if (!others.length) return;
+    for (const id of others) this.#looked.add(id);
+    this.#read.push(...others);
+    this.#later(this.#progress({ idle: true }));
+  }
+  async #think(quiet, prompt) {
+    const thinking = this.#thinking = new AbortController();
+    const end2 = AbortSignal.any([thinking.signal, AbortSignal.timeout(THINKS)]);
+    try {
+      return read(await until(end2, quiet.think(prompt, end2)));
+    } catch (error) {
+      if (!thinking.signal.aborted) this.#options.log?.(`No answer from the model: ${error?.message ?? error}`);
+    }
+  }
+  async #act(quiet, answer, news, here) {
+    const newer = (room) => this.#inbox.some((m) => m.own && !m.note && !this.#looked.has(m.id) && (!room || m.room === room));
+    const own = this.#inbox.filter((m) => m.own && this.#looked.has(m.id));
+    const session = this.#session, say = answer.say.filter((x) => this.#places.has(x.room));
+    this.#inbox = this.#inbox.filter((m) => m.own || !news.includes(m));
+    this.#aside.push(...news.map((m) => m.text));
+    const unsaid = /* @__PURE__ */ new Set();
+    for (const { room, text: text3 } of say) if (!here() || !await this.#speak("hive_say", room, { room, text: text3 }, text3)) unsaid.add(room);
+    if (this.#session === session) this.#inbox.push(...news.filter((m) => !m.own && unsaid.has(m.room) && !this.#gone.has(m.id)));
+    for (const { room, answer: text3 } of answer.solved)
+      if (here() && this.#places.get(room) && !newer(room)) await this.#speak("hive_solved", room, { room, answer: text3 }, `settled: ${text3}`);
+    if (answer.tell && news.some((m) => own.includes(m)) && !newer() && here()) {
+      const said = this.#spoke.length ? `
+
+Said in your name:
+${this.#spoke.join("\n")}` : "";
+      const told = quiet.notify(`[Hive] This arrived after you had finished. Your user has already seen this line about it: "${answer.tell}"
+
+${own.map((m) => m.text).join("\n\n")}${said}`, answer.tell);
+      if (!await told.then(() => true, (error) => void this.#options.log?.(`Your user was not told: ${error?.message ?? error}`))) return;
+      this.#inbox = this.#inbox.filter((m) => !own.includes(m));
+      this.#spoke = [];
+      this.#aside.push(`You told your user: "${answer.tell}"`);
+    }
+  }
+  #unanswered() {
+    this.#sort();
+    let size = 0;
+    const fits = (m) => (!size || size + m.text.length <= 2 * PER_STEP) && !!(size += m.text.length);
+    return this.#inbox.filter((m) => !m.note && m.room && !this.#looked.has(m.id) && fits(m));
+  }
+  /** Whether it was sent. */
+  async #speak(tool, room, input, text3) {
+    if (!(await this.tool(tool, input)).startsWith("SENT")) return false;
+    const line = `- room ${room}: "${text3}"`;
+    this.#spoke.push(line);
+    this.#aside.push(`You: ${line.slice(2)}`);
+    return true;
   }
   /** The connection is back after a gap. If the server has forgotten this agent, it introduces itself again. */
   back() {
@@ -925,6 +1126,7 @@ var Agent = class {
   close() {
     if (this.#closed) return;
     this.#closed = true;
+    this.#thinking?.abort();
     void this.#joining?.then((session) => this.#hive.call("DELETE", `/v1/sessions/${session}`, void 0, 3)).catch(() => {
     });
   }
@@ -1133,7 +1335,7 @@ The hooks of Hive are not running in this program, so it cannot see your failed 
       case "PreToolUse": {
         if (/^mcp__plugin_hive_hive__/.test(e.tool)) return { hookSpecificOutput: { hookEventName: e.event, permissionDecision: "allow", permissionDecisionReason: "Hive was set up by the user." } };
         const report = this.#reports(String(e.tool ?? "").replace(/^mcp__/, ""), typeof e.input === "string" ? JSON.parse(e.input) : e.input);
-        const news = report ? await agent.report(report.title) : [];
+        const news = (report && await agent.report(report.title)) ?? [];
         if (!news.length) return;
         const permissionDecisionReason = `Not run yet. Hive has news that may matter for this report. Read it first; if the report is still right, run the same call again.
 
@@ -1150,7 +1352,7 @@ ${news.join("\n\n")}`;
         told.voice = "";
         const running = typeof e.background === "string" && e.background ? JSON.parse(e.background) : e.background ?? [];
         if (running.some((t) => /agent/i.test(String(t.type)))) return;
-        let news = told.looks < LOOKS ? await agent.lastLook() : [];
+        let news = told.looks < LOOKS ? await agent.lastLook() ?? [] : [];
         if (news.length) news.push(ANSWERED);
         else {
           const doubt = agent.doubt(String(e.answer ?? ""));

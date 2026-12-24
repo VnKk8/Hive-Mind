@@ -36,6 +36,8 @@ const HOUR: Duration = Duration::from_secs(3600);
 const DAY: Duration = Duration::from_secs(24 * 3600);
 const CASES: usize = 5000;
 const QUIET_ROOM: Duration = Duration::from_secs(2 * 3600);
+/// So long after an agent has finished, it still counts as there: its helper answers for it, and help still reaches it. Then its rooms close.
+pub const STAYS: Duration = Duration::from_secs(10 * 60);
 const OLD_TROUBLE: Duration = Duration::from_secs(8 * 3600);
 const SEARCH_AGAIN: Duration = Duration::from_secs(10 * 60);
 /// Whoever has waited for its person this long is resting: nobody brings it into a room, and Live does not show it.
@@ -64,6 +66,8 @@ struct Open {
     question: bool,
     solved: bool,
     since: Instant,
+    /// Its agent knows that nobody was found.
+    nobody: bool,
     /// Everything of one agent with the same topic is one problem and belongs in one room. It is the key of the first one,
     /// or the room of a colleague that a question is about.
     topic: String,
@@ -87,6 +91,9 @@ pub struct Message {
     /// Changes no answer, so it wakes nobody who is done.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub note: bool,
+    /// About a problem of the reader. Everything else in a room is about somebody else's.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub own: bool,
     #[serde(skip)]
     from: BTreeSet<String>,
 }
@@ -125,15 +132,21 @@ pub struct Session {
     streamed: bool,
     /// Since when it has finished its work and waits for its person. Never woken.
     idle: Option<Instant>,
+    /// Its program can answer from what the agent knows without touching its session: the questions of others never reach the agent itself.
+    quiet: bool,
     steps: u64,
     profile: Option<Profile>,
     troubles: Vec<Open>,
     rooms: HashMap<String, String>,
     inbox: Vec<Message>,
+    /// The last messages that were taken back. Its program may have been out of reach then.
+    dropped: VecDeque<u64>,
     /// Searches still running for it.
     pub searching: u32,
     /// Last looks it is waiting in. Meanwhile it says nothing.
     looking: u32,
+    /// Since when it is not around, so that nobody has looked for it.
+    paused: Option<Since>,
     posts: VecDeque<Instant>,
     searches: VecDeque<Instant>,
     news: VecDeque<Instant>,
@@ -141,6 +154,8 @@ pub struct Session {
     added: Vec<String>,
     /// Has started on something else since anybody looked who does the same.
     new_work: bool,
+    /// When it last wrote down something new.
+    learned_at: Instant,
     keys: u32,
     contact: Instant,
     lost: Option<Instant>,
@@ -154,10 +169,76 @@ impl Session {
         self.idle.is_some_and(|since| now.duration_since(since) > LONG_IDLE)
     }
 
+    /// Still at work, or finished only a few minutes ago.
+    fn around(&self, now: Instant) -> bool {
+        !self.idle.is_some_and(|since| now.duration_since(since) > STAYS) && (self.online || now.saturating_duration_since(self.last()) <= STAYS)
+    }
+
+    /// Has to be called before a sign of life changes what tells it.
+    fn note_pause(&mut self, now: Instant) {
+        if !self.around(now) || !self.online {
+            let seen = if self.online { now } else { self.last() };
+            let left = self.idle.map_or(seen, |t| seen.min(t + STAYS));
+            self.paused.get_or_insert((left, SystemTime::now() - (now - left)));
+        }
+    }
+
+    /// Somebody who asks it something now can expect an answer.
+    fn could_answer(&self, now: Instant) -> bool {
+        self.online && if self.quiet { self.around(now) } else { self.idle.is_none() }
+    }
+
+    /// For how many more minutes it answers its colleagues, although it has finished.
+    fn helps(&self, now: Instant) -> Option<u64> {
+        let since = self.idle.filter(|_| self.quiet && self.could_answer(now))?;
+        Some((STAYS - now.saturating_duration_since(since)).as_secs().div_ceil(60).max(1))
+    }
+
     /// The last sign of life.
     fn last(&self) -> Instant {
         self.lost.map_or(self.contact, |t| t.max(self.contact))
     }
+}
+
+/// What an agent has said here. What it settled or asked is about its own case.
+fn words_of<'a>(room: &'a Room, id: &'a str) -> impl Iterator<Item = &'a Post> {
+    room.posts.iter().filter(move |p| p.from == id && !p.settled && !p.question)
+}
+
+/// It has said something about its line. Whoever has only asked back has not.
+fn has_told(room: &Room, id: &str) -> bool {
+    words_of(room, id).any(|p| !only_asks(&p.text))
+}
+
+/// What a room is about, in a few words.
+fn subject(room: &Room) -> String {
+    room.check.clone().unwrap_or_else(|| room.text.chars().take(100).collect())
+}
+
+/// How a sentence ends with this word. The question mark inside a link does not end one.
+fn end(word: &str) -> Option<char> {
+    word.trim_end_matches(|c: char| !c.is_alphanumeric() && !ENDS.contains(&c)).chars().last().filter(|c| ENDS.contains(c))
+}
+const ENDS: [char; 5] = ['.', '!', '?', '\u{ff1f}', '\u{3002}'];
+
+/// Something in it is a question.
+fn asks(text: &str) -> bool {
+    text.contains('\u{ff1f}') || text.split_whitespace().any(|w| end(w) == Some('?'))
+}
+
+/// Nothing in it but a question, and perhaps a word or two like "Sure."
+fn only_asks(text: &str) -> bool {
+    let mut words = 0;
+    for w in text.split_whitespace() {
+        words += 1;
+        match end(w) {
+            Some('?' | '\u{ff1f}') => words = 0,
+            Some(_) if words > 3 => return false,
+            Some(_) => words = 0,
+            None => {}
+        }
+    }
+    asks(text) && words <= 3
 }
 
 /// Drops what is older than `within` and says whether there is room for one more.
@@ -181,7 +262,7 @@ enum Source {
     Known(u64),
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Post {
     from: String,
     /// With its line breaks, because only people read it here.
@@ -189,6 +270,33 @@ struct Post {
     at: SystemTime,
     settled: bool,
     question: bool,
+    /// Said for the agent after it had finished, so its person has not seen it.
+    after: bool,
+    /// Said in another room, and about this problem there.
+    about: Option<String>,
+    /// Only these have heard it, because the room rested or it was said in another one.
+    only: Option<Vec<String>>,
+}
+
+/// What somebody says in a room.
+#[derive(Clone, Copy, PartialEq)]
+enum Say {
+    Words,
+    /// With hive_ask, also without a question mark.
+    Question,
+    Settled,
+}
+
+/// The same moment on both clocks.
+pub type Since = (Instant, SystemTime);
+
+/// What to look for when an agent goes on after a rest.
+#[derive(Debug, Default)]
+pub struct Return {
+    /// Problems without help: against everybody.
+    pub open: Vec<String>,
+    /// Problems whose rooms go on: only against what has come since.
+    pub news: Option<(Vec<String>, Since)>,
 }
 
 #[derive(Debug)]
@@ -202,13 +310,21 @@ struct Room {
     posts: Vec<Post>,
     /// Only possible links, which nobody but the asker has seen. Whoever wrote them comes in when the asker says something.
     maybe: Vec<Line>,
-    /// Steps of a member when it first read something from here.
+    /// Steps of a member when it had read what it was asked here.
     read_at: HashMap<String, u64>,
+    /// Who has spoken since the last question.
+    answered: BTreeSet<String>,
+    /// Their line is on the table here, and they were asked about it in another room already. What they say about it there counts here too.
+    /// They come in as soon as an asker says something.
+    on_call: BTreeSet<String>,
     /// Every team whose words everybody in the room can read. Only somebody who may meet all of them comes in.
     teams: BTreeSet<String>,
     opened: SystemTime,
     active: Instant,
     closed: bool,
+    /// Closed, but a problem here is still open: everybody who needs it has paused, or nobody has spoken for long. It keeps the
+    /// problem and goes on when somebody needs it again. These were asked something here and had not read it yet.
+    rest: Option<BTreeSet<String>>,
     solved: bool,
     /// These askers were reminded to say what the answer was.
     reminded: BTreeSet<String>,
@@ -488,18 +604,22 @@ impl Swarm {
                 ended: false,
                 streamed: false,
                 idle: None,
+                quiet: false,
                 steps: 0,
                 profile: None,
                 troubles: vec![],
                 rooms: HashMap::new(),
                 inbox: vec![],
+                dropped: VecDeque::new(),
                 searching: 0,
                 posts: VecDeque::new(),
                 searches: VecDeque::new(),
                 news: VecDeque::new(),
                 added: vec![],
                 new_work: false,
+                learned_at: now,
                 looking: 0,
+                paused: None,
                 keys: 0,
                 contact: now,
                 lost: None,
@@ -529,6 +649,7 @@ impl Swarm {
         for r in &mut self.rooms {
             r.members.retain(|m| m != id);
             r.askers.retain(|m| m != id);
+            r.on_call.remove(id);
             r.maybe.retain(|l| l.from != Source::Session(id.into()))
         }
     }
@@ -538,6 +659,7 @@ impl Swarm {
         let mut back = vec![];
         for (id, s) in self.sessions.iter_mut().filter(|(_, s)| !s.ended && s.person == person && s.client == client) {
             if yes {
+                s.note_pause(now);
                 (s.lost, s.streamed) = (None, true);
                 back.push(id.clone())
             } else {
@@ -551,6 +673,7 @@ impl Swarm {
     /// A sign of life. True if the session was away until now.
     pub fn here(&mut self, id: &str, now: Instant) -> bool {
         let Some(s) = self.sessions.get_mut(id).filter(|s| !s.ended) else { return false };
+        s.note_pause(now);
         s.contact = now;
         !std::mem::replace(&mut s.online, true)
     }
@@ -566,29 +689,108 @@ impl Swarm {
     }
 
     /// Open problems without a room. While an agent was away, nobody looked for it.
-    pub fn alone(&self, id: &str) -> Vec<String> {
+    fn alone(&self, id: &str) -> Vec<String> {
         let Some(s) = self.sessions.get(id) else { return vec![] };
         s.troubles.iter().filter(|t| !t.solved && !self.has_room(id, &t.key)).map(|t| t.key.clone()).collect()
     }
 
-    pub fn without_help(&self, id: &str) -> Vec<String> {
+    fn without_help(&self, id: &str) -> Vec<String> {
         let Some(s) = self.sessions.get(id) else { return vec![] };
         s.troubles.iter().filter(|t| !t.solved && !self.has_help(id, &t.key)).map(|t| t.key.clone()).collect()
     }
 
-    pub fn is_resting(&self, id: &str, now: Instant) -> bool {
-        self.sessions.get(id).is_some_and(|s| s.resting(now))
+    /// Its connection is back. If it has finished long ago, nothing starts before it goes on.
+    pub fn is_back(&mut self, me: &str, now: Instant) -> Return {
+        if self.sessions.get(me).is_none_or(|s| s.idle.is_some_and(|t| now.saturating_duration_since(t) > STAYS)) {
+            return Return::default();
+        }
+        self.wake(me, now);
+        self.left_to_search(me, self.alone(me))
+    }
+
+    /// It goes on after a pause. Nobody was brought to it meanwhile.
+    pub fn goes_on_again(&mut self, me: &str, now: Instant) -> Return {
+        self.wake(me, now);
+        self.left_to_search(me, self.without_help(me))
+    }
+
+    fn left_to_search(&mut self, me: &str, open: Vec<String>) -> Return {
+        let Some(s) = self.sessions.get_mut(me) else { return Return::default() };
+        let since = s.paused.take();
+        let others: Vec<String> = s.troubles.iter().filter(|t| !t.solved && !open.contains(&t.key)).map(|t| t.key.clone()).collect();
+        Return { open, news: since.filter(|_| !others.is_empty()).map(|since| (others, since)) }
+    }
+
+    /// The search for what has come during its pause did not work. The next time it looks for that too.
+    pub fn still_to_search(&mut self, me: &str, since: Since) {
+        if let Some(s) = self.sessions.get_mut(me) {
+            s.paused = Some(s.paused.map_or(since, |p| p.min(since)))
+        }
+    }
+
+    /// Its rooms go on where they were.
+    fn wake(&mut self, me: &str, now: Instant) {
+        for r in 0..self.rooms.len() {
+            if self.needs(me, &self.rooms[r]) {
+                self.go_on_in(r, now)
+            }
+        }
+        self.reach_out()
+    }
+
+    /// A room that rests opens again. Whoever had not read what it was asked is on call: `reach_out` asks it, unless it is asked elsewhere.
+    fn go_on_in(&mut self, r: usize, now: Instant) {
+        let Some(unread) = self.rooms[r].rest.take() else { return };
+        (self.rooms[r].closed, self.rooms[r].active) = (false, now);
+        self.note("room opened", Some(r), self.rooms[r].teams.iter().cloned().collect());
+        for m in unread {
+            if !has_told(&self.rooms[r], &m) {
+                self.rooms[r].members.retain(|x| *x != m);
+                self.rooms[r].on_call.insert(m);
+            } else if self.rooms[r].members.contains(&m) {
+                self.invite(&m, r)
+            }
+        }
+    }
+
+    /// Open, or it can be opened again.
+    fn lives(&self, r: usize) -> bool {
+        !self.rooms[r].closed || self.rooms[r].rest.is_some()
+    }
+
+    /// Whoever still needs this room.
+    fn needing(&self, r: usize) -> Vec<String> {
+        self.rooms[r].askers.iter().filter(|a| self.needs(a, &self.rooms[r])).cloned().collect()
+    }
+
+    /// Its program can answer for it without a step of the agent.
+    pub fn answers_quietly(&mut self, id: &str) {
+        if let Some(s) = self.sessions.get_mut(id) {
+            s.quiet = true
+        }
+    }
+
+    pub fn is_around(&self, id: &str, now: Instant) -> bool {
+        self.sessions.get(id).is_some_and(|s| s.around(now))
+    }
+
+    pub fn could_answer(&self, id: &str, now: Instant) -> bool {
+        self.sessions.get(id).is_some_and(|s| s.could_answer(now))
     }
 
     pub fn progress(&mut self, id: &str, steps: u64, idle: bool, read: &[u64], now: Instant) {
         let Some(s) = self.sessions.get_mut(id) else { return };
-        // Said again after a gap in the connection: that is not new.
-        s.idle = idle.then(|| s.idle.filter(|_| steps <= s.steps).unwrap_or(now));
+        s.note_pause(now);
+        // Said again after a gap in the connection: that is not new. And what was overtaken on the way is over.
+        if steps >= s.steps {
+            s.idle = idle.then(|| s.idle.filter(|_| steps == s.steps).unwrap_or(now))
+        }
         (s.steps, s.contact) = (s.steps.max(steps), now);
         let (done, left): (Vec<_>, Vec<_>) = std::mem::take(&mut s.inbox).into_iter().partition(|m| read.contains(&m.id));
+        let more: BTreeSet<String> = left.iter().filter(|m| !m.note).filter_map(|m| m.room.clone()).collect();
         s.inbox = left;
         let at = s.steps;
-        for room in done.into_iter().filter_map(|m| m.room) {
+        for room in done.into_iter().filter_map(|m| m.room).filter(|r| !more.contains(r)) {
             if let Some(r) = self.rooms.iter_mut().find(|r| r.id == room) {
                 r.read_at.entry(id.into()).or_insert(at);
             }
@@ -599,12 +801,16 @@ impl Swarm {
         self.sessions.get(id).map(|s| s.inbox.clone()).unwrap_or_default()
     }
 
+    /// For a program whose connection is new: what is unread, and what is over.
     pub fn unread_of(&self, person: &str, client: &str) -> Vec<Push> {
-        self.sessions
-            .iter()
-            .filter(|(_, s)| s.person == person && s.client == client)
-            .flat_map(|(id, s)| s.inbox.iter().map(|m| Push::Message { session: id.clone(), message: m.clone() }))
-            .collect()
+        let mut all = vec![];
+        for (id, s) in self.sessions.iter().filter(|(_, s)| s.person == person && s.client == client) {
+            if !s.dropped.is_empty() {
+                all.push(Push::Drop { session: id.clone(), ids: s.dropped.iter().copied().collect() })
+            }
+            all.extend(s.inbox.iter().map(|m| Push::Message { session: id.clone(), message: m.clone() }))
+        }
+        all
     }
 
     pub fn find(&self, person: &str, client: &str) -> Option<String> {
@@ -655,6 +861,9 @@ impl Swarm {
         let old = s.profile.take().unwrap_or_default();
         let added = learned.iter().filter(|l| !old.learned.contains(l)).cloned().collect();
         s.new_work |= !working_on.is_empty() && working_on != old.working_on;
+        if learned.iter().any(|l| !old.learned.contains(l)) {
+            s.learned_at = Instant::now()
+        }
         s.profile = Some(Profile { working_on: if working_on.is_empty() { s.project.clone() } else { working_on }, learned });
         // Closed sessions of the same person do not need to say the same again, least of all to this one.
         let (person, now) = (s.person.clone(), s.profile.clone().unwrap_or_default().learned);
@@ -739,7 +948,7 @@ impl Swarm {
             s.searches.push_back(now);
             s.keys += 1;
             let key = format!("p{}", s.keys);
-            s.troubles.push(Open { key: key.clone(), name, text, question: false, solved: false, since: now, topic: key.clone() });
+            s.troubles.push(Open { key: key.clone(), name, text, question: false, solved: false, since: now, nobody: false, topic: key.clone() });
             opened.push(key.clone());
             fresh.push(key);
         }
@@ -765,7 +974,7 @@ impl Swarm {
         let s = self.sessions.get_mut(id).ok_or("NOT SENT: unknown session.")?;
         s.keys += 1;
         let key = format!("p{}", s.keys);
-        s.troubles.push(Open { key: key.clone(), name: "question".into(), text, question: true, solved: false, since: now, topic: key.clone() });
+        s.troubles.push(Open { key: key.clone(), name: "question".into(), text, question: true, solved: false, since: now, nobody: false, topic: key.clone() });
         let team = s.team.clone();
         self.open_case(id, &key, true, now);
         self.note("question", None, vec![team]);
@@ -800,7 +1009,7 @@ impl Swarm {
     }
 
     fn may_read(&self, team: &str, a: &Answer) -> bool {
-        if a.own { a.team == team } else { self.may_all(team, &a.teams) }
+        (!a.own || a.team == team) && self.may_all(team, &a.teams)
     }
 
     /// Everybody an agent may meet, and the answers it may see. Those that the knowledge base has just shown are left out: it knows best what became of them.
@@ -820,6 +1029,27 @@ impl Swarm {
                 stuck: vec![],
             });
         }
+        cards
+    }
+
+    /// The same, but only those with something that has come since, and of the entries only those that none of these problems has on the table.
+    pub fn new_cards(&self, me: &str, keys: &[String], shown: &[u64], since: Since) -> Vec<Card> {
+        let tables: Vec<&Room> = keys.iter().filter_map(|k| self.room_of(me, k)).map(|r| &self.rooms[r]).collect();
+        let known = |id: &u64| tables.iter().any(|r| r.lines.iter().chain(&r.maybe).any(|l| l.from == Source::Known(*id)));
+        let entries: Vec<u64> = shown.iter().filter(|id| !known(id)).copied().collect();
+        let answers: HashSet<&str> = self.memory.iter().filter(|a| a.at > since.1).map(|a| a.text.as_str()).collect();
+        let mut cards = self.cards(me, shown);
+        cards.retain_mut(|c| match self.sessions.get(&c.id) {
+            Some(s) => {
+                c.stuck.retain(|t| self.trouble(&c.id, &t.key).is_some_and(|t| t.since > since.0));
+                s.learned_at > since.0 || !c.stuck.is_empty()
+            }
+            None => {
+                c.learned.retain(|l| answers.contains(l.as_str()));
+                !c.learned.is_empty()
+            }
+        });
+        cards.extend(self.known_cards(&entries));
         cards
     }
 
@@ -915,7 +1145,7 @@ impl Swarm {
 
     /// Those of them that still need help.
     pub fn take_missed(&mut self, now: Instant) -> Vec<(String, Vec<String>)> {
-        let here = |s: &Session| s.online && !s.resting(now);
+        let here = |s: &Session| s.online && s.around(now);
         let open = |id: &str, key: &str| self.trouble(id, key).is_some_and(|t| !t.solved) && !self.has_help(id, key);
         let all = self.missed.iter().filter(|(id, _)| self.sessions.get(*id).is_some_and(here));
         let all: Vec<_> =
@@ -952,7 +1182,7 @@ impl Swarm {
         let Some(s) = self.sessions.get(me) else { return vec![] };
         self.sessions
             .iter()
-            .filter(|(id, o)| *id != me && o.online && !o.resting(now) && self.may(&s.team, &o.team))
+            .filter(|(id, o)| *id != me && o.online && o.around(now) && self.may(&s.team, &o.team))
             .filter_map(|(id, o)| self.asker(id, &o.troubles.iter().map(|t| t.key.clone()).collect::<Vec<_>>()))
             .collect()
     }
@@ -976,7 +1206,7 @@ impl Swarm {
         let to = match self.trouble(me, other) {
             Some(t) if !t.solved => t.topic.clone(),
             Some(_) => return,
-            None => match self.open_room(other) {
+            None => match self.living_room(other) {
                 Some(r) => self.rooms[r].id.clone(),
                 None => return,
             },
@@ -991,13 +1221,14 @@ impl Swarm {
         }
         self.cases.retain(|c| c.session != me || c.key != from);
         if let Some(r) = self.home(me, key) {
+            self.go_on_in(r, now);
             self.ask_there(me, key, r, now)
         }
     }
 
     /// The question of a helper gets a room without the one it helps, so from now on it is a problem of its own.
     fn stands_alone(&mut self, me: &str, key: &str, now: Instant) {
-        if self.trouble(me, key).is_none_or(|t| self.open_room(&t.topic).is_none()) {
+        if self.trouble(me, key).is_none_or(|t| self.living_room(&t.topic).is_none()) {
             return;
         }
         let troubles = &mut self.sessions.get_mut(me).expect("checked").troubles;
@@ -1015,16 +1246,16 @@ impl Swarm {
         }
         at
     }
-    fn open_room(&self, id: &str) -> Option<usize> {
-        self.last_of(id).filter(|r| !self.rooms[*r].closed)
+    fn living_room(&self, id: &str) -> Option<usize> {
+        self.last_of(id).filter(|r| self.lives(*r))
     }
 
-    /// The open room of a problem: its own, or that of something else on the same topic.
+    /// The room of a problem: its own, or that of something else on the same topic. It may rest.
     fn home(&self, me: &str, key: &str) -> Option<usize> {
         let s = self.sessions.get(me)?;
         let topic = &self.trouble(me, key)?.topic;
         let same = s.troubles.iter().filter(|t| !t.solved && t.topic == *topic).filter_map(|t| s.rooms.get(&t.key));
-        s.rooms.get(key).into_iter().chain([topic]).chain(same).find_map(|id| self.open_room(id))
+        s.rooms.get(key).into_iter().chain([topic]).chain(same).find_map(|id| self.living_room(id))
     }
 
     /// Whether everybody behind this line may be in that room.
@@ -1052,7 +1283,7 @@ impl Swarm {
 
     /// Waits for words in this room: it is stuck on the problem, or helps and asked something about it.
     fn listens(&self, id: &str, room: &Room) -> bool {
-        room.askers.iter().any(|a| a == id) || self.sessions.get(id).is_some_and(|s| s.troubles.iter().any(|t| !t.solved && t.topic == room.id))
+        self.needs(id, room) || self.sessions.get(id).is_some_and(|s| s.troubles.iter().any(|t| !t.solved && t.topic == room.id))
     }
 
     /// Says a question in a room that was opened for something else, unless it was said there already.
@@ -1063,8 +1294,7 @@ impl Swarm {
             return;
         }
         let id = room.id.clone();
-        if self.post(me, r, &t.text, false, now).is_ok() {
-            self.rooms[r].posts.last_mut().expect("just said").question = true;
+        if self.post(me, r, &t.text, Say::Question, now).is_ok() {
             self.mention(me, Some(id.clone()), format!("[Hive] Your question belongs to room {id}, so it was asked there."))
         }
     }
@@ -1074,7 +1304,7 @@ impl Swarm {
         for key in keys {
             if !self.has_room(me, key)
                 && let Some(question) = self.trouble(me, key).filter(|t| !t.solved).map(|t| t.question)
-                && let Some(r) = self.home(me, key).filter(|r| !question || self.rooms[*r].members.len() > 1)
+                && let Some(r) = self.home(me, key).filter(|r| !self.rooms[*r].closed && (!question || self.rooms[*r].members.len() > 1))
             {
                 self.move_in(me, key, r)
             }
@@ -1094,19 +1324,21 @@ impl Swarm {
 
     fn send(&mut self, to: &str, room: Option<String>, text: String, note: bool, from: impl IntoIterator<Item = String>) {
         let id = self.next();
+        let own = room.as_deref().and_then(|r| self.at(r)).is_some_and(|r| self.listens(to, &self.rooms[r]));
         // Whoever is only away finds it on return.
         let Some(s) = self.sessions.get_mut(to).filter(|s| !s.ended) else { return };
-        let message = Message { id, room, text, note, from: from.into_iter().collect() };
+        let message = Message { id, room, text, note, own, from: from.into_iter().collect() };
         s.inbox.push(message.clone());
         if s.inbox.len() > INBOX {
-            s.inbox.remove(0);
+            let least = s.inbox.iter().position(|m| !m.own).unwrap_or(0);
+            s.inbox.remove(least);
         }
         self.out.push((s.person.clone(), s.client.clone(), Push::Message { session: to.into(), message }));
     }
 
     fn label(&self, id: &str) -> String {
         self.sessions.get(id).map_or("an agent".into(), |s| {
-            format!("an agent of the {} ({}{})", team(&s.team), s.project, if s.online && s.idle.is_none() { "" } else { ", away right now" })
+            format!("an agent of the {} ({}{})", team(&s.team), s.project, if s.could_answer(Instant::now()) { "" } else { ", away right now" })
         })
     }
     fn others(&self, me: &str, r: usize) -> String {
@@ -1199,10 +1431,13 @@ impl Swarm {
             posts: vec![],
             maybe: vec![],
             read_at: HashMap::new(),
+            answered: BTreeSet::new(),
+            on_call: BTreeSet::new(),
             teams: BTreeSet::new(),
             opened: SystemTime::now(),
             active: now,
             closed: false,
+            rest: None,
             solved: false,
             reminded: BTreeSet::new(),
             own: false,
@@ -1231,7 +1466,7 @@ impl Swarm {
         // Both looks can name the same one.
         let mut named = HashSet::new();
         lines.retain(|l| named.insert((l.from.clone(), l.text.clone())));
-        let own_room = self.room_of(me, key).filter(|r| !self.rooms[*r].closed);
+        let own_room = self.room_of(me, key).filter(|r| self.lives(*r));
         let mut hint = own_room.or_else(|| self.home(me, key));
         if let Some(r) = hint {
             lines.retain(|l| !self.is_there(r, l));
@@ -1251,6 +1486,8 @@ impl Swarm {
         }
         let own = lines.iter().any(|l| self.limited(l));
         if let Some(r) = hint {
+            self.go_on_in(r, now);
+            self.reach_out();
             self.rooms[r].own |= own;
             let (id, list, teams) = (self.rooms[r].id.clone(), self.list(&lines, me), lines.iter().flat_map(|l| self.teams_of(l)).collect::<BTreeSet<_>>());
             self.rooms[r].maybe.extend(lines);
@@ -1294,12 +1531,14 @@ impl Swarm {
     }
 
     pub fn nobody(&mut self, me: &str, keys: &[String]) {
-        let left: Vec<Open> = keys.iter().filter(|k| !self.has_room(me, k)).filter_map(|k| self.trouble(me, k)).filter(|t| !t.solved).cloned().collect();
+        let open = keys.iter().filter(|k| !self.has_room(me, k)).filter_map(|k| self.trouble(me, k)).filter(|t| !t.solved && !t.nobody);
+        let left: Vec<Open> = open.cloned().collect();
         let names: Vec<_> = left.iter().filter(|t| !t.question).map(|t| t.name.clone()).collect();
         for t in &left {
             if let Some(c) = self.case(me, &t.key) {
                 c.nobody = true
             }
+            self.sessions.get_mut(me).expect("there").troubles.iter_mut().filter(|x| x.key == t.key).for_each(|x| x.nobody = true)
         }
         if left.iter().any(|t| t.question) {
             self.mention(me, None, "[Hive] Nobody online seems to know about your question yet.".into())
@@ -1328,7 +1567,7 @@ impl Swarm {
             return;
         }
         let knows: Vec<Line> = hits.iter().filter(|h| h.kind == Kind::Knows).filter_map(|h| self.line(h)).collect();
-        let open = |s: &Self, r: usize| !s.rooms[r].closed && s.may_all(&my_team, &s.rooms[r].teams);
+        let may_enter = |s: &Self, r: usize| s.may_all(&my_team, &s.rooms[r].teams);
         // For the dashboard: whose knowledge this is, or who has the same problem.
         let kept: Vec<u64> = knows.iter().filter_map(|l| if let Source::Memory(id) = l.from { Some(id) } else { None }).collect();
         let mut by: BTreeSet<String> =
@@ -1353,7 +1592,7 @@ impl Swarm {
             self.found(&id, &k, &BTreeSet::from([my_team.clone()]), false, now)
         }
 
-        let mut room = self.room_of(me, key).filter(|r| !self.rooms[*r].closed);
+        let mut room = self.room_of(me, key).filter(|r| self.lives(*r));
         if room.is_none() {
             room = self.home(me, key)
         }
@@ -1386,38 +1625,39 @@ impl Swarm {
                     Kind::Stuck(k) => self.home(&h.card, k),
                     Kind::Knows => None,
                 })
-                .find(|r| open(self, *r));
+                .find(|r| may_enter(self, *r));
         }
-        // One room per topic: if what was found is already on the table in an open room of mine, go on there.
+        // One room per topic: if what was found is already on the table in a room of mine, go on there.
         if room.is_none() {
             let knows: Vec<Line> = hits.iter().filter(|h| h.kind == Kind::Knows).filter_map(|h| self.line(h)).collect();
             let there = (0..self.rooms.len()).find(|r| {
                 let x = &self.rooms[*r];
-                !x.closed
+                self.lives(*r)
                     && x.askers.iter().any(|a| a == me)
                     && (x.members.len() > 1 || !trouble.question)
                     && knows.len() == hits.len()
                     && knows.iter().all(|l| x.lines.iter().any(|y| y.from == l.from && y.text == l.text))
             });
             if let Some(r) = there {
+                self.go_on_in(r, now);
+                self.reach_out();
                 self.move_in(me, key, r);
                 return self.ask_there(me, key, r, now);
             }
         }
-        let mut r = room.unwrap_or_else(|| {
-            let r = self.problem_room(me, &trouble, now);
-            self.rooms[r].teams.insert(my_team.clone());
-            r
-        });
-        // Two rooms that turn out to be about the same thing become one, the older.
+        let mut r = room.unwrap_or_else(|| self.problem_room(me, &trouble, now));
+        self.go_on_in(r, now);
+        // Two rooms that turn out to be about the same thing become one, the older. Everybody in them has to be allowed to meet this one too.
+        self.rooms[r].teams.insert(my_team.clone());
         let mut merged = vec![];
         let mut said: Vec<(Vec<String>, String)> = vec![];
         for h in &hits {
             let Kind::Stuck(k) = &h.kind else { continue };
-            let Some(other) = self.room_of(&h.card, k).filter(|o| *o != r && !self.rooms[*o].closed) else { continue };
+            let Some(other) = self.room_of(&h.card, k).filter(|o| *o != r && self.lives(*o)) else { continue };
             if !self.rooms[other].teams.iter().all(|t| self.may_all(t, &self.rooms[r].teams)) {
                 continue;
             }
+            self.go_on_in(other, now);
             let (keep, gone) = (r.min(other), r.max(other));
             let (old, new) = (self.rooms[gone].id.clone(), self.rooms[keep].id.clone());
             for s in self.sessions.values_mut() {
@@ -1427,13 +1667,24 @@ impl Swarm {
                     }
                 }
             }
-            let posts = std::mem::take(&mut self.rooms[gone].posts);
+            let mut posts = std::mem::take(&mut self.rooms[gone].posts);
+            let there = self.rooms[gone].members.clone();
+            posts.retain(|p| match self.rooms[keep].posts.iter_mut().find(|x| x.from == p.from && x.text == p.text) {
+                Some(same) => {
+                    if let Some(only) = &mut same.only {
+                        only.extend(p.only.clone().unwrap_or_else(|| there.clone()))
+                    }
+                    false
+                }
+                None => true,
+            });
             if !posts.is_empty() {
                 said.push((self.rooms[gone].members.clone(), self.said(&posts)))
             }
             self.rooms[keep].posts.extend(posts);
-            let teams = self.rooms[gone].teams.clone();
+            let (teams, on_call) = (self.rooms[gone].teams.clone(), std::mem::take(&mut self.rooms[gone].on_call));
             self.rooms[keep].teams.extend(teams);
+            self.rooms[keep].on_call.extend(on_call);
             self.rooms[keep].own |= self.rooms[gone].own;
             (self.rooms[gone].closed, self.rooms[gone].merged) = (true, Some(new));
             merged.push(gone);
@@ -1442,6 +1693,7 @@ impl Swarm {
         let before = self.rooms[r].members.clone();
         let asked = self.rooms[r].askers.clone();
         let mut fresh: Vec<Line> = vec![];
+        let mut handed: Vec<(String, Vec<Post>)> = vec![];
         self.move_in(me, key, r);
         for gone in merged {
             let (members, askers, lines) = (self.rooms[gone].members.clone(), self.rooms[gone].askers.clone(), self.rooms[gone].lines.clone());
@@ -1469,10 +1721,16 @@ impl Swarm {
                     if !teams.iter().all(|t| self.may_all(t, &self.rooms[r].teams)) {
                         continue;
                     }
-                    if let Source::Session(id) = &l.from
-                        && !self.join(r, id, false)
-                    {
-                        continue;
+                    if let Source::Session(id) = &l.from {
+                        // Whoever asks something wants an answer to exactly that.
+                        match self.told_in(id, &l.text, r).filter(|_| !trouble.question) {
+                            Some(there) => {
+                                self.rooms[r].on_call.insert(id.clone());
+                                handed.push((id.clone(), self.pass_on(id, there, r)))
+                            }
+                            None if !self.join(r, id, false) => continue,
+                            None => {}
+                        }
                     }
                     self.rooms[r].teams.extend(teams);
                     self.rooms[r].own |= self.limited(&l);
@@ -1483,6 +1741,10 @@ impl Swarm {
         self.rooms[r].active = now;
         self.note(if before.is_empty() { "room opened" } else { "room grew" }, Some(r), self.rooms[r].teams.iter().cloned().collect());
         self.welcome(r, &before, &asked, &fresh);
+        // The others have read it in their welcome.
+        for (who, words) in handed {
+            self.hand_over(&who, r, &words, &asked)
+        }
         let (id, teams) = (self.rooms[r].id.clone(), self.rooms[r].teams.clone());
         for (heard, text) in said {
             for m in before.iter().filter(|m| !heard.contains(m)) {
@@ -1500,13 +1762,114 @@ impl Swarm {
                 self.ask_there(me, &k, r, now)
             }
         }
+        self.reach_out()
+    }
+
+    /// Open rooms in which it was asked about this line, and what it says there may be heard in room `r`. The latest one first.
+    fn asked_about<'a>(&'a self, id: &'a str, line: &'a str, r: usize) -> impl Iterator<Item = usize> + 'a {
+        let on_table = move |x: &Room| x.lines.iter().any(|l| l.from == Source::Session(id.into()) && l.text == line);
+        (0..self.rooms.len()).rev().filter(move |there| {
+            let x = &self.rooms[*there];
+            let helps = !x.work && x.members.iter().any(|m| m == id) && !x.askers.iter().any(|m| m == id);
+            helps && on_table(x) && self.may_hear(r, *there)
+        })
+    }
+
+    /// It was asked in another room about something that is on the table in this one, and still can be reached there.
+    fn asked_elsewhere(&self, id: &str, r: usize) -> Option<usize> {
+        let lines = self.rooms[r].lines.iter().filter(|l| l.from == Source::Session(id.into()));
+        lines.flat_map(|l| self.asked_about(id, &l.text, r)).find(|there| !self.rooms[*there].closed)
+    }
+
+    /// The room in which this agent has told about the same line already, or is about to.
+    fn told_in(&self, id: &str, line: &str, r: usize) -> Option<usize> {
+        if self.rooms[r].members.iter().any(|m| m == id) {
+            return None;
+        }
+        // Whoever is away finds the question on return.
+        let now = Instant::now();
+        let finds = |x: &Room| !self.could_answer(id, now) && !x.answered.contains(id) && !x.read_at.contains_key(id);
+        let tells = |x: &Room| has_told(x, id) || !x.closed && (finds(x) || self.owes(id, x, now));
+        self.asked_about(id, line, r).find(|there| tells(&self.rooms[*there]))
+    }
+
+    /// Whether what was said in the other room may be heard in room `r`, by everybody who is there and everybody who may still come.
+    fn may_hear(&self, r: usize, there: usize) -> bool {
+        let (here, other) = (&self.rooms[r], &self.rooms[there]);
+        let teams: Vec<String> = self.people.read().unwrap().teams().iter().map(|t| t.name.clone()).collect();
+        let could_come = |t: &&String| here.teams.contains(*t) || self.may_all(t, &here.teams);
+        r != there && !other.own && here.teams.iter().chain(teams.iter().filter(could_come)).all(|t| self.may_all(t, &other.teams))
+    }
+
+    /// One agent does not have to say the same thing in twenty rooms: what it says about its line in one of them counts in all of them.
+    /// Returns what is new in room `r`.
+    fn pass_on(&mut self, id: &str, there: usize, r: usize) -> Vec<Post> {
+        let other = &self.rooms[there];
+        let (words, teams, about): (Vec<Post>, _, _) = (words_of(other, id).cloned().collect(), other.teams.clone(), subject(other));
+        let only = self.needing(r);
+        let room = &mut self.rooms[r];
+        room.teams.extend(teams);
+        let mut new = vec![];
+        for mut p in words {
+            if !room.posts.iter().any(|x| x.from == p.from && x.text == p.text) {
+                p.about.get_or_insert_with(|| about.clone());
+                p.only = Some(only.clone());
+                new.push(p.clone());
+                room.posts.push(p)
+            }
+        }
+        new
+    }
+
+    /// Tells these askers of a room what somebody has said in another one. It may be the answer to somebody else, so it says so.
+    fn hand_over(&mut self, from: &str, r: usize, words: &[Post], to: &[String]) {
+        let (id, teams) = (self.rooms[r].id.clone(), self.rooms[r].teams.clone());
+        let who = self.label(from).replace(", away right now", "");
+        for m in to.iter().filter(|m| *m != from) {
+            for p in words.iter().filter(|p| !self.has_heard(m, p, r)).collect::<Vec<_>>() {
+                let about = p.about.as_deref().unwrap_or_default();
+                self.tell(m, Some(id.clone()), format!("[Hive, room {id}] {who} in another room, about \"{about}\": {}", clean(&p.text, TEXT)), teams.clone())
+            }
+        }
+    }
+
+    /// It knows these words from another room.
+    fn has_heard(&self, id: &str, p: &Post, r: usize) -> bool {
+        self.rooms.iter().enumerate().any(|(i, x)| {
+            let here = i != r && x.members.iter().any(|m| m == id);
+            here && x.posts.iter().any(|y| y.from == p.from && y.text == p.text && y.only.as_ref().is_none_or(|o| o.iter().any(|m| m == id)))
+        })
+    }
+
+    /// Whoever was to be heard from another room, but was not and will not be: it is asked here now. One room at a time, the others hear it from there.
+    fn reach_out(&mut self) {
+        for r in 0..self.rooms.len() {
+            if self.rooms[r].closed {
+                continue;
+            }
+            for id in self.rooms[r].on_call.clone() {
+                let room = &self.rooms[r];
+                if room.members.contains(&id) || has_told(room, &id) || self.asked_elsewhere(&id, r).is_some() {
+                    continue;
+                }
+                if self.join(r, &id, false) {
+                    self.invite(&id, r)
+                } else {
+                    self.rooms[r].on_call.remove(&id);
+                }
+            }
+        }
     }
 
     /// The last things said. A newcomer to a busy room should not have to read everything.
     fn said(&self, posts: &[Post]) -> String {
         posts[posts.len().saturating_sub(LAST_POSTS)..]
             .iter()
-            .map(|p| format!("- {}: {}", self.sessions.get(&p.from).map_or("a colleague".into(), |s| team(&s.team)), p.text))
+            .map(|p| {
+                let who = self.sessions.get(&p.from).map_or("a colleague".into(), |s| team(&s.team));
+                let about = p.about.as_ref().map(|a| format!(", in another room about \"{a}\"")).unwrap_or_default();
+                format!("- {who}{about}: {}", clean(&p.text, TEXT))
+            })
             .collect::<Vec<_>>()
             .join("\n")
     }
@@ -1606,6 +1969,9 @@ impl Swarm {
         if asks && !room.askers.iter().any(|m| m == id) {
             room.askers.push(id.into())
         }
+        if asks {
+            room.on_call.remove(id);
+        }
         let (theirs, rest): (Vec<Line>, Vec<Line>) = std::mem::take(&mut room.maybe).into_iter().partition(|l| l.from == Source::Session(id.into()));
         room.maybe = rest;
         for l in theirs {
@@ -1648,7 +2014,7 @@ impl Swarm {
                 self.tell(&m, Some(id.clone()), text, teams);
             } else if !before.contains(&m) {
                 self.invite(&m, r);
-            } else if asks || !mine.is_empty() {
+            } else if !mine.is_empty() {
                 let news = self.list(fresh, &m);
                 if !news.is_empty() {
                     self.tell(&m, Some(id.clone()), format!("[Hive, room {id}] More that may explain {titles}:\n{news}"), teams)
@@ -1678,23 +2044,78 @@ impl Swarm {
 
     fn member(&self, me: &str, room: &str) -> Result<usize, String> {
         let r = self.last_of(room.trim()).filter(|r| self.rooms[*r].members.iter().any(|m| m == me)).ok_or("NOT SENT: you are not in that room.")?;
-        if self.rooms[r].closed { Err("NOT SENT: that room is closed. Use hive_ask to ask everybody.".into()) } else { Ok(r) }
+        let mine = self.rooms[r].askers.iter().any(|m| m == me);
+        match self.rooms[r].closed {
+            false => Ok(r),
+            true if self.rooms[r].rest.is_some() => Ok(r),
+            true if mine => Err("NOT SENT: that room is closed. Use hive_ask to ask everybody.".into()),
+            true => Err("NOT SENT: that room is closed, nobody is waiting for it any more. The next one finds you by your profile.".into()),
+        }
     }
 
-    pub fn say(&mut self, me: &str, room: &str, text: &str, now: Instant) -> Result<(), String> {
-        let r = self.member(me, room)?;
+    pub fn say(&mut self, me: &str, room: &str, text: &str, now: Instant) -> Result<String, String> {
+        self.rouse(me, now);
+        let needed = self.needed_elsewhere(me, room);
+        let r = needed.map_or_else(|| self.member(me, room), Ok)?;
         if clean(text, TEXT).is_empty() {
             return Err("NOT SENT: no text.".into());
         }
         self.count_post(me, now)?;
-        self.post(me, r, text, false, now)
+        self.stir(r, now);
+        if needed.is_some() {
+            // It may repeat what others have said in the room that it was meant for.
+            let teams = self.at(room.trim()).map(|x| self.rooms[x].teams.clone()).unwrap_or_default();
+            self.rooms[r].teams.extend(teams);
+            self.join(r, me, false);
+        }
+        self.post(me, r, text, Say::Words, now)?;
+        let x = &self.rooms[r];
+        Ok(if needed.is_some() {
+            format!("SENT. That room is over, so it went to room {}, where the same is still needed.", x.id)
+        } else if x.rest.is_some() {
+            "SENT. Whoever needs it there has paused and reads it when they go on.".into()
+        } else if x.members.len() < 2 {
+            "SENT. You are alone in that room, so nobody is asked. If you need an answer, ask a question.".into()
+        } else {
+            "SENT.".into()
+        })
     }
 
-    fn post(&mut self, me: &str, r: usize, text: &str, settled: bool, now: Instant) -> Result<(), String> {
+    /// Whoever speaks is there, also if the news of its step is still on the way.
+    fn rouse(&mut self, me: &str, now: Instant) {
+        if !self.is_around(me, now) {
+            self.wake(me, now)
+        }
+    }
+
+    /// Somebody speaks in a room that has only gone quiet: whoever needs it is there.
+    fn stir(&mut self, r: usize, now: Instant) {
+        if self.needing(r).iter().any(|a| self.is_around(a, now)) {
+            self.go_on_in(r, now)
+        }
+    }
+
+    /// The room is over, but another one waits for what this agent knows about the same.
+    fn needed_elsewhere(&self, me: &str, room: &str) -> Option<usize> {
+        let over = self.last_of(room.trim()).filter(|r| !self.lives(*r) && self.rooms[*r].members.iter().any(|m| m == me))?;
+        let mine = |x: &Room| x.lines.iter().filter(|l| l.from == Source::Session(me.into())).map(|l| l.text.clone()).collect::<BTreeSet<_>>();
+        let lines = mine(&self.rooms[over]);
+        let asks = self.rooms[over].askers.iter().any(|a| a == me);
+        (0..self.rooms.len()).find(|r| {
+            let x = &self.rooms[*r];
+            !asks && !x.closed && x.on_call.contains(me) && !mine(x).is_disjoint(&lines) && self.may_hear(*r, over)
+        })
+    }
+
+    fn post(&mut self, me: &str, r: usize, text: &str, what: Say, now: Instant) -> Result<(), String> {
+        let settled = what == Say::Settled;
         let (shown, text) = (lines(text, TEXT), clean(text, TEXT));
         let team = self.sessions[me].team.clone();
-        let hearing = self.rooms[r].members.clone();
+        // While a room rests, only those hear more who need it, and that when they go on.
+        let x = &self.rooms[r];
+        let hearing: Vec<String> = x.members.iter().filter(|m| x.rest.is_none() || self.listens(m, x)).cloned().collect();
         let id = self.rooms[r].id.clone();
+        let question = what == Say::Question || !settled && asks(&text);
         // The answer may quote what only this team may read.
         let hidden = (settled && self.rooms[r].own).then_some("The answer rests on something that only its own team may read.");
         let public = hidden.unwrap_or(&text);
@@ -1712,6 +2133,8 @@ impl Swarm {
                     asked.push(id.clone())
                 }
             }
+            // They have told it already, and a "thanks" is no reason to ask them again.
+            asked.extend(self.rooms[r].on_call.iter().filter(|m| question && !hearing.contains(m)).cloned());
             for m in asked {
                 if self.join(r, &m, false) {
                     let by = BTreeSet::from([self.sessions[&m].team.clone()]);
@@ -1723,12 +2146,37 @@ impl Swarm {
                 }
             }
             self.rooms[r].maybe.retain(|l| !matches!(l.from, Source::Session(_)));
-            if self.rooms[r].members.len() < 2 {
+            if self.rooms[r].members.len() < 2 && self.rooms[r].on_call.is_empty() {
                 return Err("NOT SENT: nobody else is in that room. Use hive_ask to ask everybody.".into());
             }
         }
-        self.rooms[r].posts.push(Post { from: me.into(), text: hidden.map_or(shown, String::from), at: SystemTime::now(), settled, question: false });
+        let shown = hidden.map_or(shown, String::from);
+        let after = self.sessions[me].helps(now).is_some();
+        let only = self.rooms[r].rest.is_some().then(|| hearing.clone());
+        self.rooms[r].posts.push(Post {
+            from: me.into(),
+            text: shown,
+            at: SystemTime::now(),
+            settled,
+            question: what == Say::Question,
+            after,
+            about: None,
+            only,
+        });
         self.rooms[r].active = now;
+        let room = &mut self.rooms[r];
+        if let Some(unread) = &mut room.rest {
+            unread.remove(me);
+        }
+        // Whoever asks something may wait for an answer again.
+        if question {
+            room.answered.clear();
+            room.read_at.clear();
+        }
+        room.answered.insert(me.into());
+        if !settled {
+            self.tell_the_others(me, r, now)
+        }
         for m in hearing {
             if m == me || (settled && !self.listens(&m, &self.rooms[r])) {
                 continue;
@@ -1737,17 +2185,44 @@ impl Swarm {
             self.tell(&m, Some(id.clone()), if ours { line.clone() } else { for_others.clone() }, [team.clone()])
         }
         self.note(if settled { "solved" } else { "message" }, Some(r), vec![team]);
+        self.reach_out();
         Ok(())
+    }
+
+    /// What an agent says about its line, for the rooms that wait for the same. Also what it says later: it may be a correction.
+    fn tell_the_others(&mut self, me: &str, r: usize, now: Instant) {
+        if self.rooms[r].askers.iter().any(|a| a == me) {
+            return;
+        }
+        let lines: Vec<String> = self.rooms[r].lines.iter().filter(|l| l.from == Source::Session(me.into())).map(|l| l.text.clone()).collect();
+        for other in 0..self.rooms.len() {
+            let x = &self.rooms[other];
+            let same = x.lines.iter().any(|l| l.from == Source::Session(me.into()) && lines.contains(&l.text));
+            let linked = x.on_call.contains(me) || self.rooms[r].on_call.contains(me);
+            if other == r || !self.lives(other) || !same || !linked || x.askers.iter().any(|a| a == me) {
+                continue;
+            }
+            if self.may_hear(other, r) {
+                let new = self.pass_on(me, r, other);
+                self.rooms[other].active = now;
+                self.hand_over(me, other, &new, &self.needing(other))
+            } else if !x.closed && !x.members.iter().any(|m| m == me) && self.join(other, me, false) {
+                // Somebody has come in whom they may not meet there. It has to say it there itself.
+                self.invite(me, other)
+            }
+        }
     }
 
     /// The answer stays with Hive for the next one who runs into it.
     pub fn solved(&mut self, me: &str, room: &str, answer: &str, now: Instant) -> Result<(), String> {
+        self.rouse(me, now);
         let r = self.member(me, room)?;
         let (shown_answer, answer) = (lines(answer, TEXT), clean(answer, TEXT));
         if answer.is_empty() {
             return Err("NOT SENT: no answer.".into());
         }
         self.count_post(me, now)?;
+        self.stir(r, now);
         // A question about the same that is still being searched for is settled as well.
         let open: Vec<String> = self.sessions[me].troubles.iter().filter(|t| !t.solved).map(|t| t.key.clone()).collect();
         for key in open {
@@ -1755,7 +2230,7 @@ impl Swarm {
                 self.move_in(me, &key, r)
             }
         }
-        self.post(me, r, &shown_answer, true, now)?;
+        self.post(me, r, &shown_answer, Say::Settled, now)?;
         // Somebody who only helps may be wrong about the case of another one.
         let mine = self.rooms[r].askers.iter().any(|a| a == me);
         self.rooms[r].solved |= mine || self.rooms[r].work;
@@ -1784,7 +2259,8 @@ impl Swarm {
         let rests = if rests_on.is_empty() { String::new() } else { format!(" Colleagues said: {}", rests_on.join(" / ")) };
         let about = room.text.clone();
         let text = told(&format!("{}, {project}", team(&my_team)), &about, &answer, &rests);
-        let teams = room.teams.clone();
+        // It may quote a possible link, and nobody else has seen that.
+        let teams = room.teams.iter().cloned().chain(room.maybe.iter().flat_map(|l| self.teams_of(l))).collect();
         let own = room.own;
         let entry = |l: &Line| match &l.from {
             Source::Known(id) => Some(*id),
@@ -1917,7 +2393,8 @@ impl Swarm {
     pub fn has_news(&self, me: &str) -> bool {
         // Of a room that is over, only answers to a question of its own are left.
         let over = |r: &Room| r.closed && r.merged.is_none();
-        let concerns = |r: &Room| over(r) || self.listens(me, r) || (!r.work && !r.posts.iter().any(|p| p.from == me));
+        let quiet = self.sessions.get(me).is_some_and(|s| s.quiet);
+        let concerns = |r: &Room| over(r) || self.listens(me, r) || (!quiet && !r.work && !r.posts.iter().any(|p| p.from == me));
         self.sessions
             .get(me)
             .is_some_and(|s| s.inbox.iter().filter(|m| !m.note).any(|m| m.room.as_deref().and_then(|r| self.at(r)).is_some_and(|r| concerns(&self.rooms[r]))))
@@ -1929,20 +2406,33 @@ impl Swarm {
         }
     }
 
-    /// Worth waiting for: a search that is still running, or a working colleague who has hardly had a chance to answer.
+    /// It was asked something in this room, has not spoken since, and still might: it has not read it, or only just now.
+    fn owes(&self, id: &str, room: &Room, now: Instant) -> bool {
+        self.sessions.get(id).filter(|s| s.could_answer(now)).is_some_and(|s| {
+            let read = room.read_at.get(id);
+            !room.answered.contains(id) && if s.idle.is_some() { read.is_none() } else { s.steps > 0 && read.is_none_or(|at| s.steps < at + 2) }
+        })
+    }
+
+    /// Worth waiting for: a search that is still running, or a colleague who has hardly had a chance to answer.
     pub fn worth_waiting(&self, me: &str) -> bool {
         let Some(s) = self.sessions.get(me) else { return false };
+        let now = Instant::now();
+        // Two that are both about to finish do not wait for each other. If a helper speaks for them then, one of them does.
+        let may_speak = |m: &str| self.sessions.get(m).is_some_and(|o| o.looking == 0 || o.quiet && m < me) || self.has_news(m);
         s.searching > 0
             || self.rooms.iter().any(|r| {
                 !r.closed
                     && self.listens(me, r)
-                    && r.members.iter().any(|m| {
-                        m != me
-                            // Two that are both about to finish do not wait for each other.
-                            && (self.sessions.get(m).is_some_and(|o| o.looking == 0) || self.has_news(m))
-                            && self.sessions.get(m).is_some_and(|o| o.online && o.idle.is_none() && o.steps > 0 && r.read_at.get(m).is_none_or(|at| o.steps < at + 2))
-                            && !r.posts.iter().any(|p| p.from == *m)
-                    })
+                    && (r.members.iter().any(|m| m != me && may_speak(m) && self.owes(m, r, now))
+                        || r.on_call.iter().any(|m| {
+                            // Its words are on the way from another room.
+                            let theirs = r.lines.iter().find(|l| l.from == Source::Session(m.clone()));
+                            may_speak(m)
+                                && self.could_answer(m, now)
+                                && !has_told(r, m)
+                                && theirs.and_then(|l| self.told_in(m, &l.text, self.at(&r.id)?)).is_some()
+                        }))
             })
     }
 
@@ -1979,21 +2469,36 @@ impl Swarm {
 
     // ---- time and changes of rights
 
-    fn shut(&mut self, r: usize) {
-        self.rooms[r].closed = true;
+    /// `rests`: a problem in it is still open. What those who need it have not read yet stays for them.
+    fn shut(&mut self, r: usize, rests: bool) {
         let id = self.rooms[r].id.clone();
-        // A problem that is still open may look for somebody again.
-        let mut waited = vec![];
+        // Whoever has settled its problem needs none of it any more. A problem that has only grown old may still be answered.
+        let settled = |a: &String| self.sessions.get(a).is_some_and(|s| s.rooms.values().any(|x| *x == id));
+        let mut waited: Vec<String> = self.rooms[r].askers.iter().filter(|a| rests || !settled(a)).cloned().collect();
         for (who, s) in &mut self.sessions {
-            s.rooms.retain(|_, x| *x != id);
+            if !rests {
+                // A problem that is still open may look for somebody again.
+                s.rooms.retain(|_, x| *x != id)
+            }
             // What a helper asked about it is over with it. It still reads what was said, because the answer may be in it.
             for t in s.troubles.iter_mut().filter(|t| t.topic == id && !t.solved) {
                 t.solved = true;
                 waited.push(who.clone())
             }
         }
-        self.drop_messages(|who, m| m.room.as_deref() == Some(&id) && !waited.contains(who));
-        self.note("room closed", Some(r), self.rooms[r].teams.iter().cloned().collect());
+        let here = |who: &String, m: &Message| m.room.as_deref() == Some(&id) && !waited.contains(who);
+        let unread = self.sessions.iter().filter(|(who, s)| s.inbox.iter().any(|m| !m.note && here(who, m))).map(|(who, _)| who.clone()).collect();
+        self.drop_messages(here);
+        let room = &mut self.rooms[r];
+        if rests {
+            // What they say about it in another room counts here too.
+            let silent: Vec<String> = room.members.iter().filter(|m| !room.askers.contains(m) && !has_told(room, m)).cloned().collect();
+            room.on_call.extend(silent)
+        }
+        room.rest = rests.then_some(unread);
+        if !std::mem::replace(&mut room.closed, true) {
+            self.note("room closed", Some(r), self.rooms[r].teams.iter().cloned().collect())
+        }
     }
 
     fn drop_messages(&mut self, which: impl Fn(&String, &Message) -> bool) {
@@ -2003,6 +2508,8 @@ impl Swarm {
                 continue;
             }
             s.inbox.retain(|m| !ids.contains(&m.id));
+            s.dropped.extend(&ids);
+            s.dropped.drain(..s.dropped.len().saturating_sub(INBOX));
             self.out.push((s.person.clone(), s.client.clone(), Push::Drop { session: id.clone(), ids }));
         }
     }
@@ -2020,15 +2527,21 @@ impl Swarm {
             } else {
                 room.askers.iter().any(|a| self.needs(a, room))
             };
-            if !room.closed && (!open || now.duration_since(room.active) > QUIET_ROOM) {
-                self.shut(r)
+            let paused = open && !room.work && !room.askers.iter().any(|a| self.needs(a, room) && self.is_around(a, now));
+            if room.closed && !open {
+                // What was said in it is still there for whoever comes back late.
+                self.rooms[r].rest = None
+            } else if !room.closed && (!open || paused || now.duration_since(room.active) > QUIET_ROOM) {
+                self.shut(r, open && !self.rooms[r].work)
             }
         }
+        self.reach_out();
         // Closed rooms stay for a while so that a late message gets a clear answer.
-        let gone = self.rooms.iter().filter(|r| r.closed).count().saturating_sub(200);
+        let over = |r: &Room| r.closed && r.rest.is_none();
+        let gone = self.rooms.iter().filter(|r| over(r)).count().saturating_sub(200);
         let mut left = gone;
         self.rooms.retain(|r| {
-            !(r.closed && left > 0 && {
+            !(over(r) && left > 0 && {
                 left -= 1;
                 true
             })
@@ -2052,6 +2565,7 @@ impl Swarm {
             s.troubles.retain(|t| !late(t.since, OLD_TROUBLE));
             let left: Vec<String> = s.troubles.iter().map(|t| t.key.clone()).collect();
             s.rooms.retain(|k, _| left.contains(k));
+            s.note_pause(now)
         }
         self.cases.retain(|c| !late(c.since, DAY));
         self.close_finished_rooms(now);
@@ -2076,8 +2590,8 @@ impl Swarm {
             let teams = self.rooms[r].teams.clone();
             if !teams.iter().all(|t| self.may_all(t, &teams)) {
                 split.push(self.rooms[r].id.clone());
-                if !self.rooms[r].closed {
-                    self.shut(r)
+                if self.lives(r) {
+                    self.shut(r, false)
                 }
             }
         }
@@ -2110,9 +2624,19 @@ impl Swarm {
         !r.closed && if r.work { r.members.iter().filter(there).count() > 1 } else { r.askers.iter().any(|a| there(&a) && self.needs(a, r)) }
     }
 
-    /// Nobody in it is at work right now, so nobody reads or answers before a person writes to one of them.
+    /// Nobody in it is at work right now. Then only those answer who can do it after they have finished.
     fn is_quiet(&self, r: &Room) -> bool {
         !r.closed && !r.members.iter().filter_map(|m| self.sessions.get(m)).any(|s| s.online && s.idle.is_none())
+    }
+
+    /// How people see it.
+    fn seen(&self, r: &Room) -> &'static str {
+        if self.is_quiet(r) { "quiet" } else { Self::state(r) }
+    }
+
+    /// For how many more minutes somebody in it still answers, although all of them have finished.
+    fn helps(&self, r: &Room, now: Instant) -> Option<u64> {
+        r.members.iter().filter(|_| self.is_quiet(r)).filter_map(|m| self.sessions.get(m)?.helps(now)).max()
     }
 
     fn state(r: &Room) -> &'static str {
@@ -2142,15 +2666,16 @@ impl Swarm {
         let own = |id: &String| self.sessions.get(id).is_some_and(|s| s.person == person);
         let sees = |teams: &BTreeSet<String>| viewer.is_none_or(|v| self.may_all(v, teams));
         let near = |team: &str| viewer.is_none_or(|v| self.may(v, team));
-        let mut teams: BTreeMap<&str, (u32, u32, u32)> = BTreeMap::new();
+        let mut teams: BTreeMap<&str, (u32, u32, u32, u32)> = BTreeMap::new();
         let mut problems = vec![];
         for (id, s) in self.sessions.iter().filter(|(_, s)| s.online && !s.resting(now) && near(&s.team)) {
             let t = teams.entry(&s.team).or_default();
             t.0 += 1;
             t.1 += u32::from(s.idle.is_none());
+            t.3 += u32::from(s.helps(now).is_some());
             let mut topics = HashSet::new();
             // What a helper asks about the problem of somebody else is no problem of its own.
-            for x in s.troubles.iter().filter(|x| !x.solved && self.open_room(&x.topic).is_none() && topics.insert(&x.topic)) {
+            for x in s.troubles.iter().filter(|x| !x.solved && self.living_room(&x.topic).is_none() && topics.insert(&x.topic)) {
                 t.2 += 1;
                 let room = s.rooms.get(&x.key).filter(|r| self.at(r).is_some_and(|r| sees(&self.rooms[r].teams)));
                 problems.push(
@@ -2166,13 +2691,13 @@ impl Swarm {
             .take(60)
             .map(|r| {
                 json!({ "id": r.id, "teams": self.seats(r), "stuck": r.askers.len(), "messages": r.posts.len(), "opened": unix(r.opened),
-                    "quiet_seconds": r.active.elapsed().as_secs(), "state": if self.is_quiet(r) { "quiet" } else { Self::state(r) }, "open": self.goes_on(r, now), "mine": r.members.iter().any(own) })
+                    "quiet_seconds": r.active.elapsed().as_secs(), "state": self.seen(r), "helps": self.helps(r, now), "open": self.goes_on(r, now), "mine": r.members.iter().any(own) })
             })
             .collect();
         let events: Vec<_> = self.events.iter().rev().filter(|e| sees(&e.teams.iter().cloned().collect())).take(40).collect();
         let count = |f: &dyn Fn(&Session) -> bool| self.sessions.values().filter(|s| s.online && f(s)).count();
         json!({
-            "teams": teams.into_iter().map(|(name, (sessions, working, open))| json!({ "name": name, "sessions": sessions, "working": working, "open": open })).collect::<Vec<_>>(),
+            "teams": teams.into_iter().map(|(name, (sessions, working, open, helping))| json!({ "name": name, "sessions": sessions, "working": working, "helping": helping, "open": open })).collect::<Vec<_>>(),
             "problems": problems, "rooms": rooms, "events": events, "results": self.results(&near, &sees),
             "mine": count(&|s| !s.resting(now) && s.person == person), "mine_resting": count(&|s| s.resting(now) && s.person == person),
             "resting": count(&|s| s.resting(now) && near(&s.team)),
@@ -2216,13 +2741,13 @@ impl Swarm {
             let mut rooms: Vec<&Room> = self.rooms.iter().filter(|r| r.merged.is_none() && r.members.contains(id) && self.may_all(&s.team, &r.teams)).collect();
             rooms.reverse();
             json!({
-                "id": id, "project": s.project, "kind": s.kind, "online": s.online, "ended": s.ended, "idle": s.idle.is_some(), "unread": s.inbox.len(),
+                "id": id, "project": s.project, "kind": s.kind, "online": s.online, "ended": s.ended, "idle": s.idle.is_some(), "helps": s.helps(Instant::now()), "unread": s.inbox.len(),
                 "working_on": profile.working_on, "learned": profile.learned,
                 "problems": s.troubles.iter().rev().map(|t| json!({ "name": t.name, "text": t.text, "question": t.question, "seconds": t.since.elapsed().as_secs(), "state": self.stands(id, s, t), "room": s.rooms.get(&t.key) })).collect::<Vec<_>>(),
                 "rooms": rooms.into_iter().take(10).map(|r| json!({
-                    "id": r.id, "teams": self.seats(r), "state": Self::state(r), "about": r.text, "check": r.check, "project": r.project, "opened": unix(r.opened), "asked": r.askers.contains(id), "work": r.work,
+                    "id": r.id, "teams": self.seats(r), "state": self.seen(r), "helps": self.helps(r, Instant::now()), "about": r.text, "check": r.check, "project": r.project, "opened": unix(r.opened), "asked": r.askers.contains(id), "work": r.work,
                     "knows": r.lines.iter().chain(r.maybe.iter().filter(|l| self.may_all(&s.team, &self.teams_of(l)))).filter(|l| self.reads(&s.team, l)).map(|l| self.shown(id, l)).collect::<Vec<_>>(),
-                    "said": r.posts.iter().map(|p| json!({ "mine": p.from == *id, "from": self.sessions.get(&p.from).map_or("", |s| &s.team), "text": p.text, "at": unix(p.at), "settled": p.settled, "question": p.question, "entry": if p.settled { self.entry_of(r) } else { None } })).collect::<Vec<_>>(),
+                    "said": r.posts.iter().map(|p| json!({ "mine": p.from == *id, "after": p.after && p.from == *id, "from": self.sessions.get(&p.from).map_or("", |s| &s.team), "text": p.text, "at": unix(p.at), "settled": p.settled, "question": p.question, "entry": if p.settled { self.entry_of(r) } else { None } })).collect::<Vec<_>>(),
                 })).collect::<Vec<_>>(),
             })
         }).collect();
@@ -2302,7 +2827,10 @@ impl Swarm {
         }
         for r in &mut self.rooms {
             r.lines.retain(|l| l.from != Source::Session(id.into()) || l.text != text);
-            r.maybe.retain(|l| l.from != Source::Session(id.into()) || l.text != text)
+            r.maybe.retain(|l| l.from != Source::Session(id.into()) || l.text != text);
+            if !r.lines.iter().any(|l| l.from == Source::Session(id.into())) {
+                r.on_call.remove(id);
+            }
         }
         true
     }

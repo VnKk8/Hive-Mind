@@ -156,7 +156,7 @@ export class Program {
         // The person has set up Hive, so its own tools need no question each time. Their own rules still come first.
         if (/^mcp__plugin_hive_hive__/.test(e.tool)) return { hookSpecificOutput: { hookEventName: e.event, permissionDecision: "allow", permissionDecisionReason: "Hive was set up by the user." } }
         const report = this.#reports(String(e.tool ?? "").replace(/^mcp__/, ""), typeof e.input === "string" ? JSON.parse(e.input) : e.input)
-        const news = report ? await agent.report(report.title) : []
+        const news = (report && (await agent.report(report.title))) ?? []
         if (!news.length) return
         const permissionDecisionReason = `Not run yet. Hive has news that may matter for this report. Read it first; if the report is still right, run the same call again.\n\n${news.join("\n\n")}`
         return { hookSpecificOutput: { hookEventName: e.event, permissionDecision: "deny", permissionDecisionReason } }
@@ -172,7 +172,7 @@ export class Program {
         const running: Input[] = typeof e.background === "string" && e.background ? JSON.parse(e.background) : (e.background ?? [])
         // Its own subagents are still working and will wake it.
         if (running.some((t) => /agent/i.test(String(t.type)))) return
-        let news = told.looks < LOOKS ? await agent.lastLook() : []
+        let news = told.looks < LOOKS ? ((await agent.lastLook()) ?? []) : []
         if (news.length) news.push(ANSWERED)
         else {
           const doubt = agent.doubt(String(e.answer ?? ""))

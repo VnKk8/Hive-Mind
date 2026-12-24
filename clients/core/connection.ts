@@ -1,7 +1,7 @@
 // One secure connection from this program to the Hive server. It never throws into the program it lives in and never holds it up.
 
-/** `note`: good to know, but it changes no answer. */
-export type Message = { id: number; room?: string; text: string; note?: boolean }
+/** `note`: good to know, but it changes no answer. `own`: about a problem of this agent, not of a colleague. */
+export type Message = { id: number; room?: string; text: string; note?: boolean; own?: boolean }
 export type Push =
   | ({ type: "message"; session: string } & Message)
   | { type: "drop"; session: string; ids: number[] }
@@ -66,8 +66,8 @@ export class Connection {
     return response
   }
 
-  async call(method: string, path: string, body?: unknown, seconds = 10): Promise<Record<string, any>> {
-    const signal = AbortSignal.any([this.#stop.signal, AbortSignal.timeout(seconds * 1000)])
+  async call(method: string, path: string, body?: unknown, seconds = 10, end?: AbortSignal): Promise<Record<string, any>> {
+    const signal = AbortSignal.any([this.#stop.signal, AbortSignal.timeout(seconds * 1000), ...(end ? [end] : [])])
     const response = await this.#fetch(path, { method, signal, headers: body === undefined ? {} : { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) })
     const answer = response.status === 204 ? {} : await response.json().catch(() => ({}))
     if (response.status === 404 && answer.error === "unknown_session") throw new Unknown()

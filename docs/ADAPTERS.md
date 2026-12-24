@@ -25,9 +25,12 @@ An adapter only has to notice what its program does. The rest is in [clients/cor
 | Before the model's next step | `agent.step()` returns the messages to show |
 | The agent uses a Hive tool | `agent.tool(name, input)`, with the list in `core/tools.ts` |
 | The agent wants to file a bug | `await agent.report(title)`; if it returns something, hold the report back once |
-| The agent wants to finish | `await agent.lastLook()`; if it returns something, let the agent go on |
+| The agent wants to finish | `await agent.lastLook()`; if it returns something, let the agent go on. If it returns `undefined`, the person did not want to wait: do nothing |
+| The person writes something or stops the agent | `agent.release()` ends a last look that is running |
 | The agent waits for its person | `agent.idle()` |
 | A session is deleted | `hive.remove(sessionId)` |
+
+If your program can ask the agent's model something without changing the conversation, and can show the person a line without starting the agent, pass both as `quiet: { think, notify }` to `hive.agent`. Then a finished agent still answers colleagues for 10 minutes. Without it everything else works, and late help arrives with the next prompt.
 
 Three rules:
 
@@ -46,7 +49,7 @@ Programs in other languages can use the HTTP interface directly:
 
 | Request | Meaning |
 |---|---|
-| `POST /v1/sessions` | Start a session: `{ client, project, kind }` |
+| `POST /v1/sessions` | Start a session: `{ client, project, kind }`, and `quiet: true` if it can still answer after it has finished |
 | `GET /v1/stream?client=...` | Messages as server-sent events; also the sign of life |
 | `POST /v1/sessions/{id}/problems` | Failed checks: `{ problems: [{ name, text }] }` |
 | `POST /v1/sessions/{id}/progress` | Steps, and which messages were read |

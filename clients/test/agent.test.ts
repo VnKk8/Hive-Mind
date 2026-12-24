@@ -1,60 +1,10 @@
 // The shared core against a small stand-in for the Hive server.
 import assert from "node:assert/strict"
-import { createServer, type ServerResponse } from "node:http"
-import type { AddressInfo } from "node:net"
 import { after, test } from "node:test"
 import { checkUrl } from "../core/connection.ts"
 import { Hive } from "../core/hive.ts"
+import { FAIL, server, until, wait } from "./server.ts"
 
-const FAIL = `[qa-result] {"check":"fee is 50","status":"FAIL","observed":"received 20 for kim@example.com"}`
-const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
-async function until<T>(get: () => T | undefined | false, what: string): Promise<T> {
-  for (let i = 0; i < 300; i++) {
-    const value = get()
-    if (value) return value
-    await wait(20)
-  }
-  throw new Error(`never happened: ${what}`)
-}
-
-type Call = { path: string; body: any; token?: string }
-async function server() {
-  const calls: Call[] = [], streams = new Set<ServerResponse>()
-  let sessions = 0
-  const lab = {
-    calls, streams, known: new Set<string>(), news: [] as { id: number; room?: string; text: string; note?: boolean }[], refuse: false, lost: false, team: "A",
-    of: (end: string) => calls.filter((c) => c.path.endsWith(end)),
-    push: (push: unknown) => streams.forEach((s) => s.write(`data: ${JSON.stringify(push)}\n\n`)),
-    url: "",
-    stop: () => (http.closeAllConnections(), http.close()),
-  }
-  const http = createServer(async (request, response) => {
-    let raw = ""
-    for await (const chunk of request) raw += chunk
-    const path = request.url!, answer = (status: number, body?: unknown) => void response.writeHead(status, { "content-type": "application/json" }).end(body === undefined ? undefined : JSON.stringify(body))
-    if (lab.refuse) return answer(401, { error: "no" })
-    if (path.startsWith("/v1/stream")) {
-      response.writeHead(200, { "content-type": "text/event-stream" }).write(": hello\n\n")
-      streams.add(response)
-      return void response.on("close", () => streams.delete(response))
-    }
-    calls.push({ path, body: raw ? JSON.parse(raw) : undefined, token: request.headers.authorization })
-    if (path === "/v1/sessions") {
-      const session = `s${++sessions}`
-      lab.known.add(session)
-      return answer(200, { session, name: "kim", team: lab.team })
-    }
-    if (!lab.known.has(path.split("/")[3])) return answer(404, { error: "unknown_session" })
-    if (path.includes("/tools/")) return answer(200, { text: path.endsWith("hive_profile") ? "SAVED." : "SENT." })
-    if (lab.lost && path.endsWith("/progress")) return void request.socket.destroy()
-    if (path.endsWith("/last-look")) return answer(200, { messages: lab.news, waited_ms: 0 })
-    answer(204)
-  })
-  await new Promise<void>((done) => http.listen(0, "127.0.0.1", done))
-  lab.url = `http://127.0.0.1:${(http.address() as AddressInfo).port}`
-  after(lab.stop)
-  return lab
-}
 const start = (url: string) => {
   const logs: string[] = [], hive = new Hive({ url, token: "hive_test", log: (t) => logs.push(t) })
   after(() => hive.close())
@@ -160,6 +110,70 @@ test("the last look is only taken while something is open", async () => {
   assert.deepEqual(await agent.lastLook(), [])
   assert.deepEqual(await agent.lastLook(), [])
   assert.equal(lab.of("/last-look").length, 2, "no third wait for the same thing")
+})
+
+test("the last look ends at once when the person goes on, and is taken again later", async () => {
+  const lab = await server(), { agent } = start(lab.url)
+  agent.output(FAIL)
+  lab.waits = 5000
+  const from = Date.now(), look = agent.lastLook()
+  await until(() => lab.of("/last-look").length, "a look")
+  agent.release()
+  assert.equal(await look, undefined)
+  assert.ok(Date.now() - from < 1500)
+  lab.waits = 0
+  lab.news = [{ id: 7, room: "r1", text: "it was changed on purpose" }]
+  assert.deepEqual(await agent.lastLook(), ["it was changed on purpose"])
+  agent.release()
+  assert.deepEqual(await agent.lastLook(), ["it was changed on purpose"].slice(1), "only a look that is running can be ended")
+})
+
+test("the person does not wait for a held bug report either, and nothing in it is lost", async () => {
+  const lab = await server(), { agent } = start(lab.url)
+  await agent.join()
+  lab.waits = 5000
+  lab.news = [{ id: 7, room: "r1", text: "it was changed on purpose" }]
+  const from = Date.now(), held = agent.report("The fee is wrong")
+  await until(() => lab.of("/last-look").length, "a look")
+  agent.release()
+  assert.equal(await held, undefined, "not filed yet: nobody has looked, and its person may have said something about it")
+  assert.ok(Date.now() - from < 1500)
+  await until(() => lab.streams.size, "connected")
+  lab.push({ type: "message", session: agent.session, id: 7, room: "r1", text: "it was changed on purpose" })
+  await wait(50)
+  assert.deepEqual(agent.step(), ["it was changed on purpose"])
+})
+
+test("the person does not wait for a server that hangs", async () => {
+  const lab = await server(), { agent } = start(lab.url)
+  agent.output(FAIL)
+  await agent.join()
+  await until(() => lab.streams.size, "connected")
+  lab.push({ type: "message", session: agent.session, id: 1, room: "r1", text: "x" })
+  await wait(50)
+  lab.lost = true
+  agent.step()
+  await wait(100)
+  lab.hang = true
+  lab.lost = false
+  const from = Date.now(), look = agent.lastLook()
+  await wait(100)
+  agent.release()
+  assert.equal(await look, undefined)
+  assert.ok(Date.now() - from < 1000)
+})
+
+test("an agent that is gone does not come back to the server", async () => {
+  const lab = await server(), { agent, hive, logs } = start(lab.url)
+  agent.output(FAIL)
+  await agent.join()
+  await wait(50)
+  lab.known.clear()
+  agent.idle()
+  hive.remove("one")
+  await wait(300)
+  assert.equal(lab.of("/v1/sessions").length, 1)
+  assert.deepEqual(logs, ["Connected to Hive."])
 })
 
 test("a note wakes nobody who is done, and comes along with the next step", async () => {

@@ -2,11 +2,11 @@
 use crate::config::Llm;
 use serde_json::{Map, Value, json};
 use std::{
-    collections::VecDeque,
+    collections::{BTreeMap, VecDeque},
     sync::{Arc, Mutex, RwLock},
     time::{Duration, Instant, SystemTime},
 };
-use tokio::sync::Semaphore;
+use tokio::sync::{Semaphore, oneshot};
 
 /// How long a question waits for a busy model. Longer, and the help would come too late for an agent at work.
 const PATIENCE: Duration = Duration::from_secs(15);
@@ -17,6 +17,19 @@ const LONGEST_REST: Duration = Duration::from_secs(600);
 pub enum Look {
     Quick,
     Thorough,
+}
+
+/// Who goes first while the model is busy. Within one of these, whoever came first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Turn {
+    /// The last step before somebody gets help.
+    Now,
+    /// About those who most likely know it. So everybody with a problem gets a first answer before anybody gets the whole search.
+    Likely,
+    /// About all the others.
+    Rest,
+    /// Nobody waits for it at this moment.
+    Later,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -40,10 +53,65 @@ impl std::fmt::Display for Problem {
 
 struct Connection {
     llm: Llm,
-    all: Semaphore,
+    places: Arc<Places>,
     /// Searches for a waiting agent never queue behind background work: that may only use part of the places.
     background: Semaphore,
     rest: Mutex<Rest>,
+}
+
+/// As many questions at once as the model may get. The others wait in the order of their turns. Only every tenth place goes to
+/// whoever has waited longest, so that nobody waits forever.
+struct Places(Mutex<Queue>);
+struct Queue {
+    free: usize,
+    came: u64,
+    given: u64,
+    waiting: BTreeMap<(Turn, u64), oneshot::Sender<Place>>,
+}
+struct Place(Arc<Places>);
+
+impl Places {
+    fn new(free: usize) -> Arc<Self> {
+        Arc::new(Self(Mutex::new(Queue { free, came: 0, given: 0, waiting: BTreeMap::new() })))
+    }
+
+    async fn wait(self: &Arc<Self>, turn: Turn) -> Place {
+        let place = {
+            let mut q = self.0.lock().unwrap();
+            if q.free > 0 {
+                q.free -= 1;
+                return Place(self.clone());
+            }
+            let (give, place) = oneshot::channel();
+            q.came += 1;
+            let key = (turn, q.came);
+            q.waiting.insert(key, give);
+            place
+        };
+        place.await.expect("a queue gives every place on")
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        let next = {
+            let mut q = self.0.0.lock().unwrap();
+            q.given += 1;
+            let longest = || q.waiting.iter().filter(|(_, give)| !give.is_closed()).map(|(key, _)| *key).min_by_key(|key| key.1);
+            let next = match longest().filter(|_| q.given.is_multiple_of(10)) {
+                Some(key) => q.waiting.remove_entry(&key),
+                None => q.waiting.pop_first(),
+            };
+            if next.is_none() {
+                q.free += 1
+            }
+            next
+        };
+        if let Some((_, give)) = next {
+            // Whoever has given up in the meantime drops it, and then it goes to the one after.
+            let _ = give.send(Place(self.0.clone()));
+        }
+    }
 }
 
 /// The time that a busy model gets, because it said that it has too many requests.
@@ -124,7 +192,7 @@ impl Client {
 
     pub fn set(&self, llm: Option<Llm>) {
         *self.connection.write().unwrap() = llm.map(|llm| {
-            Arc::new(Connection { all: Semaphore::new(llm.parallel), background: Semaphore::new((llm.parallel * 3 / 4).max(1)), rest: Mutex::default(), llm })
+            Arc::new(Connection { places: Places::new(llm.parallel), background: Semaphore::new((llm.parallel * 3 / 4).max(1)), rest: Mutex::default(), llm })
         });
         self.usage.lock().unwrap().last_problem = None;
     }
@@ -135,10 +203,10 @@ impl Client {
 
     /// Sends one question and returns the JSON object in the answer. Tries a second time if that can help. A model that has too many
     /// requests is left alone for the time it asks for: a short time is waited here, with a long one the question fails at once.
-    pub async fn ask(&self, system: &str, prompt: &str, look: Look, urgent: bool, wanted: &str) -> Result<Value, Problem> {
+    pub async fn ask(&self, system: &str, prompt: &str, look: Look, turn: Turn, wanted: &str) -> Result<Value, Problem> {
         let connection = self.connection.read().unwrap().clone().ok_or(Problem::Missing)?;
-        let _background = if urgent { None } else { Some(connection.background.acquire().await.expect("never closed")) };
-        let _place = connection.all.acquire().await.expect("never closed");
+        let _background = if turn < Turn::Later { None } else { Some(connection.background.acquire().await.expect("never closed")) };
+        let _place = connection.places.wait(turn).await;
         let (mut result, patience) = (Err(Problem::Missing), Instant::now() + PATIENCE);
         'tries: for n in 0..2 {
             loop {
@@ -289,6 +357,70 @@ mod tests {
             assert_eq!(find_json(text, "same").unwrap()["same"], json!(["s2"]), "{text}");
         }
         assert_eq!(find_json(r#"{"close": {}, "same": []}"#, "same").unwrap()["same"], json!([]));
+    }
+
+    #[tokio::test]
+    async fn a_busy_model_answers_in_the_order_of_the_turns() {
+        let (places, order) = (Places::new(1), Arc::new(Mutex::new(vec![])));
+        let first = places.wait(Turn::Later).await;
+        let mut waiting = vec![];
+        for (turn, name) in [(Turn::Later, "later"), (Turn::Rest, "rest"), (Turn::Likely, "one"), (Turn::Likely, "two"), (Turn::Now, "now")] {
+            let (places, order) = (places.clone(), order.clone());
+            waiting.push(tokio::spawn(async move {
+                let _place = places.wait(turn).await;
+                order.lock().unwrap().push(name);
+            }));
+            tokio::task::yield_now().await;
+        }
+        // One gives up while it waits. Its place is not lost.
+        let gone = tokio::spawn({
+            let places = places.clone();
+            async move { drop(places.wait(Turn::Now).await) }
+        });
+        tokio::task::yield_now().await;
+        gone.abort();
+        let _ = gone.await;
+        drop(first);
+        for w in waiting {
+            w.await.unwrap()
+        }
+        assert_eq!(*order.lock().unwrap(), ["now", "one", "two", "rest", "later"]);
+        assert_eq!(places.0.lock().unwrap().free, 1);
+    }
+
+    /// The order in which these get their turn at a model that takes one question at a time.
+    async fn order(turns: impl IntoIterator<Item = Turn>) -> Vec<Turn> {
+        let (places, order) = (Places::new(1), Arc::new(Mutex::new(vec![])));
+        let first = places.wait(Turn::Now).await;
+        let mut waiting = vec![];
+        for turn in turns {
+            let (places, order) = (places.clone(), order.clone());
+            waiting.push(tokio::spawn(async move {
+                let _place = places.wait(turn).await;
+                order.lock().unwrap().push(turn);
+            }));
+            tokio::task::yield_now().await;
+        }
+        drop(first);
+        for w in waiting {
+            w.await.unwrap()
+        }
+        std::mem::take(&mut *order.lock().unwrap())
+    }
+
+    #[tokio::test]
+    async fn nobody_waits_behind_the_others_forever() {
+        let order = order([Turn::Later, Turn::Rest].into_iter().chain([Turn::Now; 40])).await;
+        let at = |t: Turn| order.iter().position(|x| *x == t).unwrap();
+        assert!(at(Turn::Later) < 10 && at(Turn::Rest) < 20, "whoever has waited longest gets every tenth place: {order:?}");
+    }
+
+    #[tokio::test]
+    async fn in_a_rush_whoever_is_nearly_helped_goes_first_however_long_it_takes() {
+        let order = order([Turn::Likely; 120].into_iter().chain([Turn::Rest; 120]).chain([Turn::Now; 40])).await;
+        assert!(order[..45].iter().filter(|t| **t == Turn::Now).count() == 40, "{order:?}");
+        let likely = order.iter().rposition(|t| *t == Turn::Likely).unwrap();
+        assert!(order[likely..].iter().filter(|t| **t == Turn::Rest).count() >= 100, "then the likely ones, then all others: {order:?}");
     }
 
     #[test]

@@ -4,6 +4,7 @@ import path from "node:path"
 import guide from "../../shared/guide.md"
 import pkg from "../package.json" with { type: "json" }
 import type { Agent } from "../core/agent.ts"
+import type { Quiet } from "../core/helper.ts"
 import { Hive } from "../core/hive.ts"
 import { start } from "../core/newest.ts"
 import { ANSWERED, included, LOOKS, type Options, readPatterns, reports } from "../core/options.ts"
@@ -51,8 +52,13 @@ export const run: Setup = async (ctx) => {
   }
   const agentOf = async (sessionID: string) => {
     const id = await root(sessionID)
-    return { id, agent: hive.agent(id, { project, kind: "opencode", patterns, log }) }
+    return { id, agent: hive.agent(id, { project, kind: "opencode", patterns, quiet: quiet(id as never), log }) }
   }
+  /** Neither of the two starts the agent or keeps its person waiting. The line is shown at once, the text comes along with the next prompt. */
+  const quiet = (sessionID: never): Quiet => ({
+    think: async (prompt, signal) => (await ctx.session.generate({ sessionID, prompt }, { signal })).text,
+    notify: async (text, line) => void (await ctx.session.synthetic({ sessionID, text, description: `Hive: ${line}`, metadata: { hive: true }, resume: false })),
+  })
 
   // An error in a hook would stop the user's work, so nothing gets out.
   const safely = <E>(run: (event: E) => Promise<void> | void) => async (event: E) => {
@@ -64,11 +70,14 @@ export const run: Setup = async (ctx) => {
   }
 
   await ctx.session.hook("prompt", safely(async (event) => {
-    const { id } = await agentOf(event.sessionID)
+    const { id, agent } = await agentOf(event.sessionID)
     looks.delete(id)
+    if (id === event.sessionID) agent.release()
   }))
 
-  await ctx.session.hook("context", safely((event) => void event.system.push({ type: "text", text: `# Hive\n\n${guide}` } as never)))
+  // The side answers get the same words, so that the model can reuse what it has read of the session already.
+  for (const kind of ["context", "generate"] as const)
+    await ctx.session.hook(kind, safely((event: { system: unknown[] }) => void event.system.push({ type: "text", text: `# Hive\n\n${guide}` })))
 
   await ctx.session.hook("experimental.step", safely(async (event) => {
     const { id, agent } = await agentOf(event.sessionID)
@@ -88,11 +97,12 @@ export const run: Setup = async (ctx) => {
 
   const reported = reports(options.reportTools)
   await ctx.tool.hook("execute.before", async (event) => {
-    let news: string[] = []
+    let news: string[] | undefined = []
     await safely(async () => {
       const report = reported(event.tool, event.input)
       if (report) news = await (await agentOf(event.sessionID)).agent.report(report.title)
     })(undefined)
+    if (!news) throw new Error("Not run yet. Your user has written something in the meantime. Read it first; if the report is still right, run the same call again.")
     if (news.length) throw new Error(`Not run yet. Hive has news that may matter for this report. Read it first; if the report is still right, run the same call again.\n\n${news.join("\n\n")}`)
   })
 
@@ -104,6 +114,7 @@ export const run: Setup = async (ctx) => {
     if (event.background.some((b) => b.sessionID === id && b.kind === "subagent")) return
     const n = looks.get(id) ?? 0
     let news = n < LOOKS ? await agent.lastLook() : []
+    if (!news) return
     if (news.length) news.push(ANSWERED)
     else {
       const last = (await ctx.session.context({ sessionID: event.sessionID })).findLast((m) => m.type === "assistant")
@@ -131,8 +142,21 @@ export const run: Setup = async (ctx) => {
 
   const gone = new AbortController()
   void (async () => {
-    for await (const event of ctx.event.subscribe({ types: ["session.deleted"], signal: gone.signal })) {
+    for await (const event of ctx.event.subscribe({ types: ["session.deleted", "session.inbox.enqueued", "session.execution.interrupted", "session.execution.failed"], signal: gone.signal })) {
       const id = event.data.sessionID
+      if (event.type === "session.inbox.enqueued") {
+        // Its person wants something else than a prompt, like /compact.
+        if (event.data.item.type !== "synthetic") hive.known(id)?.release()
+        continue
+      }
+      if (event.type !== "session.deleted") {
+        // The idle hook does not run now. A subagent that has stopped reads nothing for its agent any more.
+        for (const [of, voice] of voices) if (of === id || voice === id) voices.delete(of)
+        // Stopped by its person or by an error. It does not go on by itself, so nobody waits for it, and Hive does not start it.
+        hive.known(id)?.release()
+        hive.known(id)?.idle()
+        continue
+      }
       if (hive.known(id)) hive.remove(id)
       for (const map of [roots, voices, looks]) map.delete(id)
     }

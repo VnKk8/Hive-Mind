@@ -39,14 +39,16 @@ const freePort = () =>
     })
   })
 
-/** `script(sessionID, n, messages)` answers the n-th request of an agent. For Hive's search, "the fee rule ..." fits every check with the word "fee", and everybody who works on "the fee feature" does the same. */
-export async function startModel(script) {
-  const requests = [], counts = new Map()
+/** `script(sessionID, n, messages)` answers the n-th request of an agent. For Hive's search, which needs 6 seconds for "a slow search", "the fee rule ..." fits every check with the word "fee", and everybody who works on "the fee feature" does the same.
+ *  `aside(sessionID, messages)` answers for an agent that has finished, by default with nothing to say. */
+export async function startModel(script, aside = () => '{"say":[],"solved":[],"tell":""}') {
+  const requests = [], asides = [], counts = new Map()
   const server = createServer(async (request, response) => {
     let raw = ""
     for await (const chunk of request) raw += chunk
     const body = JSON.parse(raw || "{}"), prompt = body.messages?.at(-1)?.content
     if (typeof prompt === "string" && prompt.startsWith("Agents online now:")) {
+      if (/^- s\d+\/p\d+: .*a slow search/m.test(prompt)) await sleep(6000)
       const rules = [...prompt.matchAll(/^\((s\d+\.\d+)\) knows: .*?(\w+) rule/gm)]
       const fits = Object.fromEntries([...prompt.matchAll(/^- (s\d+\/p\d+): (.*)/gm)].map((m) => [m[1], { exact: rules.filter((r) => m[2].includes(r[2])).map((r) => r[1]), maybe: [] }]))
       return response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ lines: {}, fits }) } }], usage: { total_tokens: 100 } }))
@@ -56,10 +58,11 @@ export async function startModel(script) {
       const same = feature ? [...others.matchAll(/^\[(s\d+)\] (.*)/gm)].filter((m) => m[2].includes(feature)).map((m) => m[1]) : []
       return response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ close: {}, same }) } }], usage: { total_tokens: 100 } }))
     }
-    const id = request.headers["x-opencode-session-id"], agent = body.tools?.length > 0
+    const id = request.headers["x-opencode-session-id"], side = typeof prompt === "string" && prompt.startsWith("[Hive] You have finished"), agent = !side && body.tools?.length > 0
+    if (side) asides.push({ id, messages: body.messages })
     const n = agent ? (counts.get(id) ?? 0) + 1 : 0
     if (agent) counts.set(id, n), requests.push({ id, n, messages: body.messages, tools: body.tools.map((t) => t.function?.name) })
-    const answer = agent ? await script(id, n, body.messages) : say("A title")
+    const answer = side ? say(await aside(id, body.messages)) : agent ? await script(id, n, body.messages) : say("A title")
     response.writeHead(200, { "content-type": "text/event-stream" })
     const send = (delta, finish_reason = null) => response.write(`data: ${JSON.stringify({ id: "c", object: "chat.completion.chunk", created: 1, model: body.model, choices: [{ index: 0, delta, finish_reason }] })}\n\n`)
     if (answer.call) send({ role: "assistant", tool_calls: [{ index: 0, id: `call_${requests.length}_${n}`, type: "function", function: { name: answer.call.name, arguments: JSON.stringify(answer.call.input) } }] }), send({}, "tool_calls")
@@ -68,7 +71,7 @@ export async function startModel(script) {
   })
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve))
   return {
-    url: `http://127.0.0.1:${server.address().port}/v1`, requests,
+    url: `http://127.0.0.1:${server.address().port}/v1`, requests, asides,
     of: (id) => requests.filter((r) => r.id === id),
     stop: () => (server.closeAllConnections(), server.close()),
   }

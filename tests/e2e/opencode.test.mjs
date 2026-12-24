@@ -6,7 +6,7 @@ import path from "node:path"
 import { call, installedFile, say, sleep, startHive, startModel, startOpenCode, until } from "./lab.mjs"
 
 const PEOPLE = [["ann", "A"], ["ben", "B"], ["cat", "C"], ["dan", "D"], ["eve", "E"], ["fay", "F"], ["gus", "G"], ["hal", "G"]]
-const scripts = new Map()
+const scripts = new Map(), asides = new Map()
 const text = (messages) => messages.map((m) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content))).join("\n")
 const shell = (code) => call("shell", { command: `node -e "${code}"`, description: "run" })
 const pause = (ms) => shell(`setTimeout(()=>console.log(1),${ms})`)
@@ -20,7 +20,7 @@ const subagent = (n, messages) => (n === 1 ? failing("stock is 5", "received 3")
 let model, hive
 const running = []
 before(async () => {
-  model = await startModel((id, n, messages) => (scripts.get(id) ?? (text(messages).includes("Run the stock checks") ? subagent : () => say("Done.")))(n, messages))
+  model = await startModel((id, n, messages) => (scripts.get(id) ?? (text(messages).includes("Run the stock checks") ? subagent : () => say("Done.")))(n, messages), (id, messages) => (asides.get(id) ?? (() => '{"say":[]}'))(messages))
   hive = await startHive(model.url, PEOPLE)
 })
 after(async () => {
@@ -82,19 +82,69 @@ describe("Hive in OpenCode", { concurrency: 3 }, () => {
     assert.equal(fs.readFileSync(path.join(a.dir, "config", "opencode", "hive", "index.js"), "utf8"), installedFile("opencode.js", true))
   })
 
-  test("an idle session is never woken", async () => {
+  const session = async (on, id) => (await on.api("GET", `/api/session/${id}/message?limit=100`)).data.map((m) => m.type)
+
+  test("an idle session is never woken, and still answers a colleague", async () => {
     const [c, d] = await Promise.all([pc("cat"), pc("dan")])
     const idle = await c.start("maps", "Test the maps", (n) => (n === 1 ? profile("the city rule covers every map") : say("Finished.")))
+    asides.set(idle, (messages) => JSON.stringify({ say: [{ room: text(messages.slice(-1)).match(/You are in room (r\d+)/)[1], text: "It also covers the new maps." }], solved: [], tell: "Somebody asked." }))
     await until(() => model.of(idle).length === 2, 20_000, "two steps")
     await c.idle(idle)
+    const before = await session(c, idle)
     const asker = await d.start("search", "Test the search", (n) => [profile("x"), failing("city is found", "not found")][n - 1] ?? say("Report."))
-    await until(() => d.seen(asker).includes("the city rule covers every map"), 30_000, () => d.seen(asker).slice(-2000))
+    await until(() => d.seen(asker).includes("It also covers the new maps."), 30_000, () => d.seen(asker).slice(-2000))
     await d.idle(asker)
     await sleep(1500)
     assert.equal(model.of(idle).length, 2, "still idle")
+    assert.deepEqual(await session(c, idle), before, "its person sees nothing of it")
+    const side = model.asides.find((a) => a.id === idle).messages
+    assert.ok(text(side).includes("The problem there: city is found: not found") && text(side).includes("the city rule covers every map"), "it knows what its agent knows")
+    assert.deepEqual(side.filter((m) => m.role === "system"), model.of(idle)[1].messages.filter((m) => m.role === "system"), "the model can reuse what it has read already")
     await c.prompt(idle, "Go on")
     await until(() => model.of(idle).length === 3, 20_000, "the next prompt")
-    assert.ok(c.seen(idle).includes("The problem there: city is found: not found"), "it reads the message with the next prompt")
+    assert.match(c.seen(idle), /said in your name:\n- room r\d+: "It also covers the new maps\."/)
+  })
+
+  test("help that comes after the report is one quiet line for the person, and the agent knows it with the next prompt", async () => {
+    const [a, b] = await Promise.all([pc("cat"), pc("dan")])
+    const line = "wind is calm: the check is outdated, the wind rule is new."
+    const asker = await a.start("weather", "Test the weather", (n) => [profile("own"), failing("wind is calm", "storm")][n - 1] ?? say(`Report ${n}.`))
+    asides.set(asker, (messages) => JSON.stringify({ say: [], solved: [], tell: text(messages.slice(-1)).includes("the wind rule is new") ? line : "" }))
+    // One more report after it has heard that nobody was found.
+    await until(() => model.of(asker).length >= 4, 30_000, () => a.output().slice(-800))
+    assert.ok(a.seen(asker).includes("Nobody found yet"))
+    await a.idle(asker)
+    const steps = model.of(asker).length, before = await session(a, asker)
+    await b.start("sensors", "Read the sensors", (n) => (n === 1 ? profile("the wind rule is new") : say("Finished.")))
+    const shown = async () => JSON.stringify(await a.api("GET", `/api/session/${asker}/inbox`).catch(() => "")) + JSON.stringify((await a.api("GET", `/api/session/${asker}/message?limit=100`)).data)
+    await until(async () => (await shown()).includes(`Hive: ${line}`), 20_000, () => a.output().slice(-1500))
+    await sleep(1000)
+    assert.equal(model.of(asker).length, steps, "the agent was not started")
+    assert.ok(!(asker in ((await a.api("GET", "/api/session/active")).data ?? {})), "and does not look busy")
+    assert.deepEqual((await session(a, asker)).filter((t) => t !== "synthetic"), before.filter((t) => t !== "synthetic"))
+    await a.prompt(asker, "Go on")
+    await until(() => model.of(asker).length > steps, 20_000, "the next prompt")
+    const next = a.seen(asker)
+    assert.ok(next.includes("Your user has already seen this line") && next.includes(line) && next.includes("the wind rule is new"))
+    assert.ok(next.indexOf("the wind rule is new") < next.lastIndexOf("Go on"), "before the question of its person")
+  })
+
+  test("the person never waits for Hive: a new prompt is read at once, and a stopped agent stays stopped", async () => {
+    const [a, b, c] = await Promise.all([pc("ann"), pc("ben"), pc("cat")])
+    const helper = await b.start("tides", "Test the tides", (n) => (n === 1 ? profile("the tide rule is new") : say("Finished.")))
+    await until(() => model.of(helper).length === 2, 20_000, "helper")
+    const script = (n) => [profile("own"), failing("tide is low", "a slow search")][n - 1] ?? say(`Report ${n}.`)
+    const [goes, stops] = await Promise.all([a.start("harbour", "Test the harbour", script), c.start("beach", "Test the beach", script)])
+    await until(() => model.of(goes).length === 3 && model.of(stops).length === 3, 20_000, "two reports")
+    await sleep(700)
+    const from = Date.now()
+    await Promise.all([a.prompt(goes, "My next question"), c.api("POST", `/api/session/${stops}/interrupt`, {})])
+    await until(() => a.seen(goes).includes("My next question"), 20_000, () => a.output().slice(-800))
+    assert.ok(Date.now() - from < 2500, `read after ${Date.now() - from} ms`)
+    await sleep(7500)
+    assert.equal(model.of(stops).length, 3, "Hive does not start it again")
+    await c.prompt(stops, "Go on")
+    await until(() => c.seen(stops).includes("the tide rule is new"), 20_000, () => c.seen(stops).slice(-1500))
   })
 
   test("two teammates on the same work meet before anything fails, and a bug found by eye is looked up before it is filed", async () => {
