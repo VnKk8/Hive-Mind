@@ -14,6 +14,8 @@ use std::{
 };
 
 pub const TEXT: usize = 600;
+/// Characters of the name of a check.
+const NAME: usize = 200;
 const LEARNED: usize = 10;
 /// One fact fits easily. Several facts in one line are hard to find and hard to quote.
 const LINE: usize = 400;
@@ -40,6 +42,29 @@ const QUIET_ROOM: Duration = Duration::from_secs(2 * 3600);
 pub const STAYS: Duration = Duration::from_secs(10 * 60);
 const OLD_TROUBLE: Duration = Duration::from_secs(8 * 3600);
 const SEARCH_AGAIN: Duration = Duration::from_secs(10 * 60);
+/// The names that a text has in it as words of their own: "fee" is not in "coffee", and in "the express fee" it is not meant if there is a check "express fee".
+fn spoken_of<'a>(text: &str, names: impl Iterator<Item = &'a str>) -> Vec<String> {
+    let mut text = text.to_lowercase();
+    let mut names: Vec<(String, &str)> = names.map(|n| (n.to_lowercase(), n)).filter(|n| !n.0.is_empty()).collect();
+    names.sort_by_key(|n| std::cmp::Reverse(n.0.len()));
+    let apart = |c: Option<char>| c.is_none_or(|c| !c.is_alphanumeric());
+    let mut found: Vec<String> = vec![];
+    let mut last = String::new();
+    for (small, name) in names {
+        // The same name once more, or the same in other letters.
+        if small == last {
+            found.push(name.into());
+            continue;
+        }
+        if text.match_indices(&small).any(|(i, _)| apart(text[..i].chars().next_back()) && apart(text[i + small.len()..].chars().next())) {
+            text = text.replace(&small, "\0");
+            found.push(name.into());
+            last = small
+        }
+    }
+    found
+}
+
 /// Whoever has waited for its person this long is resting: nobody brings it into a room, and Live does not show it.
 const LONG_IDLE: Duration = Duration::from_secs(30 * 60);
 /// A program whose connection broke is away after this time, one that never holds a connection after the longer one.
@@ -65,6 +90,8 @@ struct Open {
     text: String,
     question: bool,
     solved: bool,
+    /// Hive keeps what the report of its agent said about it at this step. It stays open, because a colleague may still know better.
+    kept: Option<u64>,
     since: Instant,
     /// Its agent knows that nobody was found.
     nobody: bool,
@@ -157,6 +184,8 @@ pub struct Session {
     /// When it last wrote down something new.
     learned_at: Instant,
     keys: u32,
+    /// The entries of the knowledge base that its answers have become: it is no second opinion on itself. And whether they are the words of its report.
+    saved: HashMap<u64, bool>,
     contact: Instant,
     lost: Option<Instant>,
     /// Knows already that the search does not work, or that it has used up its searches.
@@ -267,6 +296,8 @@ struct Post {
     from: String,
     /// With its line breaks, because only people read it here.
     text: String,
+    /// What the agent really said, if not everybody may read that. It is shown nowhere.
+    said: String,
     at: SystemTime,
     settled: bool,
     question: bool,
@@ -276,6 +307,8 @@ struct Post {
     about: Option<String>,
     /// Only these have heard it, because the room rested or it was said in another one.
     only: Option<Vec<String>>,
+    /// As which answer Hive keeps it.
+    answer: Option<u64>,
 }
 
 /// What somebody says in a room.
@@ -339,9 +372,22 @@ struct Room {
     merged: Option<String>,
 }
 
+/// The answer that is being saved right now. It may be replaced meanwhile.
+struct Saving {
+    id: u64,
+    by: String,
+    report: bool,
+    /// If somebody has removed it: whose it was and where it was said.
+    removed: Option<(String, String)>,
+}
+
 #[derive(Debug, Clone)]
 struct Answer {
     id: u64,
+    /// The agent that has said it, and whether that was only in its report. Then its problem is still open, and its own words do not explain it.
+    by: String,
+    report: bool,
+    problems: Vec<String>,
     team: String,
     about: String,
     text: String,
@@ -465,8 +511,7 @@ pub struct Swarm {
     rooms: Vec<Room>,
     memory: VecDeque<Answer>,
     known: VecDeque<Known>,
-    /// The answer that is being saved right now. If it is removed meanwhile, whose it was and where it was said.
-    saving: Option<(u64, Option<(String, String)>)>,
+    saving: Option<Saving>,
     objections: VecDeque<Objection>,
     /// The address of the knowledge base, to notice when it is another one.
     base: Option<String>,
@@ -625,6 +670,7 @@ impl Swarm {
                 lost: None,
                 told: false,
                 limited: false,
+                saved: HashMap::new(),
             },
         );
         self.note("joined", None, vec![team]);
@@ -918,7 +964,7 @@ impl Swarm {
         let Some(s) = self.sessions.get_mut(id) else { return vec![] };
         let (mut fresh, mut opened, mut full) = (vec![], vec![], false);
         for (name, text) in checks {
-            let (name, text) = (clean(name, 200), clean(text, TEXT));
+            let (name, text) = (clean(name, NAME), clean(text, TEXT));
             if name.is_empty() {
                 continue;
             }
@@ -928,6 +974,7 @@ impl Swarm {
                 }
                 if !old.solved {
                     old.text = text;
+                    old.kept = None;
                     // The same check fails with another value: worth a new search, but not after every single run.
                     if alone.contains(&old.key) && now.duration_since(old.since) > SEARCH_AGAIN {
                         old.since = now;
@@ -948,7 +995,7 @@ impl Swarm {
             s.searches.push_back(now);
             s.keys += 1;
             let key = format!("p{}", s.keys);
-            s.troubles.push(Open { key: key.clone(), name, text, question: false, solved: false, since: now, nobody: false, topic: key.clone() });
+            s.troubles.push(Open { key: key.clone(), name, text, question: false, solved: false, kept: None, since: now, nobody: false, topic: key.clone() });
             opened.push(key.clone());
             fresh.push(key);
         }
@@ -974,7 +1021,17 @@ impl Swarm {
         let s = self.sessions.get_mut(id).ok_or("NOT SENT: unknown session.")?;
         s.keys += 1;
         let key = format!("p{}", s.keys);
-        s.troubles.push(Open { key: key.clone(), name: "question".into(), text, question: true, solved: false, since: now, nobody: false, topic: key.clone() });
+        s.troubles.push(Open {
+            key: key.clone(),
+            name: "question".into(),
+            text,
+            question: true,
+            solved: false,
+            kept: None,
+            since: now,
+            nobody: false,
+            topic: key.clone(),
+        });
         let team = s.team.clone();
         self.open_case(id, &key, true, now);
         self.note("question", None, vec![team]);
@@ -1012,13 +1069,32 @@ impl Swarm {
         (!a.own || a.team == team) && self.may_all(team, &a.teams)
     }
 
+    /// Failing checks that are still open, by name.
+    pub fn open_checks(&self, me: &str) -> Vec<String> {
+        self.sessions.get(me).into_iter().flat_map(|s| &s.troubles).filter(|t| !t.solved && !t.question).map(|t| t.name.clone()).collect()
+    }
+
+    /// Those of a finished agent with a helper about which Hive knows nothing yet. What it has found out itself is only in its report, and its helper can still say so.
+    pub fn unsettled(&self, me: &str) -> Vec<String> {
+        let Some(s) = self.sessions.get(me).filter(|s| s.quiet) else { return vec![] };
+        // If it has gone on since then, its next report may say something else.
+        let known = |t: &Open| t.kept.is_some_and(|at| s.steps <= at);
+        s.troubles.iter().filter(|t| !t.solved && !known(t) && !t.question).map(|t| t.name.clone()).collect()
+    }
+
+    /// Without the entries that are the words of its own report.
+    pub fn of_others(&self, me: &str, mut found: Vec<Entry>) -> Vec<Entry> {
+        found.retain(|e| !self.sessions.get(me).is_some_and(|s| s.saved.get(&e.id) == Some(&true)));
+        found
+    }
+
     /// Everybody an agent may meet, and the answers it may see. Those that the knowledge base has just shown are left out: it knows best what became of them.
     pub fn cards(&self, me: &str, shown: &[u64]) -> Vec<Card> {
         let Some(mine) = self.sessions.get(me).map(|s| s.team.clone()) else { return vec![] };
         let mut cards: Vec<Card> =
             self.sessions.keys().filter(|id| *id != me).filter_map(|id| self.card(id, None)).filter(|c| self.may(&mine, &c.team)).collect();
         let twice = |a: &Answer| matches!(&a.keep, Keep::Done(k) if k.written && shown.contains(&k.entry));
-        let answers: Vec<_> = self.memory.iter().filter(|a| self.may_read(&mine, a) && !twice(a)).collect();
+        let answers: Vec<_> = self.memory.iter().filter(|a| (a.by != me || !a.report) && self.may_read(&mine, a) && !twice(a)).collect();
         for (i, part) in answers.chunks(PER_CARD).enumerate() {
             cards.push(Card {
                 id: format!("m{}", i + 1),
@@ -1541,10 +1617,10 @@ impl Swarm {
             self.sessions.get_mut(me).expect("there").troubles.iter_mut().filter(|x| x.key == t.key).for_each(|x| x.nobody = true)
         }
         if left.iter().any(|t| t.question) {
-            self.mention(me, None, "[Hive] Nobody online seems to know about your question yet.".into())
+            self.mention(me, None, "[Hive] Nobody online seems to know about your question yet. If you find the answer yourself, say it with hive_solved, room \"question\", so that the next one gets it.".into())
         }
         if !names.is_empty() {
-            self.tell(me, None, format!("[Hive] Nobody found yet for: {}. The search can miss people, above all when they use other words. If what you know does not settle it, describe with hive_ask what you see.", names.join(", ")), [])
+            self.tell(me, None, format!("[Hive] Nobody found yet for: {}. The search can miss people, above all when they use other words. If what you know does not settle it, describe with hive_ask what you see. Once you know the answer yourself, say it with hive_solved, with the name of the check as the room: only then does the next one who runs into it find it.", names.join(", ")), [])
         }
     }
 
@@ -2053,6 +2129,86 @@ impl Swarm {
         }
     }
 
+    /// The agent names its own problem instead of a room: a failing check, or "question" for the one that nobody knew.
+    fn named(&self, me: &str, name: &str) -> Option<Open> {
+        const MARKS: [char; 3] = ['"', '\'', '`'];
+        let bare = |t: &str| t.trim_matches(MARKS).trim().to_lowercase();
+        let (name, short) = (clean(name, TEXT), clean(name, NAME));
+        if bare(&name).is_empty() && short.is_empty() {
+            return None;
+        }
+        // One that is settled can be corrected while its room is there.
+        let all = &self.sessions.get(me)?.troubles;
+        let settled = |t: &&Open| t.solved && !t.question && self.room_of(me, &t.key).is_some_and(|r| self.lives(r));
+        for list in [all.iter().rev().filter(|t| !t.solved).collect::<Vec<_>>(), all.iter().rev().filter(settled).collect()] {
+            for given in [short.as_str(), short.trim_matches(MARKS).trim()] {
+                if let Some(t) = list.iter().find(|t| !t.question && !given.is_empty() && t.name == given) {
+                    return Some((*t).clone());
+                }
+            }
+            let same = |a: &str, b: &str| !bare(b).is_empty() && bare(a) == bare(b);
+            let asked = |t: &Open| self.room_of(me, &t.key).is_none() && (same(&t.name, &name) || same(&t.text, &name));
+            let fits: Vec<_> = list.into_iter().filter(|t| if t.question { asked(t) } else { same(&t.name, &short) }).collect();
+            // Two that differ only in capitals, or two questions: the agent has to say which one.
+            match fits[..] {
+                [] => {}
+                [one] => return Some(one.clone()),
+                _ => return None,
+            }
+        }
+        None
+    }
+
+    /// Where a problem is settled. If nobody was found for it, there is no room yet.
+    fn room_for(&mut self, me: &str, trouble: &Open, now: Instant) -> Result<usize, String> {
+        if let Some(r) = self.room_of(me, &trouble.key) {
+            let id = self.rooms[r].id.clone();
+            return self.member(me, &id);
+        }
+        let r = self.problem_room(me, trouble, now);
+        if trouble.question {
+            // The check that it was about stays open, and this is not its room.
+            let id = self.rooms[r].id.clone();
+            self.sessions.get_mut(me).expect("checked").rooms.insert(trouble.key.clone(), id);
+            self.join(r, me, true);
+        } else {
+            self.move_in(me, &trouble.key, r)
+        }
+        Ok(r)
+    }
+
+    /// Whose words this agent may have heard in its rooms, and whether some of them have to stay in its own team. An answer about something else may repeat them.
+    fn heard(&self, me: &str) -> (Vec<String>, bool) {
+        let team = &self.sessions[me].team;
+        let rooms = || self.rooms.iter().filter(|r| r.members.iter().any(|m| m == me));
+        let links = rooms().flat_map(|r| &r.maybe).map(|l| self.teams_of(l)).filter(|t| self.may_all(team, t)).flatten();
+        let teams: BTreeSet<String> = rooms().flat_map(|r| r.teams.iter().cloned()).chain(links).collect();
+        let (teams, apart): (Vec<String>, Vec<String>) = teams.into_iter().partition(|t| self.may(team, t));
+        (teams, !apart.is_empty() || rooms().any(|r| r.own))
+    }
+
+    /// What is still open without a room, for an agent that named something else.
+    fn unnamed(&self, me: &str, room: &str, error: String) -> String {
+        // That room is over. Its answer belongs to none of the others.
+        if self.last_of(room.trim()).is_some() {
+            return error;
+        }
+        let open = self.sessions.get(me).into_iter().flat_map(|s| &s.troubles).filter(|t| !t.solved && self.room_of(me, &t.key).is_none());
+        let (questions, checks): (Vec<&Open>, Vec<&Open>) = open.partition(|t| t.question);
+        let mut names: Vec<String> = checks.iter().map(|t| t.name.clone()).collect();
+        match questions[..] {
+            [] => {}
+            [_] => names.push("question".into()),
+            _ => names.extend(questions.iter().map(|t| format!("\"{}\"", t.text))),
+        }
+        if names.is_empty() {
+            error
+        } else {
+            let which = if questions.len() > 1 { "the name of the failing check or the words of your question" } else { "the name of the failing check" };
+            format!("{error} For a problem without a room give {which} as the room: {}.", names.join(", "))
+        }
+    }
+
     pub fn say(&mut self, me: &str, room: &str, text: &str, now: Instant) -> Result<String, String> {
         self.rouse(me, now);
         let needed = self.needed_elsewhere(me, room);
@@ -2150,18 +2306,20 @@ impl Swarm {
                 return Err("NOT SENT: nobody else is in that room. Use hive_ask to ask everybody.".into());
             }
         }
-        let shown = hidden.map_or(shown, String::from);
+        let (said, shown) = (shown.clone(), hidden.map_or(shown, String::from));
         let after = self.sessions[me].helps(now).is_some();
         let only = self.rooms[r].rest.is_some().then(|| hearing.clone());
         self.rooms[r].posts.push(Post {
             from: me.into(),
             text: shown,
+            said,
             at: SystemTime::now(),
             settled,
             question: what == Say::Question,
             after,
             about: None,
             only,
+            answer: None,
         });
         self.rooms[r].active = now;
         let room = &mut self.rooms[r];
@@ -2214,41 +2372,140 @@ impl Swarm {
     }
 
     /// The answer stays with Hive for the next one who runs into it.
-    pub fn solved(&mut self, me: &str, room: &str, answer: &str, now: Instant) -> Result<(), String> {
+    pub fn solved(&mut self, me: &str, room: &str, answer: &str, now: Instant) -> Result<String, String> {
         self.rouse(me, now);
-        let r = self.member(me, room)?;
-        let (shown_answer, answer) = (lines(answer, TEXT), clean(answer, TEXT));
+        let (shown, answer) = (lines(answer, TEXT), clean(answer, TEXT));
         if answer.is_empty() {
             return Err("NOT SENT: no answer.".into());
         }
-        self.count_post(me, now)?;
-        self.stir(r, now);
+        let (r, only) = match self.member(me, room) {
+            Ok(r) => (r, None),
+            Err(e) => {
+                let own = self.named(me, room).ok_or_else(|| self.unnamed(me, room, e))?;
+                self.count_post(me, now)?;
+                (self.room_for(me, &own, now)?, Some(own))
+            }
+        };
         // A question about the same that is still being searched for is settled as well.
         let open: Vec<String> = self.sessions[me].troubles.iter().filter(|t| !t.solved).map(|t| t.key.clone()).collect();
         for key in open {
-            if !self.has_room(me, &key) && self.home(me, &key) == Some(r) {
+            // The answer to a question does not settle the check that it was about, and one check does not settle another.
+            let along = only.as_ref().is_none_or(|o| !o.question && self.trouble(me, &key).is_some_and(|t| t.question));
+            if along && !self.has_room(me, &key) && self.home(me, &key) == Some(r) {
                 self.move_in(me, &key, r)
             }
         }
-        self.post(me, r, &shown_answer, Say::Settled, now)?;
+        let (mut about, open) = self.is_answered(me, r, &answer, only.as_ref())?;
+        about.iter_mut().for_each(|t| t.kept = None);
+        if only.is_none() {
+            self.count_post(me, now)?
+        }
+        self.stir(r, now);
         // Somebody who only helps may be wrong about the case of another one.
         let mine = self.rooms[r].askers.iter().any(|a| a == me);
         self.rooms[r].solved |= mine || self.rooms[r].work;
+        self.settled_in(me, r, &shown, only.is_some(), now)?;
+        for t in self.sessions.get_mut(me).expect("member").troubles.iter_mut().filter(|t| about.iter().any(|a| a.key == t.key)) {
+            t.solved = true
+        }
+        self.keep_answer(me, Some(r), about, only.as_ref(), (shown, answer), mine);
         let id = self.rooms[r].id.clone();
-        let s = self.sessions.get_mut(me).expect("member");
-        let (my_team, project) = (s.team.clone(), s.project.clone());
-        let here: Vec<String> = s.rooms.iter().filter(|(_, x)| **x == id).map(|(k, _)| k.clone()).collect();
-        for t in &mut s.troubles {
-            if here.contains(&t.key) {
-                t.solved = true
+        self.close_finished_rooms(now);
+        Ok(if open.is_empty() {
+            "SENT. Hive keeps the answer for the next one.".into()
+        } else {
+            format!(
+                "SENT. Hive keeps the answer for the next one. Still open in room {id}: {}. If you know the answer to that too, say it with the name of the check as the room.",
+                open.join(", ")
+            )
+        })
+    }
+
+    /// What the report of a finished agent says about its check. It is kept for the next one, but the check stays open: whoever is still asked may know better.
+    pub fn reported(&mut self, me: &str, check: &str, answer: &str, now: Instant) -> Result<String, String> {
+        let (shown, answer) = (lines(answer, TEXT), clean(answer, TEXT));
+        if answer.is_empty() {
+            return Err("NOT SENT: no answer.".into());
+        }
+        let own = self.named(me, check).filter(|t| !t.question && !t.solved).ok_or("NOT SENT: there is no open check with that name.")?;
+        self.count_post(me, now)?;
+        let r = self.room_of(me, &own.key).filter(|r| self.lives(*r));
+        if let Some(r) = r {
+            let answered = self.rooms[r].answered.contains(me);
+            self.settled_in(me, r, &shown, true, now)?;
+            // It does not answer what a colleague has asked.
+            if !answered {
+                self.rooms[r].answered.remove(me);
             }
         }
+        let s = self.sessions.get_mut(me).expect("there");
+        let kept = Some(s.steps);
+        s.troubles.iter_mut().filter(|t| t.key == own.key).for_each(|t| t.kept = kept);
+        let own = Open { kept, ..own };
+        self.keep_answer(me, r, vec![own.clone()], Some(&own), (shown, answer), true);
+        Ok("SENT. Hive keeps the answer for the next one.".into())
+    }
+
+    /// Agents ask about several things at once, so a room can hold more than one problem. The answer belongs to those of its own agent that it is about.
+    /// Also gives the names of its checks there that stay open.
+    fn is_answered(&self, me: &str, r: usize, answer: &str, only: Option<&Open>) -> Result<(Vec<Open>, Vec<String>), String> {
+        let s = &self.sessions[me];
+        let room = &self.rooms[r];
+        let (questions, checks): (Vec<&Open>, Vec<&Open>) = s.troubles.iter().filter(|t| s.rooms.get(&t.key) == Some(&room.id)).partition(|t| t.question);
+        let names = spoken_of(answer, checks.iter().map(|t| t.name.as_str()));
+        let mut about: Vec<&Open> = match only {
+            Some(own) => questions.iter().chain(&checks).filter(|t| t.key == own.key).copied().collect(),
+            None => checks.iter().filter(|t| names.is_empty() || names.contains(&t.name)).copied().collect(),
+        };
+        // If something there is still open, it is not about what was settled before. If not, it corrects that.
+        let asked = only.is_none() && names.is_empty() && questions.iter().any(|t| !t.solved);
+        if asked || about.iter().any(|t| !t.solved) {
+            about.retain(|t| !t.solved)
+        }
+        let open: Vec<String> = checks.iter().filter(|t| !t.solved && about.iter().all(|a| a.key != t.key)).map(|t| t.name.clone()).collect();
+        if only.is_none() && !open.is_empty() && !about.is_empty() && about.iter().all(|t| t.solved) {
+            return Err(format!(
+                "NOT SENT: {} is settled already, and this is still open in room {}: {}. Give the name of the check that you mean as the room.",
+                names.join(", "),
+                room.id,
+                open.join(", ")
+            ));
+        }
+        // A question in it was about the checks. If the agent has named a check, it is over with the last of them.
+        if only.is_none() || open.is_empty() {
+            let more: Vec<&Open> = questions.iter().filter(|t| !t.solved && about.iter().all(|a| a.key != t.key)).copied().collect();
+            about.extend(more)
+        }
+        Ok((about.into_iter().cloned().collect(), open))
+    }
+
+    /// Tells a room how a problem was settled. `other`: the answer is about one problem of its agent, and may repeat what was said to it in other rooms.
+    fn settled_in(&mut self, me: &str, r: usize, answer: &str, other: bool, now: Instant) -> Result<(), String> {
+        let own = self.rooms[r].own;
+        if other {
+            let (teams, limited) = self.heard(me);
+            self.rooms[r].own |= limited || !self.rooms[r].teams.iter().all(|t| self.may_all(t, &teams))
+        }
+        // One reason for several checks is said once.
+        let last = self.rooms[r].posts.iter().rev().find(|p| p.from == me && p.settled);
+        let twice = last.is_some_and(|p| p.said == answer && (p.text == answer || self.rooms[r].own));
+        let done = if twice { Ok(()) } else { self.post(me, r, answer, Say::Settled, now) };
+        self.rooms[r].own = own;
+        done
+    }
+
+    fn keep_answer(&mut self, me: &str, r: Option<usize>, about: Vec<Open>, only: Option<&Open>, (shown_answer, answer): (String, String), mine: bool) {
+        let report = about.iter().any(|t| t.kept.is_some());
+        let problems: Vec<String> = about.iter().map(|t| t.key.clone()).collect();
+        let s = &self.sessions[me];
+        let (my_team, project) = (s.team.clone(), s.project.clone());
         // An answer to a question about a problem is not yet the end of that problem.
-        for c in self.cases.iter_mut().filter(|c| c.session == me && here.contains(&c.key)) {
+        for c in self.cases.iter_mut().filter(|c| c.session == me && about.iter().any(|t| t.key == c.key)) {
             c.settled = true
         }
-        let room = &self.rooms[r];
-        let sure: Vec<&Line> = room.lines.iter().filter(|l| l.sure && matches!(l.from, Source::Session(_))).collect();
+        let checks: Vec<&Open> = about.iter().filter(|t| !t.question).collect();
+        let room = r.map(|r| &self.rooms[r]);
+        let sure: Vec<&Line> = room.iter().flat_map(|r| &r.lines).filter(|l| l.sure && matches!(l.from, Source::Session(_))).collect();
         let rests_on: Vec<String> = sure
             .iter()
             .map(|l| match &l.from {
@@ -2257,31 +2514,49 @@ impl Swarm {
             })
             .collect();
         let rests = if rests_on.is_empty() { String::new() } else { format!(" Colleagues said: {}", rests_on.join(" / ")) };
-        let about = room.text.clone();
+        let (about, check, place) = match (&checks[..], only, room) {
+            ([], Some(question), _) => (question.full(), None, project.clone()),
+            ([], None, Some(room)) => (room.text.clone(), room.check.clone(), room.project.clone()),
+            ([], None, None) => return,
+            _ => {
+                let all = |of: fn(&Open) -> String, by: &str| checks.iter().map(|t| of(t)).collect::<Vec<_>>().join(by);
+                (all(Open::full, " / "), Some(all(|t| t.name.clone(), " and ")), project.clone())
+            }
+        };
         let text = told(&format!("{}, {project}", team(&my_team)), &about, &answer, &rests);
         // It may quote a possible link, and nobody else has seen that.
-        let teams = room.teams.iter().cloned().chain(room.maybe.iter().flat_map(|l| self.teams_of(l))).collect();
-        let own = room.own;
+        let mut teams: BTreeSet<String> = room.iter().flat_map(|r| r.teams.iter().cloned().chain(r.maybe.iter().flat_map(|l| self.teams_of(l)))).collect();
+        teams.insert(my_team.clone());
+        let mut own = room.is_some_and(|r| r.own);
+        if only.is_some() {
+            let (heard, limited) = self.heard(me);
+            teams.extend(heard);
+            own |= limited
+        }
         let entry = |l: &Line| match &l.from {
             Source::Known(id) => Some(*id),
             Source::Memory(id) => self.remembered(*id).and_then(|a| if let Keep::Done(k) = &a.keep { Some(k.entry) } else { None }),
             Source::Session(_) => None,
         };
-        let shown: Vec<u64> = room.lines.iter().chain(&room.maybe).filter_map(entry).collect();
-        let head = format!("{} in {}", if room.check.is_some() { "Failed check" } else { "Question" }, room.project);
+        let shown: Vec<u64> = room.iter().flat_map(|r| r.lines.iter().chain(&r.maybe)).filter_map(entry).collect();
+        let head = format!("{} in {}", if check.is_some() { "Failed check" } else { "Question" }, place);
         let written = told(&head, &about, &answer, &rests);
-        let topic = match &room.check {
+        let topic = match &check {
             // "total, error: timeout" would look like two topics.
-            Some(name) => format!("failure:{}/{}", room.project, name.replace([',', ';'], " ").split_whitespace().collect::<Vec<_>>().join(" ")),
-            None => format!("question:{}", room.project),
+            Some(name) => format!("failure:{place}/{}", name.replace([',', ';'], " ").split_whitespace().collect::<Vec<_>>().join(" ")),
+            None => format!("question:{place}"),
         };
         let at = SystemTime::now();
-        let link = format!("hive:{}-{}", room.id, unix(at));
         // What two agents agree on for a day is no knowledge.
-        let keep = if room.work || !mine { Keep::Never } else { Keep::Waiting(0) };
+        let keep = if room.is_some_and(|r| r.work) || !mine { Keep::Never } else { Keep::Waiting(0) };
         let topic = topic.chars().take(200).collect::<String>().trim_end().into();
+        let place = room.map_or("report".into(), |r| r.id.clone());
+        let id = self.next();
         let answer = Answer {
-            id: self.next(),
+            id,
+            by: me.into(),
+            report,
+            problems,
             team: my_team,
             about,
             text,
@@ -2294,22 +2569,28 @@ impl Swarm {
             own,
             topic,
             written,
-            link,
+            link: format!("hive:{place}-{}-{id}", unix(at)),
             keep,
             shown,
             tried: 0,
             not_before: None,
             doubted: false,
         };
-        self.memory.retain(|a| a.team != answer.team || a.about != answer.about);
+        if let Some(p) = r.and_then(|r| self.rooms[r].posts.iter_mut().rev().find(|p| p.from == me && p.settled)) {
+            p.answer = Some(id)
+        }
+        // A report takes the place of another report, and never that of an answer. An answer takes the place of all reports about its problems.
+        self.memory.retain(|a| {
+            let same = a.team == answer.team && a.about == answer.about && (a.report || !answer.report);
+            let reported = a.report && a.by == answer.by && a.problems.iter().any(|p| answer.problems.contains(p));
+            !same && !reported
+        });
         self.memory.push_back(answer);
         if self.memory.len() > REMEMBERED {
             // First one that is safe in the knowledge base.
             let safe = self.memory.iter().position(|a| matches!(a.keep, Keep::Done(_)));
             self.memory.remove(safe.unwrap_or(0));
         }
-        self.close_finished_rooms(now);
-        Ok(())
     }
 
     // ---- into the knowledge base
@@ -2327,18 +2608,25 @@ impl Swarm {
         let a = self.remembered(id)?;
         let readers: Vec<String> = all.iter().filter(|t| self.may_read(t, a)).cloned().collect();
         let readers = (readers.len() < all.len() || a.own).then(|| readers.into_iter().filter(|t| *t != a.team).collect());
-        let next =
-            ToKeep { id: a.id, team: a.team.clone(), topic: a.topic.clone(), text: a.written.clone(), link: a.link.clone(), readers, shown: a.shown.clone() };
-        self.saving = Some((next.id, None));
+        // What it has said itself before is no second opinion either.
+        let before = self.sessions.get(&a.by).into_iter().flat_map(|s| s.saved.keys().copied());
+        let shown = a.shown.iter().copied().chain(before).collect();
+        let saving = Saving { id, by: a.by.clone(), report: a.report, removed: None };
+        let next = ToKeep { id: a.id, team: a.team.clone(), topic: a.topic.clone(), text: a.written.clone(), link: a.link.clone(), readers, shown };
+        self.saving = Some(saving);
         Some(next)
     }
 
     pub fn kept(&mut self, id: u64, kept: Kept) {
-        match self.saving.take_if(|s| s.0 == id) {
-            Some((_, Some((team, link)))) => self.object(Objection { team, entry: kept.entry, wording: kept.wording, link }),
-            Some(_) => self.memory.iter_mut().filter(|a| a.id == id).for_each(|a| a.keep = Keep::Done(kept.clone())),
-            // Meanwhile somebody has connected another one.
-            None => {}
+        // Otherwise somebody has connected another one meanwhile.
+        let Some(saving) = self.saving.take_if(|s| s.id == id) else { return };
+        if let Some(s) = self.sessions.get_mut(&saving.by) {
+            *s.saved.entry(kept.entry).or_default() |= kept.written && saving.report
+        }
+        if let Some((team, link)) = saving.removed {
+            self.object(Objection { team, entry: kept.entry, wording: kept.wording, link })
+        } else if let Some(a) = self.memory.iter_mut().find(|a| a.id == id) {
+            a.keep = Keep::Done(kept)
         }
     }
 
@@ -2360,6 +2648,7 @@ impl Swarm {
         let other = self.base.replace(address.into()).is_some_and(|b| b != address);
         if other {
             (self.known, self.objections, self.saving) = Default::default();
+            self.sessions.values_mut().for_each(|s| s.saved.clear());
         }
         for a in &mut self.memory {
             (a.tried, a.not_before) = (0, None);
@@ -2661,6 +2950,14 @@ impl Swarm {
         }
     }
 
+    /// For its own person. A check stays open after the report, but if nobody helps with it, its answer is there.
+    fn stands_for(&self, id: &str, s: &Session, t: &Open) -> &'static str {
+        match self.stands(id, s, t) {
+            "nobody" | "maybe" | "open" if t.kept.is_some() => "settled",
+            state => state,
+        }
+    }
+
     /// `person`: whose own agents, problems and rooms are marked as such. Only they can see that.
     pub fn overview(&self, viewer: Option<&str>, person: &str, now: Instant) -> Value {
         let own = |id: &String| self.sessions.get(id).is_some_and(|s| s.person == person);
@@ -2743,11 +3040,11 @@ impl Swarm {
             json!({
                 "id": id, "project": s.project, "kind": s.kind, "online": s.online, "ended": s.ended, "idle": s.idle.is_some(), "helps": s.helps(Instant::now()), "unread": s.inbox.len(),
                 "working_on": profile.working_on, "learned": profile.learned,
-                "problems": s.troubles.iter().rev().map(|t| json!({ "name": t.name, "text": t.text, "question": t.question, "seconds": t.since.elapsed().as_secs(), "state": self.stands(id, s, t), "room": s.rooms.get(&t.key) })).collect::<Vec<_>>(),
+                "problems": s.troubles.iter().rev().map(|t| json!({ "name": t.name, "text": t.text, "question": t.question, "seconds": t.since.elapsed().as_secs(), "state": self.stands_for(id, s, t), "room": s.rooms.get(&t.key) })).collect::<Vec<_>>(),
                 "rooms": rooms.into_iter().take(10).map(|r| json!({
                     "id": r.id, "teams": self.seats(r), "state": self.seen(r), "helps": self.helps(r, Instant::now()), "about": r.text, "check": r.check, "project": r.project, "opened": unix(r.opened), "asked": r.askers.contains(id), "work": r.work,
                     "knows": r.lines.iter().chain(r.maybe.iter().filter(|l| self.may_all(&s.team, &self.teams_of(l)))).filter(|l| self.reads(&s.team, l)).map(|l| self.shown(id, l)).collect::<Vec<_>>(),
-                    "said": r.posts.iter().map(|p| json!({ "mine": p.from == *id, "after": p.after && p.from == *id, "from": self.sessions.get(&p.from).map_or("", |s| &s.team), "text": p.text, "at": unix(p.at), "settled": p.settled, "question": p.question, "entry": if p.settled { self.entry_of(r) } else { None } })).collect::<Vec<_>>(),
+                    "said": r.posts.iter().map(|p| json!({ "mine": p.from == *id, "after": p.after && p.from == *id, "from": self.sessions.get(&p.from).map_or("", |s| &s.team), "text": p.text, "at": unix(p.at), "settled": p.settled, "question": p.question, "entry": self.entry_of(p) })).collect::<Vec<_>>(),
                 })).collect::<Vec<_>>(),
             })
         }).collect();
@@ -2776,10 +3073,9 @@ impl Swarm {
         line
     }
 
-    /// The entry of the knowledge base that the answer of this room has become.
-    fn entry_of(&self, r: &Room) -> Option<u64> {
-        let link = format!("hive:{}-", r.id);
-        self.memory.iter().find(|a| a.link.starts_with(&link)).and_then(|a| if let Keep::Done(k) = &a.keep { Some(k.entry) } else { None })
+    /// The entry of the knowledge base that this answer has become.
+    fn entry_of(&self, p: &Post) -> Option<u64> {
+        self.remembered(p.answer?).and_then(|a| if let Keep::Done(k) = &a.keep { Some(k.entry) } else { None })
     }
 
     fn whose(&self, l: &Line) -> String {
@@ -2805,8 +3101,8 @@ impl Swarm {
         match gone.keep {
             Keep::Done(k) => self.object(Objection { team: gone.team, entry: k.entry, wording: k.wording, link: gone.link }),
             _ => {
-                if let Some(s) = self.saving.as_mut().filter(|s| s.0 == id) {
-                    s.1 = Some((gone.team, gone.link))
+                if let Some(s) = self.saving.as_mut().filter(|s| s.id == id) {
+                    s.removed = Some((gone.team, gone.link))
                 }
             }
         }

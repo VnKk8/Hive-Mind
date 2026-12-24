@@ -272,8 +272,8 @@ Known:
 New: {new}
 
 - "same": a known one says this already, in other words. Nothing that a colleague needs would be lost if the new one is not saved.
-- "contradicts": they answer the same thing, and if the new one is right, the known one must be wrong.
-- "new": anything else, also if it is about the same page or the same check. Another reason, another amount or another time is new, as long as the known one can still be right for its own case.
+- "contradicts": they answer the same thing, and from now on the known one is wrong: a value was changed since, a rule was moved, a bug is fixed. It does not matter that it was right in its time. Whoever reads it now would be misled.
+- "new": anything else, also if it is about the same page or the same check. Another reason, another amount or another time is new, as long as the known one still holds today for its own case.
 
 Reply with only JSON, "why" with at most 15 words: {{"answer": {{"why": "", "verdict": "same" | "contradicts" | "new", "numbers": [<the known one that says the same, or every known one it contradicts>]}}}}"#,
         known.join("\n")

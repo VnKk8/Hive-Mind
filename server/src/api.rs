@@ -200,7 +200,10 @@ async fn tool(State(app): State<Arc<App>>, Extension(p): Extension<Person>, Path
     if !TOOLS.contains(&tool.as_str()) {
         return Err(Fail(StatusCode::NOT_FOUND, "unknown_tool".into()));
     }
-    Ok(Json(json!({ "text": app.hive.tool(&id, &tool, &input) })))
+    let text = app.hive.tool(&id, &tool, &input);
+    // After a restart of the server the plugin reports what is still open.
+    let open = (tool == "hive_solved").then(|| app.hive.with(|s| s.open_checks(&id)));
+    Ok(Json(json!({ "text": text, "open": open })))
 }
 
 #[derive(Deserialize)]
@@ -228,10 +231,11 @@ struct Progress {
     seen: Vec<u64>,
 }
 
-async fn progress(State(app): State<Arc<App>>, Extension(p): Extension<Person>, Path(id): Path<String>, Json(b): Json<Progress>) -> Result<StatusCode, Fail> {
+async fn progress(State(app): State<Arc<App>>, Extension(p): Extension<Person>, Path(id): Path<String>, Json(b): Json<Progress>) -> Result<Response, Fail> {
     own(&app, &p, &id)?;
     app.hive.moved(&id, b.steps, b.idle, &b.seen);
-    Ok(StatusCode::NO_CONTENT)
+    // It has finished: what it found out without help is known to nobody else yet.
+    Ok(if b.idle { Json(json!({ "unsettled": app.hive.with(|s| s.unsettled(&id)) })).into_response() } else { StatusCode::NO_CONTENT.into_response() })
 }
 
 async fn last_look(State(app): State<Arc<App>>, Extension(p): Extension<Person>, Path(id): Path<String>) -> Answer {

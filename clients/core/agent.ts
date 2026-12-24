@@ -2,7 +2,7 @@
 // Nothing in here knows which program the agent runs in. An adapter calls these methods at the right moments.
 import { type Connection, type Message, type Push, Unknown } from "./connection.ts"
 import { type Failure, findFailures, groupFailures } from "./detect.ts"
-import { type Answer, ANSWERS, GATHER, type Quiet, question, read, STAYS, THINKS, until } from "./helper.ts"
+import { type Answer, ANSWERS, ASKED, AT_ONCE, GATHER, meant, type Quiet, question, read, STAYS, THINKS, unsettled, until } from "./helper.ts"
 import { redact, redactAll } from "./redact.ts"
 
 /** About 1,500 tokens. What does not fit comes with the next step. */
@@ -48,7 +48,12 @@ export class Agent {
   #quiet: Quiet | undefined
   #since = 0
   #helping = false
+  #keeping = false
+  #cuts = 0
   #answers = 0
+  /** Its failing checks that are still open in Hive, and how often this agent was asked about each. */
+  #unsettled: string[] = []
+  readonly #askedAbout = new Map<string, number>()
   #thinking: AbortController | undefined
   readonly #looked = new Set<number>()
   /** What the server has taken back. */
@@ -111,7 +116,7 @@ export class Agent {
   async #progress(more: { idle?: boolean } = {}) {
     const session = this.#session, seen = this.#read.splice(0)
     try {
-      await this.#call("/progress", { steps: this.#steps, ...more, seen })
+      return await this.#call("/progress", { steps: this.#steps, ...more, seen })
     } catch (error) {
       if (this.#session === session) this.#read.unshift(...seen)
       throw error
@@ -156,7 +161,10 @@ export class Agent {
     }
     this.#seen.add(push.id)
     this.#inbox.push({ id: push.id, room: push.room, text: push.text, note: push.note, own: push.own })
-    if (this.#idle) void this.#help()
+    if (!this.#idle) return
+    // A colleague waits for the answer, and what the agent has found out itself can wait.
+    if (this.#keeping && !push.note && push.room) this.#thinking?.abort(new Error("a colleague has written"))
+    void this.#help()
   }
 
   // ---- what the agent does
@@ -165,11 +173,15 @@ export class Agent {
   async tool(name: string, input: unknown): Promise<string> {
     const clean = redactAll(input)
     try {
-      const { text } = await this.#call(`/tools/${name}`, clean)
+      const { text, open } = await this.#call(`/tools/${name}`, clean)
       if (text.startsWith("SAVED") && name === "hive_profile") this.#profile = clean
       if (text.startsWith("SENT") && name !== "hive_solved") this.#waiting = true
       if (name === "hive_ask") this.#asked = true
-      if (text.startsWith("SENT") && name === "hive_solved") this.#problems.clear()
+      if (text.startsWith("SENT") && name === "hive_solved") {
+        const still = (name: string) => !Array.isArray(open) || !!meant(name, open)
+        for (const name of this.#problems.keys()) if (!Array.isArray(open) || !still(name)) this.#problems.delete(name)
+        this.#unsettled = this.#unsettled.filter(still)
+      }
       return text
     } catch (error) {
       return `${error instanceof Error && error.message ? error.message : "Hive cannot be reached right now."} Go on with your work without it.`
@@ -219,7 +231,7 @@ export class Agent {
     this.#thinking?.abort(new Error("its person goes on"))
     this.#looked.clear()
     const texts = read ? this.#take() : []
-    if (read && this.#spoke.length) texts.push(`[Hive] After you had finished, colleagues asked, and this was said in your name:\n${this.#spoke.splice(0).join("\n")}`)
+    if (read && this.#spoke.length) texts.push(`[Hive] After you had finished, this was said in your name:\n${this.#spoke.splice(0).join("\n")}`)
     if (read && this.#session && !this.#profile && !this.#reminded && (this.#tested || this.#steps >= REMIND_AFTER)) {
       this.#reminded = true
       texts.push("[Hive] You have no profile yet, so nobody can find you. If you have read your material, write it now with hive_profile.")
@@ -295,14 +307,24 @@ export class Agent {
   }
 
   idle() {
-    if (!this.#idle) {
+    const first = !this.#idle
+    if (first) {
       this.#since = Date.now()
       this.#answers = 0
       this.#aside = []
       this.#places.clear()
+      this.#unsettled = []
+      this.#cuts = 0
     }
     this.#idle = true
-    this.#later(this.#progress({ idle: true }))
+    const since = this.#since
+    this.#later(this.#progress({ idle: true }).then((answer) => {
+      if (!first || !this.#idle || this.#since !== since || !Array.isArray(answer?.unsettled)) return
+      const asked = (name: string) => this.#askedAbout.get(name) ?? 0
+      const open: string[] = answer.unsettled.filter((name: unknown) => typeof name === "string" && asked(name) < ASKED)
+      this.#unsettled = open.sort((a, b) => asked(a) - asked(b)).slice(0, AT_ONCE)
+      void this.#help()
+    }))
     void this.#help()
   }
 
@@ -316,7 +338,12 @@ export class Agent {
         const quiet = this.#quiet, since = this.#since, session = this.#session
         const here = () => this.#idle && !this.#closed && this.#since === since && this.#session === session
         const news = this.#unanswered()
-        if (!quiet || !here() || !news.length) return
+        if (!quiet || !here()) return
+        if (!news.length) {
+          if (!this.#unsettled.length) return
+          await this.#keep(quiet, this.#unsettled.splice(0), here)
+          continue
+        }
         if (Date.now() - since > STAYS) return this.#tooLate()
         for (const m of news) {
           this.#looked.add(m.id)
@@ -335,6 +362,30 @@ export class Agent {
       this.#options.log?.(String((error as Error)?.message ?? error))
     } finally {
       this.#helping = false
+    }
+  }
+
+  /** What it has found out itself is only in its report, so the next one would have to find it out again. */
+  async #keep(quiet: Quiet, checks: string[], here: () => boolean) {
+    // Counted before, because a request without an answer costs as much.
+    const count = (by: number) => checks.forEach((name) => this.#askedAbout.set(name, (this.#askedAbout.get(name) ?? 0) + by))
+    count(1)
+    this.#keeping = true
+    const answer = await this.#think(quiet, unsettled(checks)).finally(() => (this.#keeping = false))
+    if (!here()) return
+    if (!answer) {
+      // A colleague came first. That is no try, and then it is asked again, unless too many write: then after the next report.
+      if (this.#unanswered().length) {
+        count(-1)
+        if (++this.#cuts < ASKED) this.#unsettled = checks
+      }
+      return
+    }
+    const left = new Set(checks)
+    for (const { name, answer: text } of answer.solved) {
+      const check = meant(name, checks)
+      // The check stays open on the server, because a colleague who is still asked may know better.
+      if (check && left.delete(check) && here()) await this.#speak("hive_solved", check, { room: check, answer: text, report: true }, `kept for the next one: ${text}`)
     }
   }
 
@@ -372,8 +423,13 @@ export class Agent {
     for (const { room, text } of say) if (!here() || !(await this.#speak("hive_say", room, { room, text }, text))) unsaid.add(room)
     // Not lost: the agent answers it itself at its next step.
     if (this.#session === session) this.#inbox.push(...news.filter((m) => !m.own && unsaid.has(m.room!) && !this.#gone.has(m.id)))
-    for (const { room, answer: text } of answer.solved)
-      if (here() && this.#places.get(room) && !newer(room)) await this.#speak("hive_solved", room, { room, answer: text }, `settled: ${text}`)
+    for (const { room, answer: text } of answer.solved) {
+      if (!here() || !this.#places.get(room) || newer(room)) continue
+      if (await this.#speak("hive_solved", room, { room, answer: text }, `settled: ${text}`)) continue
+      // It also names a check that is settled already. If only one is still open, it is about that one.
+      const [check, ...more] = this.#problems.keys()
+      if (check && !more.length && here()) await this.#speak("hive_solved", check, { room: check, answer: text }, `settled: ${text}`)
+    }
     if (answer.tell && news.some((m) => own.includes(m)) && !newer() && here()) {
       const said = this.#spoke.length ? `\n\nSaid in your name:\n${this.#spoke.join("\n")}` : ""
       const told = quiet.notify(`[Hive] This arrived after you had finished. Your user has already seen this line about it: "${answer.tell}"\n\n${own.map((m) => m.text).join("\n\n")}${said}`, answer.tell)

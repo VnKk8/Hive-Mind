@@ -3,28 +3,8 @@ import assert from "node:assert/strict"
 import { after, test } from "node:test"
 import { ANSWERS, read } from "../core/helper.ts"
 import { Hive } from "../core/hive.ts"
-import { FAIL, server, until, wait } from "./server.ts"
+import { FAIL, finished, server, until, wait } from "./server.ts"
 
-type Answer = string | ((prompt: string) => string | Promise<string>)
-function finished(url: string, answers: Answer[]) {
-  const logs: string[] = [], prompts: string[] = [], told: { text: string; about: string }[] = []
-  const hive = new Hive({ url, token: "hive_test", log: (t) => logs.push(t) })
-  after(() => hive.close())
-  const quiet = {
-    think: async (prompt: string) => {
-      prompts.push(prompt)
-      const next = answers[Math.min(prompts.length, answers.length) - 1]
-      return typeof next === "string" ? next : next(prompt)
-    },
-    notify: async (text: string, about: string) => void told.push({ text, about }),
-  }
-  const agent = hive.agent("one", { project: "shop", kind: "test", quiet, log: (t) => logs.push(t) })
-  const said = async (lab: Awaited<ReturnType<typeof server>>, message: object) => {
-    await until(() => agent.session && lab.streams.size, "connected")
-    lab.push({ type: "message", session: agent.session, ...message })
-  }
-  return { hive, agent, logs, prompts, told, said }
-}
 const seen = (lab: Awaited<ReturnType<typeof server>>) => lab.of("/progress").flatMap((c) => c.body.seen as number[])
 
 test("whoever asks an agent that has finished gets an answer, and its person sees nothing", async () => {

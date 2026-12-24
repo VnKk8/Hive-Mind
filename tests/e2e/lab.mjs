@@ -49,7 +49,7 @@ export async function startModel(script, aside = () => '{"say":[],"solved":[],"t
     const body = JSON.parse(raw || "{}"), prompt = body.messages?.at(-1)?.content
     if (typeof prompt === "string" && prompt.startsWith("Agents online now:")) {
       if (/^- s\d+\/p\d+: .*a slow search/m.test(prompt)) await sleep(6000)
-      const rules = [...prompt.matchAll(/^\((s\d+\.\d+)\) knows: .*?(\w+) rule/gm)]
+      const rules = [...prompt.matchAll(/^\(([smk]\d+\.\d+)\) knows: .*?(\w+) rule/gm)]
       const fits = Object.fromEntries([...prompt.matchAll(/^- (s\d+\/p\d+): (.*)/gm)].map((m) => [m[1], { exact: rules.filter((r) => m[2].includes(r[2])).map((r) => r[1]), maybe: [] }]))
       return response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ lines: {}, fits }) } }], usage: { total_tokens: 100 } }))
     }
