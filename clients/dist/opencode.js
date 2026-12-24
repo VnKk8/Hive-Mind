@@ -673,6 +673,8 @@ var Agent = class {
   #joining;
   #profile;
   #problems = /* @__PURE__ */ new Map();
+  /** Failed checks on their way to the server. */
+  #reporting = Promise.resolve();
   #inbox = [];
   /** Read by the agent, and the server does not know yet. */
   #read = [];
@@ -830,7 +832,9 @@ var Agent = class {
     for (const name of this.#problems.keys()) if (this.#problems.size > 20) this.#problems.delete(name);
     this.#waiting = true;
     this.#unreported += fresh.length;
-    this.#later(this.#call("/problems", { problems: fresh }));
+    const sent = this.#call("/problems", { problems: fresh });
+    this.#later(sent);
+    this.#reporting = Promise.allSettled([this.#reporting, sent]);
     return fresh;
   }
   /** The agent is about to file a bug. If it found it without a failed check, Hive has not looked for anybody yet: it does so now, with the title of the report.
@@ -909,6 +913,7 @@ ${this.#spoke.splice(0).join("\n")}`);
   async #look(end) {
     if (!this.#waiting) return;
     try {
+      await this.#reporting;
       if (this.#read.length) await this.#progress();
       const { messages } = await this.#call("/last-look", {}, 60, end);
       for (const m of messages) this.receive({ type: "message", session: this.#session, ...m });
