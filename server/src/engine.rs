@@ -138,9 +138,10 @@ impl Hive {
     pub fn moved(self: &Arc<Self>, me: &str, steps: u64, idle: bool, read: &[u64]) {
         let what = self.with(|s| {
             let now = Instant::now();
-            let back = !idle && !s.is_around(me, now);
+            let away = !s.is_around(me, now);
             s.progress(me, steps, idle, read, now);
-            if back { s.goes_on_again(me, now) } else { Return::default() }
+            // Also if the news of its first steps was lost.
+            if away && s.is_around(me, now) { s.goes_on_again(me, now) } else { Return::default() }
         });
         self.go_on(me, what)
     }
@@ -253,6 +254,9 @@ impl Hive {
                         s.hint(&me, key, &possible, Instant::now())
                     }
                     s.settle_in(&me, &keys);
+                    if let Against::New(since) = against {
+                        s.still_to_search(&me, since)
+                    }
                     s.no_search(&me)
                 });
             }

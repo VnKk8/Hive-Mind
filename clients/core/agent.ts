@@ -195,6 +195,7 @@ export class Agent {
   /** The agent is about to file a bug. If it found it without a failed check, Hive has not looked for anybody yet: it does so now, with the title of the report.
    *  Undefined: its person did not want to wait. The report waits then, because nobody has looked yet and its person may have said something about it. */
   async report(title: string): Promise<string[] | undefined> {
+    const { signal } = this.#released
     const name = redact(title).replace(/\s+/g, " ").trim().slice(0, 300), again = this.#held || this.#reports.has(name)
     this.#reports.add(name)
     if (!again && this.#unreported > 0) this.#unreported--
@@ -202,9 +203,10 @@ export class Agent {
       const problem = { name, text: "about to be filed as a bug" }
       this.#problems.set(name, problem)
       this.#waiting = true
-      await this.#call("/problems", { problems: [problem] }).catch((error) => this.#options.log?.(String(error?.message ?? error)))
+      const sent = this.#call("/problems", { problems: [problem] }).catch((error) => this.#options.log?.(String(error?.message ?? error)))
+      await until(signal, sent).catch(() => {})
     }
-    if (!(await this.#wait())) return void (this.#held = true)
+    if (!(await this.#wait(signal))) return void (this.#held = true)
     // That nobody knows anything is no reason to hold a report back. It comes with the next step.
     this.#held = this.#inbox.some((m) => m.room && this.#matters(m))
     return this.#held ? this.#take() : []
@@ -264,8 +266,7 @@ export class Agent {
   }
 
   /** False if its person did not want to wait. */
-  async #wait(): Promise<boolean> {
-    const { signal } = this.#released
+  async #wait(signal = this.#released.signal): Promise<boolean> {
     await until(signal, this.#look(signal)).catch(() => {})
     return !signal.aborted
   }
@@ -357,8 +358,8 @@ export class Agent {
   }
 
   async #act(quiet: Quiet, answer: Answer, news: Message[], here: () => boolean) {
-    // What came while the model was thinking may be a correction. It is looked at next, and nothing is settled or told before.
-    const newer = this.#inbox.filter((m) => m.own && !m.note && !this.#looked.has(m.id))
+    // What came since the model was asked may be a correction. It is looked at next, and nothing is settled or told before.
+    const newer = (room?: string) => this.#inbox.some((m) => m.own && !m.note && !this.#looked.has(m.id) && (!room || m.room === room))
     // Now, because once a problem is settled the server takes back what was said about it.
     const own = this.#inbox.filter((m) => m.own && this.#looked.has(m.id))
     const session = this.#session, say = answer.say.filter((x) => this.#places.has(x.room))
@@ -372,8 +373,8 @@ export class Agent {
     // Not lost: the agent answers it itself at its next step.
     if (this.#session === session) this.#inbox.push(...news.filter((m) => !m.own && unsaid.has(m.room!) && !this.#gone.has(m.id)))
     for (const { room, answer: text } of answer.solved)
-      if (here() && this.#places.get(room) && !newer.some((m) => m.room === room)) await this.#speak("hive_solved", room, { room, answer: text }, `settled: ${text}`)
-    if (answer.tell && news.some((m) => own.includes(m)) && !newer.length && here()) {
+      if (here() && this.#places.get(room) && !newer(room)) await this.#speak("hive_solved", room, { room, answer: text }, `settled: ${text}`)
+    if (answer.tell && news.some((m) => own.includes(m)) && !newer() && here()) {
       const said = this.#spoke.length ? `\n\nSaid in your name:\n${this.#spoke.join("\n")}` : ""
       const told = quiet.notify(`[Hive] This arrived after you had finished. Your user has already seen this line about it: "${answer.tell}"\n\n${own.map((m) => m.text).join("\n\n")}${said}`, answer.tell)
       if (!(await told.then(() => true, (error) => void this.#options.log?.(`Your user was not told: ${error?.message ?? error}`)))) return

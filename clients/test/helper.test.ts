@@ -369,3 +369,47 @@ test("a question that the helper could not answer any more is not lost", async (
   assert.doesNotMatch(next, /first question/)
   assert.equal(lab.of("/hive_say").length, 1)
 })
+
+// ---- what happens while something else is on its way
+
+const soon = <T,>(what: Promise<T>, ms: number) => Promise.race([what.then(() => "free"), wait(ms).then(() => "still waiting")])
+
+test("a person who writes while a report is being announced does not wait for Hive", async () => {
+  const lab = await server()
+  lab.waits = 4000
+  const { agent } = finished(lab.url, ['{"say":[]}'])
+  await until(() => agent.session && lab.streams.size, "connected")
+  const report = agent.report("The fee is wrong")
+  // The request is on its way to the server.
+  agent.release()
+  assert.equal(await soon(report, 1500), "free")
+})
+
+test("the same with a server that does not answer", async () => {
+  const lab = await server()
+  const { agent } = finished(lab.url, ['{"say":[]}'])
+  await until(() => agent.session && lab.streams.size, "connected")
+  lab.hang = true
+  const report = agent.report("The fee is wrong")
+  await until(() => lab.of("/problems").length, "sent")
+  agent.release()
+  assert.equal(await soon(report, 3000), "free")
+})
+
+test("a correction that arrives while the helper is speaking counts too", async () => {
+  const lab = await server()
+  lab.slow = 300
+  lab.drops = [6, 7]
+  const { agent, told, said } = finished(lab.url, [
+    '{"say":[{"room":"r1","text":"Thanks, then our check is outdated. Which page is it on?"}],"solved":[{"room":"r1","answer":"The fee is 20."}],"tell":"fee is 50: the check is outdated"}',
+    '{"say":[],"solved":[],"tell":""}',
+  ])
+  agent.output(FAIL)
+  agent.idle()
+  await said(lab, { id: 6, room: "r1", text: "the fee is 20", own: true })
+  await until(() => lab.of("/hive_say").length === 1, "the first words")
+  await said(lab, { id: 7, room: "r1", text: "sorry, that was wrong: 50 is right", own: true })
+  await wait(2500)
+  const next = agent.step().join("\n")
+  assert.deepEqual({ told: told.map((t) => t.about), settled: lab.of("/hive_solved").length, corrected: /sorry, that was wrong/.test(next + told.map((t) => t.text).join()) }, { told: [], settled: 0, corrected: true })
+})

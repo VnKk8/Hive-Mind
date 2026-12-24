@@ -808,6 +808,7 @@ var Agent = class {
   /** The agent is about to file a bug. If it found it without a failed check, Hive has not looked for anybody yet: it does so now, with the title of the report.
    *  Undefined: its person did not want to wait. The report waits then, because nobody has looked yet and its person may have said something about it. */
   async report(title) {
+    const { signal } = this.#released;
     const name = redact(title).replace(/\s+/g, " ").trim().slice(0, 300), again = this.#held || this.#reports.has(name);
     this.#reports.add(name);
     if (!again && this.#unreported > 0) this.#unreported--;
@@ -815,9 +816,11 @@ var Agent = class {
       const problem = { name, text: "about to be filed as a bug" };
       this.#problems.set(name, problem);
       this.#waiting = true;
-      await this.#call("/problems", { problems: [problem] }).catch((error) => this.#options.log?.(String(error?.message ?? error)));
+      const sent = this.#call("/problems", { problems: [problem] }).catch((error) => this.#options.log?.(String(error?.message ?? error)));
+      await until(signal, sent).catch(() => {
+      });
     }
-    if (!await this.#wait()) return void (this.#held = true);
+    if (!await this.#wait(signal)) return void (this.#held = true);
     this.#held = this.#inbox.some((m) => m.room && this.#matters(m));
     return this.#held ? this.#take() : [];
   }
@@ -869,8 +872,7 @@ ${this.#spoke.splice(0).join("\n")}`);
     this.#released = new AbortController();
   }
   /** False if its person did not want to wait. */
-  async #wait() {
-    const { signal } = this.#released;
+  async #wait(signal = this.#released.signal) {
     await until(signal, this.#look(signal)).catch(() => {
     });
     return !signal.aborted;
@@ -953,7 +955,7 @@ ${this.#spoke.splice(0).join("\n")}`);
     }
   }
   async #act(quiet, answer, news, here) {
-    const newer = this.#inbox.filter((m) => m.own && !m.note && !this.#looked.has(m.id));
+    const newer = (room) => this.#inbox.some((m) => m.own && !m.note && !this.#looked.has(m.id) && (!room || m.room === room));
     const own = this.#inbox.filter((m) => m.own && this.#looked.has(m.id));
     const session = this.#session, say = answer.say.filter((x) => this.#places.has(x.room));
     this.#inbox = this.#inbox.filter((m) => m.own || !news.includes(m));
@@ -962,8 +964,8 @@ ${this.#spoke.splice(0).join("\n")}`);
     for (const { room, text: text2 } of say) if (!here() || !await this.#speak("hive_say", room, { room, text: text2 }, text2)) unsaid.add(room);
     if (this.#session === session) this.#inbox.push(...news.filter((m) => !m.own && unsaid.has(m.room) && !this.#gone.has(m.id)));
     for (const { room, answer: text2 } of answer.solved)
-      if (here() && this.#places.get(room) && !newer.some((m) => m.room === room)) await this.#speak("hive_solved", room, { room, answer: text2 }, `settled: ${text2}`);
-    if (answer.tell && news.some((m) => own.includes(m)) && !newer.length && here()) {
+      if (here() && this.#places.get(room) && !newer(room)) await this.#speak("hive_solved", room, { room, answer: text2 }, `settled: ${text2}`);
+    if (answer.tell && news.some((m) => own.includes(m)) && !newer() && here()) {
       const said = this.#spoke.length ? `
 
 Said in your name:
