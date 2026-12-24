@@ -20,7 +20,7 @@ export async function server() {
   const calls: Call[] = [], streams = new Set<ServerResponse>()
   let sessions = 0
   const lab = {
-    calls, streams, known: new Set<string>(), news: [] as { id: number; room?: string; text: string; note?: boolean; own?: boolean }[], drops: [] as number[], unsettled: [] as string[], open: [] as string[], waits: 0, slow: 0, say: "SENT.", hang: false, refuse: false, lost: false, team: "A",
+    calls, streams, known: new Set<string>(), news: [] as { id: number; room?: string; text: string; note?: boolean; own?: boolean }[], drops: [] as number[], unsettled: [] as string[], open: [] as string[], unclear: "", waits: 0, slow: 0, say: "SENT.", hang: false, refuse: false, lost: false, team: "A",
     of: (end: string) => calls.filter((c) => c.path.endsWith(end)),
     push: (push: unknown) => streams.forEach((s) => s.write(`data: ${JSON.stringify(push)}\n\n`)),
     url: "",
@@ -45,6 +45,7 @@ export async function server() {
     if (!lab.known.has(path.split("/")[3])) return answer(404, { error: "unknown_session" })
     // A settled room closes, and what was unread in it is taken back.
     const body = calls.at(-1)!.body
+    if (path.endsWith("hive_solved") && lab.unclear && body.room === lab.unclear) return answer(200, { text: "NOT SENT: fee is settled already.", open: lab.open })
     if (path.endsWith("hive_solved") && !body.report) lab.push({ type: "drop", session: path.split("/")[3], ids: lab.drops })
     if (path.endsWith("/problems")) for (const p of body.problems) if (!lab.open.includes(p.name)) lab.open.push(p.name)
     if (path.endsWith("hive_solved") && !body.report) {

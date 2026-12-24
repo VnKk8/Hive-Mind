@@ -550,11 +550,11 @@ function read(text2) {
   }
   if (!all || typeof all !== "object" || !("say" in all || "solved" in all || "tell" in all)) return;
   const string = (v) => typeof v === "string" ? v.trim() : "";
-  const list = (v) => Array.isArray(v) ? v.slice(0, 5) : [];
+  const list = (v, most) => Array.isArray(v) ? v.slice(0, most) : [];
   const room = (v) => string(v).replace(/^\W*room\s+/i, "");
   return {
-    say: list(all.say).map((x) => ({ room: room(x?.room), text: string(x?.text) })).filter((x) => x.room && x.text),
-    solved: list(all.solved).map((x) => ({ room: room(x?.room), name: string(x?.room), answer: string(x?.answer) })).filter((x) => x.room && x.answer),
+    say: list(all.say, 5).map((x) => ({ room: room(x?.room), text: string(x?.text) })).filter((x) => x.room && x.text),
+    solved: list(all.solved, AT_ONCE).map((x) => ({ room: room(x?.room), name: string(x?.room), answer: string(x?.answer) })).filter((x) => x.room && x.answer),
     tell: string(all.tell).replace(/\s+/g, " ").slice(0, 400)
   };
 }
@@ -1026,8 +1026,12 @@ ${this.#spoke.splice(0).join("\n")}`);
     const unsaid = /* @__PURE__ */ new Set();
     for (const { room, text: text2 } of say) if (!here() || !await this.#speak("hive_say", room, { room, text: text2 }, text2)) unsaid.add(room);
     if (this.#session === session) this.#inbox.push(...news.filter((m) => !m.own && unsaid.has(m.room) && !this.#gone.has(m.id)));
-    for (const { room, answer: text2 } of answer.solved)
-      if (here() && this.#places.get(room) && !newer(room)) await this.#speak("hive_solved", room, { room, answer: text2 }, `settled: ${text2}`);
+    for (const { room, answer: text2 } of answer.solved) {
+      if (!here() || !this.#places.get(room) || newer(room)) continue;
+      if (await this.#speak("hive_solved", room, { room, answer: text2 }, `settled: ${text2}`)) continue;
+      const [check, ...more] = this.#problems.keys();
+      if (check && !more.length && here()) await this.#speak("hive_solved", check, { room: check, answer: text2 }, `settled: ${text2}`);
+    }
     if (answer.tell && news.some((m) => own.includes(m)) && !newer() && here()) {
       const said = this.#spoke.length ? `
 

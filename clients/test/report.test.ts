@@ -235,3 +235,29 @@ test("a check that late help has just settled is not asked about again", async (
   await wait(2500)
   assert.equal(prompts.length, 1, `${prompts.length} requests`)
 })
+
+test("every verdict of the answer is kept, not only the first five", async () => {
+  const lab = await server()
+  const names = ["one", "two", "three", "four", "five", "six", "seven", "eight"]
+  lab.unsettled = names
+  const { agent, prompts } = finished(lab.url, [JSON.stringify({ solved: names.map((room) => ({ room, answer: `A defect: ${room} is wrong.` })) })])
+  await until(() => agent.session, "joined")
+  agent.step()
+  agent.idle()
+  await until(() => lab.of("/tools/hive_solved").length >= 5, "kept")
+  await wait(1000)
+  assert.deepEqual([lab.of("/tools/hive_solved").map((c) => c.body.room), prompts.length], [names, 1])
+})
+
+test("late help about the one check that is still open is kept, also if the answer names a settled one", async () => {
+  const lab = await server()
+  const { agent, said } = finished(lab.url, ['{"solved":[{"room":"r1","answer":"In Varna the fee is 20 because of the harbour."}]}'])
+  await until(() => agent.session, "joined")
+  agent.step()
+  agent.output(FAIL)
+  agent.idle()
+  lab.unclear = "r1"
+  await said(lab, { id: 5, room: "r1", own: true, text: "[Hive, room r1] B team: In Varna the fee is 20 because of the harbour." })
+  await until(() => lab.of("/tools/hive_solved").length === 2, "sent again")
+  assert.deepEqual(lab.of("/tools/hive_solved")[1].body, { room: "fee is 50", answer: "In Varna the fee is 20 because of the harbour." })
+})

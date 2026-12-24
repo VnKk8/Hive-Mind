@@ -423,8 +423,13 @@ export class Agent {
     for (const { room, text } of say) if (!here() || !(await this.#speak("hive_say", room, { room, text }, text))) unsaid.add(room)
     // Not lost: the agent answers it itself at its next step.
     if (this.#session === session) this.#inbox.push(...news.filter((m) => !m.own && unsaid.has(m.room!) && !this.#gone.has(m.id)))
-    for (const { room, answer: text } of answer.solved)
-      if (here() && this.#places.get(room) && !newer(room)) await this.#speak("hive_solved", room, { room, answer: text }, `settled: ${text}`)
+    for (const { room, answer: text } of answer.solved) {
+      if (!here() || !this.#places.get(room) || newer(room)) continue
+      if (await this.#speak("hive_solved", room, { room, answer: text }, `settled: ${text}`)) continue
+      // It also names a check that is settled already. If only one is still open, it is about that one.
+      const [check, ...more] = this.#problems.keys()
+      if (check && !more.length && here()) await this.#speak("hive_solved", check, { room: check, answer: text }, `settled: ${text}`)
+    }
     if (answer.tell && news.some((m) => own.includes(m)) && !newer() && here()) {
       const said = this.#spoke.length ? `\n\nSaid in your name:\n${this.#spoke.join("\n")}` : ""
       const told = quiet.notify(`[Hive] This arrived after you had finished. Your user has already seen this line about it: "${answer.tell}"\n\n${own.map((m) => m.text).join("\n\n")}${said}`, answer.tell)

@@ -70,12 +70,12 @@ export function read(text: string): Answer | undefined {
   }
   if (!all || typeof all !== "object" || !("say" in all || "solved" in all || "tell" in all)) return
   const string = (v: unknown) => (typeof v === "string" ? v.trim() : "")
-  const list = (v: unknown) => (Array.isArray(v) ? v.slice(0, 5) : [])
+  const list = (v: unknown, most: number) => (Array.isArray(v) ? v.slice(0, most) : [])
   // "room r4" is meant as r4.
   const room = (v: unknown) => string(v).replace(/^\W*room\s+/i, "")
   return {
-    say: list(all.say).map((x) => ({ room: room(x?.room), text: string(x?.text) })).filter((x) => x.room && x.text),
-    solved: list(all.solved).map((x) => ({ room: room(x?.room), name: string(x?.room), answer: string(x?.answer) })).filter((x) => x.room && x.answer),
+    say: list(all.say, 5).map((x) => ({ room: room(x?.room), text: string(x?.text) })).filter((x) => x.room && x.text),
+    solved: list(all.solved, AT_ONCE).map((x) => ({ room: room(x?.room), name: string(x?.room), answer: string(x?.answer) })).filter((x) => x.room && x.answer),
     tell: string(all.tell).replace(/\s+/g, " ").slice(0, 400),
   }
 }

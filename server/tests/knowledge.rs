@@ -1597,3 +1597,56 @@ async fn late_help_corrects_what_the_report_has_said() {
     has(&kept.to_string(), &["On purpose since May."]);
     assert_eq!(kept["answers"].as_array().unwrap().len(), 1, "{kept}");
 }
+
+/// The answer comes while the report is on its way into the knowledge base.
+#[tokio::test]
+async fn an_answer_during_the_save_of_the_report_does_not_confirm_it() {
+    let l = lab(Script { same: Some("raised on purpose"), ..Script::default() }).await;
+    let a = l.join("A", &["own"]);
+    l.fail(&a, "price for Sofia", "20").await;
+    still(&l, &a).await;
+    l.base.lock().unwrap().slow = true;
+    l.tool(&a, "hive_solved", json!({ "room": "price for Sofia", "answer": "It was raised on purpose.", "report": true }));
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    l.tool(&a, "hive_solved", json!({ "room": "price for Sofia", "answer": "It was raised on purpose in May." }));
+    for _ in 0..10 {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        l.hive.clone().keep().await
+    }
+    let b = l.base.lock().unwrap();
+    assert!(b.proofs.iter().all(|p| p.1["result"] != "confirmed"), "{:?}", b.proofs);
+}
+
+/// The same words first in the report and then as the answer.
+#[tokio::test]
+async fn the_monitor_shows_the_entry_of_an_answer_said_twice() {
+    let l = lab(Script { same: Some("Raised in May"), ..Script::default() }).await;
+    let (a, _b) = (l.join("A", &["own"]), l.join("B", &["price rule: 20 euros"]));
+    l.fail(&a, "price for Sofia", "20").await;
+    l.fail(&a, "price for Varna", "30").await;
+    for report in [true, false] {
+        l.tool(&a, "hive_solved", json!({ "room": "price for Sofia", "answer": "Raised in May.", "report": report }));
+        l.kept().await;
+    }
+    let mine = l.hive.with(|s| s.mine("pA"));
+    assert_eq!(mine["agents"][0]["rooms"][0]["said"][0]["entry"], 1);
+}
+
+/// Two reports, then one answer for the room, with a knowledge base that sees the contradiction.
+#[tokio::test]
+async fn settling_a_room_corrects_both_reports_in_the_knowledge_base() {
+    let l = lab(Script { against: Some("A defect"), ..Script::default() }).await;
+    let (a, _b) = (l.join("A", &["own"]), l.join("B", &["price rule: 20 euros"]));
+    for name in ["price for Sofia", "price for Varna"] {
+        l.fail(&a, name, "20").await;
+    }
+    for name in ["price for Sofia", "price for Varna"] {
+        l.tool(&a, "hive_solved", json!({ "room": name, "answer": "A defect.", "report": true }));
+        l.kept().await;
+    }
+    let room = l.hive.with(|s| s.mine("pA"))["agents"][0]["problems"][0]["room"].clone();
+    l.tool(&a, "hive_solved", json!({ "room": room, "answer": "On purpose since May." }));
+    l.kept().await;
+    assert_eq!(l.saved().last().unwrap().1["overrides"], json!([1, 2]));
+    assert_eq!(l.hive.with(|s| s.answers(None))["answers"].as_array().unwrap().len(), 1);
+}

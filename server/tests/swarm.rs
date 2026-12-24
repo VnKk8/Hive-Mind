@@ -3154,3 +3154,218 @@ async fn whoever_is_stuck_on_the_same_reads_what_the_report_says_and_the_room_st
     has(&l.tool(&c, "hive_say", json!({ "room": "r1", "text": "No, it is on purpose since July." })), &["SENT"]);
     has(&l.inbox(&a), &["on purpose since July"]);
 }
+
+fn answers(l: &Lab) -> String {
+    let all = l.hive.with(|s| s.answers(None));
+    all["answers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| format!("{} => {}", a["about"].as_str().unwrap(), a["answer"].as_str().unwrap()))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The person says "look again", the agent finds another cause and reports that. The value of the check is the same.
+#[tokio::test]
+async fn a_second_report_with_another_verdict_replaces_the_first() {
+    let l = lab(Script { rules: vec![("late", "Settled", true)], ..Script::default() });
+    let a = l.join_quiet("A", &["own"]);
+    l.fail(&a, "fee", "20 instead of 50");
+    l.quiet(&[&a]).await;
+    l.finish(&a, 2);
+    l.tool(&a, "hive_solved", json!({ "room": "fee", "answer": "A defect: it charges 20.", "report": true }));
+    l.read(&a, 9);
+    l.fail(&a, "fee", "20 instead of 50");
+    l.finish(&a, 15);
+    // This is what the plugin does with the list.
+    for name in l.hive.with(|s| s.unsettled(&a)) {
+        l.tool(&a, "hive_solved", json!({ "room": name, "answer": "Raised on purpose in May.", "report": true }));
+    }
+    let c = l.join("C", &["other"]);
+    l.fail(&c, "late fee", "20");
+    l.quiet(&[&c]).await;
+    let heard = l.inbox(&c);
+    assert!(!heard.contains("A defect"), "the first verdict is still told: {heard}");
+}
+
+/// Two checks of one room with a report each. Late help settles the room once.
+#[tokio::test]
+async fn settling_a_room_replaces_the_reports_about_its_checks() {
+    let l = lab(Script { rules: vec![("fee", "fee rule", true), ("late", "Settled", true)], ..Script::default() });
+    let (a, b) = (l.join_quiet("A", &["own"]), l.join("B", &["the fee rule"]));
+    l.fail(&a, "fee for Sofia", "20 instead of 50 same: 1");
+    l.quiet(&[&a]).await;
+    l.fail(&a, "fee for Varna", "30 instead of 60 same: 1");
+    l.quiet(&[&a]).await;
+    l.read(&a, 2);
+    l.finish(&a, 2);
+    for name in l.hive.with(|s| s.unsettled(&a)) {
+        l.tool(&a, "hive_solved", json!({ "room": name, "answer": "A defect of the service.", "report": true }));
+    }
+    l.tool(&b, "hive_say", json!({ "room": "r1", "text": "It is on purpose since May." }));
+    l.tool(&a, "hive_solved", json!({ "room": "r1", "answer": "On purpose since May." }));
+    let c = l.join("C", &["other"]);
+    l.fail(&c, "late fee", "20");
+    l.quiet(&[&c]).await;
+    assert!(!answers(&l).contains("A defect"), "{}", answers(&l));
+}
+
+/// The same, but the value has changed between the report and the answer.
+#[tokio::test]
+async fn an_answer_replaces_the_report_about_an_older_value() {
+    let l = lab(Script::default());
+    let a = l.join_quiet("A", &["own"]);
+    l.fail(&a, "fee", "20.01 instead of 50");
+    l.quiet(&[&a]).await;
+    l.finish(&a, 2);
+    l.tool(&a, "hive_solved", json!({ "room": "fee", "answer": "A defect of the service.", "report": true }));
+    l.read(&a, 4);
+    l.fail(&a, "fee", "20.02 instead of 50");
+    l.quiet(&[&a]).await;
+    l.tool(&a, "hive_solved", json!({ "room": "fee", "answer": "On purpose since May." }));
+    assert!(!answers(&l).contains("A defect"), "{}", answers(&l));
+}
+
+/// A colleague of the same team has settled this check with the owner of the rule. The next one only writes in its report what it sees.
+#[tokio::test]
+async fn a_report_does_not_delete_what_a_colleague_has_settled() {
+    let l = lab(Script { rules: vec![("late", "Settled", true)], ..Script::default() });
+    let (a, a2) = (l.join("A", &["own"]), l.join_quiet("A", &["mine"]));
+    l.fail(&a, "fee", "20 instead of 50");
+    l.quiet(&[&a]).await;
+    l.tool(&a, "hive_solved", json!({ "room": "fee", "answer": "On purpose since May, says the owner." }));
+    l.fail(&a2, "fee", "20 instead of 50");
+    l.quiet(&[&a2]).await;
+    l.finish(&a2, 2);
+    for name in l.hive.with(|s| s.unsettled(&a2)) {
+        l.tool(&a2, "hive_solved", json!({ "room": name, "answer": "It charges 20 instead of 50.", "report": true }));
+    }
+    let c = l.join("C", &["other"]);
+    l.fail(&c, "late fee", "20");
+    l.quiet(&[&c]).await;
+    has(&l.inbox(&c), &["On purpose since May, says the owner."]);
+}
+
+/// What A heard in another room may not reach C. C hears that once, not once for each check.
+#[tokio::test]
+async fn a_reason_that_has_to_stay_is_announced_once() {
+    let l = lab(Script { rules: vec![("vat", "vat rule", true)], ..Script::default() });
+    l.hive.people.write().unwrap().set_meets("B", Some(["A".to_string()].into())).unwrap();
+    let (a, _b, c) = (l.join_quiet("A", &["own"]), l.join("B", &["the vat rule"]), l.join("C", &["other"]));
+    l.fail(&a, "vat", "19");
+    l.quiet(&[&a]).await;
+    l.fail(&c, "pay 799", "lock same: 1");
+    l.quiet(&[&c]).await;
+    for name in ["date for Sofia", "date for Varna", "date for Ruse", "date for Plovdiv"] {
+        l.fail(&a, name, "lock same: 1");
+        l.quiet(&[&a]).await;
+    }
+    l.read(&c, 2);
+    l.finish(&a, 2);
+    for name in l.hive.with(|s| s.unsettled(&a)).iter().filter(|n| n.starts_with("date")) {
+        l.tool(&a, "hive_solved", json!({ "room": name, "answer": "The lock was raised on purpose.", "report": true }));
+    }
+    let heard = l.inbox(&c);
+    assert_eq!(heard.matches("settled it").count(), 1, "{heard}");
+}
+
+/// First this, then that, then this again: the last word counts for whoever is stuck on the same.
+#[tokio::test]
+async fn whoever_goes_back_to_its_first_answer_is_heard() {
+    let l = lab(Script::default());
+    let (a, c) = (l.join_quiet("A", &["own"]), l.join("C", &["other"]));
+    for (id, name) in [(&c, "pay 799"), (&a, "pay 650")] {
+        l.fail(id, name, "lock same: 1");
+        l.quiet(&[id]).await;
+    }
+    l.read(&c, 2);
+    for (room, answer) in [("pay 650", "A defect."), ("r1", "On purpose since May."), ("pay 650", "A defect.")] {
+        l.tool(&a, "hive_solved", json!({ "room": room, "answer": answer }));
+    }
+    let heard = l.inbox(&c);
+    assert!(heard.trim_end().ends_with("A defect."), "{heard}");
+}
+
+/// Its own report is no answer to what a colleague has asked it.
+#[tokio::test]
+async fn a_report_is_no_answer_to_a_question() {
+    let l = lab(Script::default());
+    let (a, c) = (l.join_quiet("A", &["own"]), l.join("C", &["other"]));
+    for (id, name) in [(&c, "pay 799"), (&a, "pay 650")] {
+        l.fail(id, name, "lock same: 1");
+        l.quiet(&[id]).await;
+    }
+    l.read(&a, 2);
+    l.finish(&a, 2);
+    l.tool(&c, "hive_say", json!({ "room": "r1", "text": "Which version do you test?" }));
+    assert!(l.hive.with(|s| s.worth_waiting(&c)), "before");
+    l.tool(&a, "hive_solved", json!({ "room": "pay 650", "answer": "A second confirmation is missing.", "report": true }));
+    assert!(l.hive.with(|s| s.worth_waiting(&c)), "C no longer waits, although nobody has answered");
+}
+
+/// Help has arrived for a check with a report.
+#[tokio::test]
+async fn the_monitor_shows_the_room_of_a_check_with_a_report() {
+    let l = lab(Script { rules: vec![("fee", "fee rule", true)], ..Script::default() });
+    let (a, b) = (l.join_quiet("A", &["own"]), l.join("B", &["the fee rule"]));
+    l.fail(&a, "fee", "20");
+    l.quiet(&[&a]).await;
+    l.read(&a, 2);
+    l.finish(&a, 2);
+    l.tool(&a, "hive_solved", json!({ "room": "fee", "answer": "A defect.", "report": true }));
+    l.tool(&b, "hive_say", json!({ "room": "r1", "text": "It is on purpose since May." }));
+    assert_eq!(l.problems("pA")[0].0, "room");
+}
+
+/// Heard from B, separated from C. Expected to hold, also when the rights change after it was heard and when B has left.
+#[tokio::test]
+async fn a_report_does_not_carry_words_to_separated_teams() {
+    for later in [false, true] {
+        let l = lab(Script { rules: vec![("vat", "vat rule", true), ("late", "Settled", true)], ..Script::default() });
+        let apart = || l.hive.people.write().unwrap().set_meets("B", Some(["A".to_string()].into())).unwrap();
+        if !later {
+            apart()
+        }
+        let (a, b) = (l.join_quiet("A", &["own"]), l.join("B", &["the vat rule"]));
+        l.fail(&a, "vat", "19");
+        l.quiet(&[&a]).await;
+        l.tool(&b, "hive_say", json!({ "room": "r1", "text": "Secret: 7 since May." }));
+        l.fail(&a, "total", "70");
+        l.quiet(&[&a]).await;
+        l.hive.with(|s| s.close(&b, Instant::now()));
+        if later {
+            apart();
+            l.hive.rights_changed();
+        }
+        l.finish(&a, 2);
+        for name in l.hive.with(|s| s.unsettled(&a)) {
+            has(&l.tool(&a, "hive_solved", json!({ "room": name, "answer": "Secret: 7 since May.", "report": true })), &["SENT"]);
+        }
+        let (c, a2, b2) = (l.join("C", &["other"]), l.join("A", &["mine"]), l.join("B", &["mine"]));
+        for id in [&c, &a2, &b2] {
+            l.fail(id, "late", "1");
+            l.quiet(&[id]).await;
+        }
+        assert!(!l.inbox(&c).contains("Secret"), "{later}: {}", l.inbox(&c));
+        has(&l.inbox(&a2), &["Secret"]);
+    }
+}
+
+/// A report never opens a room, invites nobody and does not end the invitation of a helper.
+#[tokio::test]
+async fn reports_open_no_room_and_are_limited() {
+    let l = lab(Script::default());
+    let (a, c) = (l.join_quiet("A", &["own"]), l.join("C", &["other"]));
+    l.fail(&a, "İstanbul \"fee\" [x]", "20");
+    l.quiet(&[&a]).await;
+    l.finish(&a, 2);
+    let name = l.hive.with(|s| s.unsettled(&a)).remove(0);
+    let mut sent = 0;
+    for _ in 0..40 {
+        sent += u32::from(l.tool(&a, "hive_solved", json!({ "room": name, "answer": "İ\u{1F600} \u{0130}".repeat(400), "report": true })).starts_with("SENT"));
+    }
+    let all = l.hive.with(|s| s.overview(None, "pA", Instant::now()));
+    assert_eq!((sent, all["rooms"].as_array().unwrap().len(), l.inbox(&c)), (30, 0, String::new()));
+    assert_eq!(l.hive.with(|s| s.answers(None))["answers"].as_array().unwrap().len(), 1);
+}
