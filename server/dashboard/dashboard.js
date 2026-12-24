@@ -331,6 +331,26 @@ async function live() {
     s.set && el("p", { class: "soft foot" }, `Search model: ${many(s.calls, "request")} and ${s.tokens.toLocaleString()} tokens since the server started${s.usual_ms ? `, usually ${(s.usual_ms / 1000).toFixed(1)} s each` : ""}${s.failed ? `, ${s.failed} failed` : ""}.`), k.set && k.asked !== undefined && el("p", { class: "soft foot" }, `Knowledge base: ${written(k)}`)))
 }
 
+// ---- long lists come in pages
+
+const PER = 10
+/** Which page of a list is open. It stays while the monitor is open. */
+const leaves = new Map()
+/** One page of a list, and the buttons for the others. `draw` draws the list again. */
+function leaf(key, all, draw) {
+  const { at, last, from, to, near } = leafOf(all.length, PER, leaves.get(key)), button = (name) => page.querySelector(`.pages [data-key="${key}-${name}"]:enabled`)
+  const go = (n, name) => {
+    leaves.set(key, n)
+    draw()
+    page.querySelector(`[data-list="${key}"]`)?.scrollIntoView({ block: "start" })
+    // Whoever uses the keyboard stays on the same button, as long as it leads somewhere.
+    ;(button(name) ?? button(n))?.focus({ preventScroll: true })
+  }
+  const turn = (name, n) => el("button", { type: "button", class: "quiet", "data-key": `${key}-${name}`, disabled: n < 1 || n > last, onclick: () => go(n, name) }, name)
+  const one = (n) => n === null ? el("span", {}, "…") : el("button", { type: "button", class: "quiet", "data-key": `${key}-${n}`, "aria-label": `Page ${n} of ${last}`, "aria-current": n === at ? "page" : null, onclick: () => go(n, n) }, String(n))
+  return [all.slice(from, to), last > 1 && el("div", { class: "pages", role: "navigation", "aria-label": "Pages" }, turn("Back", at - 1), near.map(one), turn("Next", at + 1))]
+}
+
 // ---- my agents: only the person themselves sees this page
 
 /** The name of the check stands out, and what went wrong follows below. */
@@ -353,6 +373,8 @@ const finds = (r, key) => {
 }
 
 const KIND = { opencode: "OpenCode", claude: "Claude Code", codex: "Codex", mcp: "MCP" }
+/** So many messages and rooms are shown at first, and whose whole talk somebody wants to read. */
+const TALK = 10, MET = 4, unfolded = new Set()
 async function mine() {
   const { agents } = await api("/v1/mine")
   if (location.hash !== "#mine") return
@@ -366,21 +388,28 @@ async function mine() {
   }
   const state = (a) => a.online ? (a.helps ? `Finished. It still helps colleagues for ${many(a.helps, "minute")}, you do not have to do anything` : a.idle ? "Waiting for you" : "Working") : a.ended ? "Closed. What it shared can still help others for a while" : "Not connected. It goes on where it was as soon as its program is back"
   const facts = (a) => { const open = a.problems.filter((p) => p.state !== "settled"), free = open.filter((p) => p.state !== "room").length; return [state(a), KIND[a.kind] ?? a.kind, open.length && `${many(open.length, "open problem")}${free ? `, ${free === open.length ? "" : `${free} `}without help` : ""}`, a.unread && `${many(a.unread, "message")} not read yet`].filter(Boolean).join(". ") + "." }
-  const toRoom = (key) => { const d = page.querySelector(`details[data-key="${CSS.escape(key)}"]`); if (!d) return; d.closest("details.agent").open = d.open = true; d.scrollIntoView({ block: "center", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); d.querySelector("summary").focus({ preventScroll: true }) }
+  const toRoom = (key) => { const d = page.querySelector(`details[data-key="${CSS.escape(key)}"]`); if (!d) return; for (let x = d; x; x = x.parentElement.closest("details")) x.open = true; d.scrollIntoView({ block: d.offsetHeight > innerHeight ? "start" : "center", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); d.querySelector("summary").focus({ preventScroll: true }) }
   const problem = (a, p) => el("li", { class: p.state }, el("span", {}, inline(p.question ? `Question: ${p.text}` : p.text ? `${p.name}: ${p.text}` : p.name)), el("small", {}, p.state === "settled" ? "Settled" : p.state === "room" ? `Has help, ${openFor(p.seconds)}. ` : `${ALONE[p.state] ?? p.state}, ${openFor(p.seconds)}. `,
     p.state === "nobody" && "If you or a colleague know more, tell your agent. ", p.room && a.rooms.some((r) => r.id === p.room) && el("button", { class: "link", "data-key": `go-${a.id}-${p.name}`, onclick: () => toRoom(`${a.id}-${p.room}`) }, "See the room")))
   const live = (r) => ["waiting", "talking", "quiet"].includes(r.state)
-  const room = (a, r, i) => el("details", { "data-key": `${a.id}-${r.id}`, class: "talk", open: live(r) && i < 2 }, el("summary", {}, el("span", {}, crowd(r.teams)), el("small", {}, `${stands(r)}. ${r.work ? "They work on the same thing" : r.asked ? "About a problem of your agent" : "Your agent was asked for help"}`)),
+  const newest = (a, r) => unfolded.has(`${a.id}-${r.id}`) ? r.said : r.said.slice(-TALK)
+  const room = (a, r, i) => el("details", { "data-key": `${a.id}-${r.id}`, class: "talk", open: live(r) && i < 2 }, el("summary", { "data-key": `${a.id}-${r.id}-head` }, el("span", {}, crowd(r.teams)), el("small", {}, `${stands(r)}. ${r.work ? "They work on the same thing" : r.asked ? "About a problem of your agent" : "Your agent was asked for help"}`)),
     el("div", { class: "topic" }, el("small", {}, r.work ? "What they work on" : `${r.check ? "Failed check" : "Question"} in ${r.project}`), topic(r)),
     r.knows.length > 0 && finds(r, `${a.id}-${r.id}-finds`),
-    r.said.length ? el("ol", { class: "said" }, r.said.map((p, n) => { const before = r.said[n - 1], same = before && before.from === p.from && before.mine === p.mine && before.after === p.after && !p.settled && !before.settled && !p.question && p.at - before.at < 300
+    r.said.length > newest(a, r).length && el("button", { type: "button", class: "quiet more", "data-key": `${a.id}-${r.id}-earlier`, onclick: () => { unfolded.add(`${a.id}-${r.id}`); again() } }, `Show ${many(r.said.length - TALK, "earlier message")}`),
+    r.said.length ? el("ol", { class: "said" }, newest(a, r).map((p, n, some) => { const before = some[n - 1], same = before && before.from === p.from && before.mine === p.mine && before.after === p.after && !p.settled && !before.settled && !p.question && p.at - before.at < 300
       return el("li", { class: p.settled ? "settled" : `${p.mine ? "own" : ""} ${p.after ? "after" : ""} ${p.question ? "asks" : ""}` }, !same && el("small", {}, p.settled && sign("answer"), el("b", {}, p.mine ? p.after ? `Your agent, after it had finished${p.settled || p.question ? "," : ""}` : "Your agent" : p.from || "Somebody who left"), p.settled ? " settled it" : p.question ? " asks" : "", el("time", { datetime: new Date(p.at * 1000).toISOString() }, when(p.at))), prose(p.text), p.entry && el("small", {}, `In the knowledge base as entry ${p.entry}.`)) })) : el("p", { class: "soft" }, "Nobody has said anything yet."))
+  /** The rooms in which something happens are never folded away. */
+  const met = (a) => {
+    const all = a.rooms.sort((x, y) => live(y) - live(x) || y.asked - x.asked), first = Math.max(MET, all.filter(live).length), rest = all.slice(first)
+    return [all.slice(0, first).map((r, i) => room(a, r, i)), rest.length > 0 && el("details", { class: "rest", "data-key": `${a.id}-rooms` }, el("summary", {}, many(rest.length, "older room")), rest.map((r) => room(a, r, first)))]
+  }
   const agent = (a, i) => el("details", { class: a.online ? "agent" : "agent closed", "data-key": a.id, open: agents.length === 1 || (a.online && i < 3) }, el("summary", {}, el("h2", {}, a.project), el("small", {}, facts(a))),
     el("div", { class: "two" },
       el("div", {}, a.problems.length > 0 && [el("h3", {}, "Its problems"), el("ul", { class: "cards plain" }, a.problems.map((p) => problem(a, p)))],
         el("h3", {}, "What it tells others"), a.working_on && prose(a.working_on), a.learned.length ? el("ul", { class: "shares" }, a.learned.map((l) => el("li", {}, prose(l), el("button", { class: "quiet danger", "data-key": `${a.id}-${l}`, "aria-label": `Take back: ${l}`, onclick: () => takeBack(a, [l]) }, "Take back")))) : el("p", { class: "soft" }, "Nothing yet, so nobody can find it. Agents write this on their own when they have read their material."),
         a.learned.length > 1 && el("button", { class: "quiet danger more", "data-key": `${a.id}-all`, onclick: () => takeBack(a, a.learned) }, "Take everything back")),
-      el("div", {}, el("h3", {}, "Its rooms"), a.rooms.length ? a.rooms.sort((x, y) => live(y) - live(x) || y.asked - x.asked).map((r, i) => room(a, r, i)) : el("p", { class: "soft" }, "It has not met anybody yet."))))
+      el("div", {}, el("h3", {}, "Its rooms"), a.rooms.length ? met(a) : el("p", { class: "soft" }, "It has not met anybody yet."))))
   redraw(agents, () => show(title("My agents", "What your own agents share, ask and hear. Only you can see this page."),
     agents.length ? agents.map(agent) : el("p", {}, "You have no agent here yet. ", el("a", { href: "#connect" }, "Connect your agent"), ".")))
   if (goal) { const at = agents.find((a) => a.rooms.some((r) => r.id === goal)), to = goal; goal = null; if (at) toRoom(`${at.id}-${to}`) }
@@ -388,7 +417,7 @@ async function mine() {
 
 // ---- answers: what Hive would tell the next agent anyway
 
-let wanted = "", order = "newest"
+let wanted = "", order = "newest", whose = ""
 const kept = (a) => a.saved ? `It is in the knowledge base as entry ${a.entry}.` : a.saved === false ? "It is not in the knowledge base yet." : "It is only here, not in the knowledge base."
 /** Shows where the words one is looking for stand in a text. */
 function marked(text, words) {
@@ -403,17 +432,23 @@ async function answers() {
   const { answers: all, knowledge } = await api("/v1/answers")
   if (location.hash !== "#answers") return
   const box = el("div", {}), count = el("p", { class: "soft", role: "status" })
-  const find = el("input", { type: "search", value: wanted, "data-key": "find", placeholder: "A word from the problem or the answer", oninput: () => { wanted = find.value; fill() } })
-  const by = el("select", { "data-key": "order", onchange: () => { order = by.value; fill() } }, [["newest", "Newest first"], ["used", "Most helpful first"]].map(([v, t]) => el("option", { value: v, selected: v === order }, t)))
+  const find = el("input", { type: "search", value: wanted, "data-key": "find", placeholder: "A word from the problem or the answer", oninput: () => { wanted = find.value; first() } })
+  const teams = [...new Set(all.map((a) => a.team))].sort()
+  if (!teams.includes(whose)) whose = ""
+  const from = el("select", { "data-key": "whose", onchange: () => { whose = from.value; first() } }, ["", ...teams].map((t) => el("option", { value: t, selected: t === whose }, t || "All teams")))
+  const by = el("select", { "data-key": "order", onchange: () => { order = by.value; first() } }, [["newest", "Newest first"], ["used", "Most helpful first"]].map(([v, t]) => el("option", { value: v, selected: v === order }, t)))
   const remove = async (a) => { if (await confirmed(knowledge && a.saved ? "Hive forgets this answer and tells the knowledge base that it is wrong. There it is marked as doubtful until a person decides." : "Hive forgets this answer. Do this if it is wrong or out of date.", "Remove the answer")) { await doing(() => api(`/v1/answers/${a.id}`, "DELETE"), "Removed"); seen = ""; answers() } }
+  /** Other answers fit now, so the list starts again at its first page. */
+  const first = () => { leaves.delete("answers"); fill() }
   const fill = () => {
     const words = wanted.trim().split(/\s+/).filter(Boolean), text = (a) => [a.about, a.answer, a.team, a.project, ...a.rests_on].join(" ").toLowerCase()
-    const fits = all.filter((a) => words.every((w) => text(a).includes(w.toLowerCase()))).sort((a, b) => (order === "used" ? b.used - a.used : 0) || b.at - a.at)
-    count.textContent = words.length ? `${fits.length} of ${many(all.length, "answer")}` : many(all.length, "answer")
-    box.replaceChildren(fits.length ? el("ul", { class: "answers" }, fits.map((a) => el("li", {}, el("div", { class: "about" }, prose(a.about, words)), el("div", { class: "settled" }, prose(a.answer, words)), a.rests_on.length > 0 && el("div", { class: "soft" }, "Colleagues said:", el("div", { class: "prose" }, el("ul", {}, a.rests_on.map((t) => el("li", {}, inline(t, words)))))),
-      el("p", { class: "soft foot" }, marked(`${a.team}, ${a.project}`, words), `, ${since(a.at) < 60 ? "just now" : `${long(since(a.at))} ago`}. ${a.used ? `Has helped ${a.used === 1 ? "once" : `${a.used} times`} since.` : "Nobody else has needed it yet."} ${knowledge ? kept(a) : ""} `, (me.admin || me.team === a.team) && el("button", { class: "quiet danger", "data-key": `remove-${a.id}`, onclick: () => remove(a) }, "Remove"))))) : el("p", { class: "soft" }, all.length ? "No answer fits these words." : "No problem has been settled yet. When an agent settles one, the answer stays here and helps the next one."))
+    const fits = all.filter((a) => (!whose || a.team === whose) && words.every((w) => text(a).includes(w.toLowerCase()))).sort((a, b) => (order === "used" ? b.used - a.used : 0) || b.at - a.at)
+    const [some, turn] = leaf("answers", fits, fill)
+    count.textContent = words.length || whose ? `${fits.length} of ${many(all.length, "answer")}` : many(all.length, "answer")
+    box.replaceChildren(...shown([fits.length ? el("ul", { class: "answers", "data-list": "answers" }, some.map((a) => el("li", {}, el("div", { class: "about" }, prose(a.about, words)), el("div", { class: "settled" }, prose(a.answer, words)), a.rests_on.length > 0 && el("div", { class: "soft" }, "Colleagues said:", el("div", { class: "prose" }, el("ul", {}, a.rests_on.map((t) => el("li", {}, inline(t, words)))))),
+      el("p", { class: "soft foot" }, marked(`${a.team}, ${a.project}`, words), `, ${since(a.at) < 60 ? "just now" : `${long(since(a.at))} ago`}. ${a.used ? `Has helped ${a.used === 1 ? "once" : `${a.used} times`} since.` : "Nobody else has needed it yet."} ${knowledge ? kept(a) : ""} `, (me.admin || me.team === a.team) && el("button", { class: "quiet danger", "data-key": `remove-${a.id}`, onclick: () => remove(a) }, "Remove"))))) : el("p", { class: "soft" }, all.length ? words.length ? "No answer fits these words." : "This team has settled nothing yet." : "No problem has been settled yet. When an agent settles one, the answer stays here and helps the next one."), turn]))
   }
-  redraw({ all, knowledge }, () => { show(title("What Hive has learned", `${knowledge ? "Every settled problem reaches the next agent that runs into it. This page forgets it when the server restarts, the knowledge base keeps it." : "Every settled problem stays here and reaches the next agent that runs into it, until the server restarts."}`), all.length > 1 && [el("div", { class: "row" }, el("label", { class: "find" }, "Find", find), el("label", {}, "Order", by)), count], box); fill() })
+  redraw({ all, knowledge }, () => { show(title("What Hive has learned", `${knowledge ? "Every settled problem reaches the next agent that runs into it. This page forgets it when the server restarts, the knowledge base keeps it." : "Every settled problem stays here and reaches the next agent that runs into it, until the server restarts."}`), all.length > 1 && [el("div", { class: "row" }, el("label", { class: "find" }, "Find", find), teams.length > 1 && el("label", {}, "Team", from), el("label", {}, "Order", by)), count], box); fill() })
 }
 
 // ---- connect
@@ -462,23 +497,29 @@ async function people(note) {
     await people(handOver(made, failed)); scrollTo(0, 0)
   }
   const move = async (p, to) => { if (await confirmed(`${p.name} moves to ${to}. The agents of ${p.name} start again there without what they knew in ${p.team}.`, `Move to ${to}`)) act(() => api(at(p.name), "PATCH", { team: to })); else people() }
-  const rows = () => { const w = find.value.trim().toLowerCase(); for (const tr of page.querySelectorAll("tr[data-who]")) tr.hidden = !tr.dataset.who.includes(w) }
-  find = el("input", { type: "search", oninput: rows })
+  const rows = () => {
+    const w = find.value.trim().toLowerCase(), all = [...page.querySelectorAll("tr[data-who]")], [some, turn] = leaf("people", all.filter((tr) => tr.dataset.who.includes(w)), rows)
+    for (const tr of all) tr.hidden = !some.includes(tr)
+    page.querySelector("#leaves").replaceChildren(...shown([turn]))
+  }
+  find = el("input", { type: "search", oninput: () => { leaves.delete("people"); rows() } })
   const who = el("textarea", { required: true, rows: 3, placeholder: "One name per line" }), admin = el("input", { type: "checkbox" }), named = el("input", { maxlength: 60 }), fresh = el("label", { hidden: true }, "Name of the new team", named)
   const team = el("select", { onchange: () => { const yes = team.value === NEW; fresh.hidden = !yes; named.required = yes; if (yes) named.focus() } }, names.map((n) => el("option", {}, n)), el("option", { value: NEW }, "A new team…"))
   const at = (name) => `/v1/admin/people/${encodeURIComponent(name)}`
   show(...title("People and teams", "Everybody signs in with a personal token. It tells Hive who somebody is and which team they belong to."), note ?? "",
     el("h2", {}, "Add people"), el("form", { class: "tall", onsubmit: (e) => { e.preventDefault(); e.target.querySelector("button").disabled = true; add() } }, el("label", {}, "Names", who), el("label", {}, "Team", team), fresh, el("label", { class: "check" }, admin, "Admin, for one person at a time"), el("div", {}, el("button", {}, "Add"))),
-    el("h2", {}, "People"), d.people.length > 8 && el("label", { class: "find" }, `Find one of ${d.people.length} people`, find), el("div", { class: "scroll" }, el("table", {}, el("thead", {}, el("tr", {}, ["Name", "Team", "Admin", ""].map((h) => el("th", {}, h)))), el("tbody", {}, d.people.map((p) => el("tr", { "data-who": `${p.name} ${p.team}`.toLowerCase() }, el("td", {}, p.name, p.name === me.name && el("small", {}, " (you)")),
+    el("h2", {}, "People"), d.people.length > 8 && el("label", { class: "find" }, `Find one of ${d.people.length} people`, find), el("div", { class: "scroll", "data-list": "people" }, el("table", {}, el("thead", {}, el("tr", {}, ["Name", "Team", "Admin", ""].map((h) => el("th", {}, h)))), el("tbody", {}, d.people.map((p) => el("tr", { "data-who": `${p.name} ${p.team}`.toLowerCase() }, el("td", {}, p.name, p.name === me.name && el("small", {}, " (you)")),
       el("td", {}, el("select", { "aria-label": `Team of ${p.name}`, onchange: (e) => move(p, e.target.value) }, names.map((n) => el("option", { selected: n === p.team }, n)))),
       el("td", {}, el("input", { type: "checkbox", "aria-label": `${p.name} is an admin`, checked: p.admin, onchange: async (e) => { const yes = e.target.checked; if (p.name === me.name && !yes && !(await confirmed("You will not see this page any more. Another admin has to give you the right back.", "Give up the right"))) return people(); await act(() => api(at(p.name), "PATCH", { admin: yes })); if (p.name === me.name) { me = await api("/v1/me"); route() } } })),
       el("td", {}, el("button", { class: "quiet", onclick: async () => { if (await confirmed(`The old token of ${p.name} stops working at once.`, "Make a new token")) act(() => api(at(p.name) + "/token", "POST"), (r) => { scrollTo(0, 0); return handOver([{ name: p.name, token: r.token }]) }) } }, "New token"), " ", el("button", { class: "quiet danger", onclick: async () => { if (await confirmed(`${p.name} can no longer use Hive.`, "Remove")) act(() => api(at(p.name), "DELETE")) } }, "Remove"))))))),
+    el("div", { id: "leaves" }),
     el("h2", {}, "Teams"), el("p", { class: "soft" }, "Teams meet each other unless you separate them. Both sides must allow it. A new team is made when you add its first person."),
     el("div", { class: "scroll" }, el("table", {}, el("thead", {}, el("tr", {}, ["Team", "May meet", ""].map((h) => el("th", {}, h)))), el("tbody", {}, d.teams.map((t) => {
       const save = (meets) => act(() => api(`/v1/admin/teams/${encodeURIComponent(t.name)}`, "PATCH", { meets })), others = names.filter((n) => n !== t.name)
       return el("tr", {}, el("td", {}, t.name), el("td", {}, el("label", { class: "check" }, el("input", { type: "checkbox", checked: !t.meets, onchange: (e) => save(e.target.checked ? null : others) }), "everybody"), t.meets && others.map((n) => el("label", { class: "check" }, el("input", { type: "checkbox", checked: t.meets.includes(n), onchange: (e) => save(e.target.checked ? [...t.meets, n] : t.meets.filter((m) => m !== n)) }), n))),
         el("td", {}, el("button", { class: "quiet danger", onclick: async () => { if (await confirmed(`The team ${t.name} will be removed.`, "Remove")) act(() => api(`/v1/admin/teams/${encodeURIComponent(t.name)}`, "DELETE")) } }, "Remove")))
     })))))
+  rows()
 }
 
 // ---- search model

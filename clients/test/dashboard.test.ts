@@ -6,7 +6,8 @@ import { runInNewContext } from "node:vm"
 
 type Piece = { is: "text" | "code" | "strong"; text: string }
 type Block = { is: "p" | "ul" | "ol" | "code"; text?: string; items?: string[] }
-const { blocks, pieces, settled }: { blocks(text: string): Block[]; pieces(text: string): Piece[]; settled(text: string): { about: string; answer: string; said: string[] } | null } = runInNewContext(`${readFileSync(new URL("../../server/dashboard/words.js", import.meta.url), "utf8")};({ blocks, pieces, settled })`)
+type Leaf = { at: number; last: number; from: number; to: number; near: (number | null)[] }
+const { blocks, pieces, settled, leafOf }: { blocks(text: string): Block[]; pieces(text: string): Piece[]; settled(text: string): { about: string; answer: string; said: string[] } | null; leafOf(count: number, per: number, wanted?: number): Leaf } = runInNewContext(`${readFileSync(new URL("../../server/dashboard/words.js", import.meta.url), "utf8")};({ blocks, pieces, settled, leafOf })`)
 const same = (got: unknown, expected: unknown) => assert.deepEqual(JSON.parse(JSON.stringify(got)), expected)
 
 test("a short message stays as it is", () => {
@@ -63,4 +64,26 @@ test("an answer that Hive wrote down is shown in its parts", () => {
   same(settled("Question in maps: Who drops the zero? Settled: The provider."), { about: "Who drops the zero?", answer: "The provider.", said: [] })
   // What others wrote stays as it is.
   for (const text of ["Shipping is free from 60 EUR.", "Settled: it is on purpose.", "We settled it in web-shop: see the notes."]) same(settled(text), null)
+})
+
+test("a long list comes in pages", () => {
+  const near = (count: number, wanted?: number) => JSON.stringify(leafOf(count, 10, wanted).near)
+  same(leafOf(200, 10, 2), { at: 2, last: 20, from: 10, to: 20, near: [1, 2, 3, null, 20] })
+  same(leafOf(195, 10, 20), { at: 20, last: 20, from: 190, to: 200, near: [1, null, 19, 20] })
+  assert.equal(near(200, 10), "[1,null,9,10,11,null,20]")
+  // The dots never stand for a single page.
+  assert.equal(near(200, 4), "[1,2,3,4,5,null,20]")
+  assert.equal(near(40, 1), "[1,2,3,4]")
+  // A short list has one page, also when it is empty.
+  for (const count of [0, 1, 10]) same(leafOf(count, 10), { at: 1, last: 1, from: 0, to: 10, near: [1] })
+  assert.equal(leafOf(11, 10).last, 2)
+  // The last answer of the last page was removed, or fewer fit the words now.
+  assert.equal(leafOf(190, 10, 20).at, 19)
+  assert.equal(leafOf(3, 10, 7).at, 1)
+  // Every entry is on exactly one page.
+  for (const count of [1, 9, 10, 11, 99, 100, 101]) {
+    const all = [...Array(count).keys()], seen: number[] = []
+    for (let n = 1; n <= leafOf(count, 10).last; n++) { const { from, to } = leafOf(count, 10, n); seen.push(...all.slice(from, to)) }
+    assert.deepEqual(seen, all)
+  }
 })

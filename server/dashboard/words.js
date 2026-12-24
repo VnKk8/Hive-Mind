@@ -70,3 +70,14 @@ function settled(text) {
   const m = text.match(/^(?:Failed check|Question) in [^:]{1,200}: ([\s\S]+?) Settled: ([\s\S]+?)(?: Colleagues said: ([\s\S]+))?$/)
   return m && { about: m[1], answer: m[2], said: m[3] ? m[3].split(" / ") : [] }
 }
+
+/** One page of a long list: its entries are `from` up to `to`, and `near` are the pages to choose from. null stands for those left out. */
+function leafOf(count, per, wanted = 1) {
+  const last = Math.max(1, Math.ceil(count / per)), at = Math.min(wanted, last), near = []
+  for (let n = 1; n <= last; n++) {
+    // The first, the last and those next to it. One alone is shown too, because dots would take the same room.
+    if (n === 1 || n === last || Math.abs(n - at) < 2 || (n === 2 && at === 4) || (n === last - 1 && at === last - 3)) near.push(n)
+    else if (near.at(-1) !== null) near.push(null)
+  }
+  return { at, last, from: (at - 1) * per, to: at * per, near }
+}
