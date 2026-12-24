@@ -585,6 +585,50 @@ async fn a_room_is_shown_as_long_as_somebody_still_needs_it() {
     assert_eq!(room(50)["open"], true, "it is needed again");
 }
 
+/// What people see of an agent that has finished and still answers its colleagues.
+#[tokio::test]
+async fn the_monitor_shows_who_has_finished_and_still_helps() {
+    let l = lab(Script { rules: vec![("fee", "fee rule", true)], ..Script::default() });
+    // B can answer after it has finished, D runs in a program that cannot.
+    let (a, b, d) = (l.join("A", &["own"]), l.join_quiet("B", &["the fee rule is 20"]), l.join("D", &["maps"]));
+    l.fail(&a, "one", "fee is wrong");
+    l.quiet(&[&a]).await;
+    let at = |minutes: u64| Instant::now() + Duration::from_secs(minutes * 60);
+    let live = |minutes| l.hive.with(|s| s.overview(None, "pA", at(minutes)));
+    let team = |v: &serde_json::Value| v["teams"].as_array().unwrap().iter().map(|t| json!([t["name"], t["working"], t["helping"]])).collect::<Vec<_>>();
+    let said = |p: &str| l.hive.with(|s| s.mine(p))["agents"][0]["rooms"][0]["said"].clone();
+    let agent = |p: &str| l.hive.with(|s| s.mine(p))["agents"][0].clone();
+    assert_eq!(team(&live(0)), [json!(["A", 1, 0]), json!(["B", 1, 0]), json!(["D", 1, 0])]);
+    l.tool(&b, "hive_say", json!({ "room": "r1", "text": "While at work: it is 20." }));
+    l.hive.with(|s| [&a, &b, &d].map(|x| s.progress(x, 1, true, &[], Instant::now())));
+    // It is counted apart from those who only wait for their person, and everybody sees for how long.
+    assert_eq!(team(&live(0)), [json!(["A", 0, 0]), json!(["B", 0, 1]), json!(["D", 0, 0])]);
+    assert_eq!((&live(0)["rooms"][0]["state"], &live(0)["rooms"][0]["helps"]), (&json!("quiet"), &json!(10)));
+    assert_eq!(live(7)["rooms"][0]["helps"], 3);
+    assert_eq!((agent("pB")["helps"].clone(), agent("pA")["helps"].clone()), (json!(10), json!(null)));
+    assert_eq!((&agent("pB")["rooms"][0]["state"], &agent("pB")["rooms"][0]["helps"]), (&json!("quiet"), &json!(10)), "both pages say the same");
+    // What it says now is not what its person has seen it say.
+    l.tool(&b, "hive_say", json!({ "room": "r1", "text": "After it had finished: since July." }));
+    assert_eq!((&said("pB")[0]["after"], &said("pB")[1]["after"]), (&json!(false), &json!(true)));
+    // Others only see that the team said it.
+    assert_eq!((&said("pA")[1]["after"], &said("pA")[1]["from"]), (&json!(false), &json!("B")));
+    // After ten minutes nobody promises help any more.
+    assert_eq!(team(&live(11)), [json!(["A", 0, 0]), json!(["B", 0, 0]), json!(["D", 0, 0])]);
+    assert_eq!(live(11)["rooms"][0]["helps"], json!(null));
+    // Its person goes on: it works again, and speaks for itself.
+    l.hive.with(|s| s.progress(&b, 2, false, &[], Instant::now()));
+    assert_eq!((team(&live(0))[1].clone(), agent("pB")["helps"].clone()), (json!(["B", 1, 0]), json!(null)));
+    l.tool(&b, "hive_say", json!({ "room": "r1", "text": "At work again: I have checked it." }));
+    assert_eq!(said("pB")[2]["after"], false);
+    assert_eq!((&live(0)["rooms"][0]["state"], &live(0)["rooms"][0]["helps"]), (&json!("talking"), &json!(null)));
+    // Its program is closed: nobody can ask it now.
+    l.hive.with(|s| s.progress(&b, 3, true, &[], Instant::now()));
+    assert_eq!(agent("pB")["helps"], 10);
+    l.hive.with(|s| s.connected("pB", "client-B", false, Instant::now()));
+    l.hive.with(|s| s.tidy(at(2)));
+    assert_eq!((agent("pB")["helps"].clone(), live(2)["rooms"][0]["helps"].clone()), (json!(null), json!(null)));
+}
+
 #[tokio::test]
 async fn an_open_problem_waits_for_hours_until_somebody_knows() {
     let l = lab(Script { rules: vec![("fee", "fee rule", true), ("fee", "vague", false)], ..Script::default() });

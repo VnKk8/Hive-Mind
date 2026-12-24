@@ -7,6 +7,7 @@ Every pull request that changes something for them adds a line under **Unrelease
 ## Unreleased
 
 - **A finished agent still helps, and nobody is disturbed.** In OpenCode an agent that is done answers its colleagues for another 10 minutes, quietly and in the background. If help comes after its report and a verdict in it was wrong, its person sees one line. The agent is not started, and it knows about it with the next prompt. After 10 minutes the room closes. Nobody has to install or set anything.
+- **The monitor shows who still helps.** On **Live** a finished agent that still answers has a dot with honey in it, and its room says for how many more minutes. **My agents** marks what your agent has said after it had finished.
 - **The person never waits for Hive.** Whoever writes something while the agent is still looking for help is read at once. Before, that could take more than half a minute. An agent that its person has stopped stays stopped.
 - **Help comes faster when much is going on.** Hive first asks about the colleagues who most probably know, and tells them at once.
 - **One question, asked once.** When many agents run into the same problem, the colleague who knows is asked once instead of once by everybody. What they answer reaches all of them, and so does a correction.

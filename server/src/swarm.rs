@@ -183,6 +183,12 @@ impl Session {
         self.online && if self.quiet { self.around(now) } else { self.idle.is_none() }
     }
 
+    /// For how many more minutes it answers its colleagues, although it has finished.
+    fn helps(&self, now: Instant) -> Option<u64> {
+        let since = self.idle.filter(|_| self.quiet && self.could_answer(now))?;
+        Some((STAYS - now.saturating_duration_since(since)).as_secs().div_ceil(60).max(1))
+    }
+
     /// The last sign of life.
     fn last(&self) -> Instant {
         self.lost.map_or(self.contact, |t| t.max(self.contact))
@@ -259,6 +265,8 @@ struct Post {
     at: SystemTime,
     settled: bool,
     question: bool,
+    /// Said for the agent after it had finished, so its person has not seen it.
+    after: bool,
     /// Said in another room, and about this problem there.
     about: Option<String>,
 }
@@ -2107,7 +2115,8 @@ impl Swarm {
             }
         }
         let shown = hidden.map_or(shown, String::from);
-        self.rooms[r].posts.push(Post { from: me.into(), text: shown, at: SystemTime::now(), settled, question: what == Say::Question, about: None });
+        let after = self.sessions[me].helps(now).is_some();
+        self.rooms[r].posts.push(Post { from: me.into(), text: shown, at: SystemTime::now(), settled, question: what == Say::Question, after, about: None });
         self.rooms[r].active = now;
         let room = &mut self.rooms[r];
         // Whoever asks something may wait for an answer again.
@@ -2553,9 +2562,19 @@ impl Swarm {
         !r.closed && if r.work { r.members.iter().filter(there).count() > 1 } else { r.askers.iter().any(|a| there(&a) && self.needs(a, r)) }
     }
 
-    /// Nobody in it is at work right now, so nobody reads or answers before a person writes to one of them.
+    /// Nobody in it is at work right now. Then only those answer who can do it after they have finished.
     fn is_quiet(&self, r: &Room) -> bool {
         !r.closed && !r.members.iter().filter_map(|m| self.sessions.get(m)).any(|s| s.online && s.idle.is_none())
+    }
+
+    /// How people see it.
+    fn seen(&self, r: &Room) -> &'static str {
+        if self.is_quiet(r) { "quiet" } else { Self::state(r) }
+    }
+
+    /// For how many more minutes somebody in it still answers, although all of them have finished.
+    fn helps(&self, r: &Room, now: Instant) -> Option<u64> {
+        r.members.iter().filter(|_| self.is_quiet(r)).filter_map(|m| self.sessions.get(m)?.helps(now)).max()
     }
 
     fn state(r: &Room) -> &'static str {
@@ -2585,12 +2604,13 @@ impl Swarm {
         let own = |id: &String| self.sessions.get(id).is_some_and(|s| s.person == person);
         let sees = |teams: &BTreeSet<String>| viewer.is_none_or(|v| self.may_all(v, teams));
         let near = |team: &str| viewer.is_none_or(|v| self.may(v, team));
-        let mut teams: BTreeMap<&str, (u32, u32, u32)> = BTreeMap::new();
+        let mut teams: BTreeMap<&str, (u32, u32, u32, u32)> = BTreeMap::new();
         let mut problems = vec![];
         for (id, s) in self.sessions.iter().filter(|(_, s)| s.online && !s.resting(now) && near(&s.team)) {
             let t = teams.entry(&s.team).or_default();
             t.0 += 1;
             t.1 += u32::from(s.idle.is_none());
+            t.3 += u32::from(s.helps(now).is_some());
             let mut topics = HashSet::new();
             // What a helper asks about the problem of somebody else is no problem of its own.
             for x in s.troubles.iter().filter(|x| !x.solved && self.open_room(&x.topic).is_none() && topics.insert(&x.topic)) {
@@ -2609,13 +2629,13 @@ impl Swarm {
             .take(60)
             .map(|r| {
                 json!({ "id": r.id, "teams": self.seats(r), "stuck": r.askers.len(), "messages": r.posts.len(), "opened": unix(r.opened),
-                    "quiet_seconds": r.active.elapsed().as_secs(), "state": if self.is_quiet(r) { "quiet" } else { Self::state(r) }, "open": self.goes_on(r, now), "mine": r.members.iter().any(own) })
+                    "quiet_seconds": r.active.elapsed().as_secs(), "state": self.seen(r), "helps": self.helps(r, now), "open": self.goes_on(r, now), "mine": r.members.iter().any(own) })
             })
             .collect();
         let events: Vec<_> = self.events.iter().rev().filter(|e| sees(&e.teams.iter().cloned().collect())).take(40).collect();
         let count = |f: &dyn Fn(&Session) -> bool| self.sessions.values().filter(|s| s.online && f(s)).count();
         json!({
-            "teams": teams.into_iter().map(|(name, (sessions, working, open))| json!({ "name": name, "sessions": sessions, "working": working, "open": open })).collect::<Vec<_>>(),
+            "teams": teams.into_iter().map(|(name, (sessions, working, open, helping))| json!({ "name": name, "sessions": sessions, "working": working, "helping": helping, "open": open })).collect::<Vec<_>>(),
             "problems": problems, "rooms": rooms, "events": events, "results": self.results(&near, &sees),
             "mine": count(&|s| !s.resting(now) && s.person == person), "mine_resting": count(&|s| s.resting(now) && s.person == person),
             "resting": count(&|s| s.resting(now) && near(&s.team)),
@@ -2659,13 +2679,13 @@ impl Swarm {
             let mut rooms: Vec<&Room> = self.rooms.iter().filter(|r| r.merged.is_none() && r.members.contains(id) && self.may_all(&s.team, &r.teams)).collect();
             rooms.reverse();
             json!({
-                "id": id, "project": s.project, "kind": s.kind, "online": s.online, "ended": s.ended, "idle": s.idle.is_some(), "unread": s.inbox.len(),
+                "id": id, "project": s.project, "kind": s.kind, "online": s.online, "ended": s.ended, "idle": s.idle.is_some(), "helps": s.helps(Instant::now()), "unread": s.inbox.len(),
                 "working_on": profile.working_on, "learned": profile.learned,
                 "problems": s.troubles.iter().rev().map(|t| json!({ "name": t.name, "text": t.text, "question": t.question, "seconds": t.since.elapsed().as_secs(), "state": self.stands(id, s, t), "room": s.rooms.get(&t.key) })).collect::<Vec<_>>(),
                 "rooms": rooms.into_iter().take(10).map(|r| json!({
-                    "id": r.id, "teams": self.seats(r), "state": Self::state(r), "about": r.text, "check": r.check, "project": r.project, "opened": unix(r.opened), "asked": r.askers.contains(id), "work": r.work,
+                    "id": r.id, "teams": self.seats(r), "state": self.seen(r), "helps": self.helps(r, Instant::now()), "about": r.text, "check": r.check, "project": r.project, "opened": unix(r.opened), "asked": r.askers.contains(id), "work": r.work,
                     "knows": r.lines.iter().chain(r.maybe.iter().filter(|l| self.may_all(&s.team, &self.teams_of(l)))).filter(|l| self.reads(&s.team, l)).map(|l| self.shown(id, l)).collect::<Vec<_>>(),
-                    "said": r.posts.iter().map(|p| json!({ "mine": p.from == *id, "from": self.sessions.get(&p.from).map_or("", |s| &s.team), "text": p.text, "at": unix(p.at), "settled": p.settled, "question": p.question, "entry": if p.settled { self.entry_of(r) } else { None } })).collect::<Vec<_>>(),
+                    "said": r.posts.iter().map(|p| json!({ "mine": p.from == *id, "after": p.after && p.from == *id, "from": self.sessions.get(&p.from).map_or("", |s| &s.team), "text": p.text, "at": unix(p.at), "settled": p.settled, "question": p.question, "entry": if p.settled { self.entry_of(r) } else { None } })).collect::<Vec<_>>(),
                 })).collect::<Vec<_>>(),
             })
         }).collect();

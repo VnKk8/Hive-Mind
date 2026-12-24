@@ -163,6 +163,8 @@ const since = (unix) => Date.now() / 1000 - unix
 const many = (n, one, more = one + "s") => `${n.toLocaleString()} ${n === 1 ? one : more}`
 const list = (names) => names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`
 const crowd = (teams) => list(Object.entries(teams).map(([t, n]) => n > 1 ? `${t} (${n})` : t))
+/** Where a room stands. When all of them have finished, some may still answer for a few minutes. */
+const stands = (r) => r.helps ? `Finished, still helping for ${many(r.helps, "minute")}` : ROOM[r.state]
 const ROOM = { waiting: "Nobody has spoken yet", talking: "They are talking", quiet: "All of them have finished for now", settled: "Settled", closed: "Closed" }
 const ALONE = { searching: "Hive is looking for somebody", maybe: "Hive found a possible link, the agent can ask", nobody: "Nobody online knows about it yet", open: "Not looked at yet" }
 
@@ -193,7 +195,7 @@ function grow(key, way, wide, [W, H], wait, ...strokes) {
   return [el("mask", { id, class: "grow", maskUnits: "userSpaceOnUse", x: 0, y: 0, width: W, height: H }, path), el("g", { mask: `url(#${id})` }, strokes)]
 }
 
-const count = (t) => [t.working && `${t.working} working`, t.sessions > t.working && `${t.sessions - t.working} idle`].filter(Boolean).join(", ")
+const count = (t) => [t.working && `${t.working} working`, t.helping && `${t.helping} still helping`, t.sessions > t.working + t.helping && `${t.sessions - t.working - t.helping} idle`].filter(Boolean).join(", ")
 const MOST = 12, weight = (r) => (roomFits(r) ? 4 : 0) + (r.mine ? 2 : 0) + (r.state === "talking" ? 1 : 0)
 /** Teams as cells of a comb on a ring, with their agents inside, and the open rooms between them. */
 function map(data, open) {
@@ -227,13 +229,13 @@ function map(data, open) {
   data.teams.forEach((t, i) => {
     const [x, y] = place[t.name], seed = seedOf(t.name), mine = t.name === me.team, way = comb(x, y, size, (seed >>> 0) % 6), wide = size * .24, up = side(y) < 0, head = up ? y - size - (mine ? 48 : 40) : y + size + 28, under = head + 10
     const near = !picked || isPicked("team", t.name) || open.some((r) => roomFits(r) && t.name in r.teams)
-    // One dot for each agent, from the middle outwards. The full ones are working.
+    // One dot for each agent, from the middle outwards. The full ones are working, and those with honey have finished and still help.
     const dots = Array.from({ length: Math.min(19, t.sessions) }, (_, k) => k < (t.sessions === 1 ? 1 : t.sessions < 6 ? 0 : 1) ? [0, 0] : null), tight = t.sessions > 7
     const first = dots.filter(Boolean).length, inner = Math.min(6, t.sessions - first), dot = size * (tight ? .115 : .15)
     for (let k = first; k < dots.length; k++) { const o = k - first, outer = o >= inner, count = outer ? dots.length - first - inner : inner, a = ((outer ? o - inner : o) / count + (outer ? .04 : 0)) * 2 * Math.PI - Math.PI / 2, e = size * (outer ? .6 : tight ? .32 : t.sessions === 2 ? .24 : .4); dots[k] = [Math.cos(a) * e, Math.sin(a) * e] }
     svg.append(el("g", button(`team-${t.name}`, () => pick("team", t.name), { class: `pick ${near ? "" : "away"}`, "aria-label": `${t.name}${mine ? ", your team" : ""}, ${count(t)}${t.open ? `, ${many(t.open, "open problem")}` : ""}`, "aria-pressed": String(isPicked("team", t.name)) }),
       el("path", { class: "ground", d: line(comb(x, y, size, 0, 6), true) }), grow(`team-${t.name}`, way, wide, box, i * 70, stroke(way, wide, INK, seed, t.working ? .5 : .95)),
-      dots.map(([dx, dy], k) => k < t.working ? dab(x + dx, y + dy, dot, INK, seed + k, 2) : el("path", { class: "idle", d: line(comb(x + dx, y + dy, dot, 0, 6), true) })),
+      dots.map(([dx, dy], k) => k < t.working ? dab(x + dx, y + dy, dot, INK, seed + k, 2) : k < t.working + t.helping ? [el("path", { class: "idle helps", d: line(comb(x + dx, y + dy, dot * 1.15, 0, 6), true) }), dab(x + dx, y + dy, dot * .62, HONEY, seed + k, 2)] : el("path", { class: "idle", d: line(comb(x + dx, y + dy, dot, 0, 6), true) })),
       el("text", { x, y: head }, t.name.length > 16 ? t.name.slice(0, 15) + "…" : t.name),
       mine && grow("home", [[x - 44, under], [x + 46, under - 2]], 7, box, 700, stroke([[x - 44, under], [x + 46, under - 2]], 6, HONEY, seed, .5)),
       el("text", { x, y: head + (mine ? 34 : 26), class: "small" }, `${count(t)}${t.open ? `, ${t.open} open` : ""}`)))
@@ -241,7 +243,7 @@ function map(data, open) {
   spots.forEach(({ r, people, size: own, x, y }, i) => {
     const key = `room-${r.id}`, waits = r.state === "waiting", ring = Array.from({ length: 50 }, (_, k) => { const a = (k / 52 + (seedOf(r.id) >>> 0) % 7 / 7) * 2 * Math.PI; return [x + Math.cos(a) * own, y + Math.sin(a) * own] })
     if (!born.has(key)) born.set(key, Date.now() + 900 + i * 60)
-    const fresh = !still.matches && Date.now() - born.get(key) < 700, g = el("g", button(`map-${r.id}`, () => pick("room", r.id), { class: `pick room ${look(r)} ${fresh ? "new" : ""}`, "aria-label": `Room of ${crowd(r.teams)}. ${ROOM[r.state]}`, "aria-pressed": String(isPicked("room", r.id)) }),
+    const fresh = !still.matches && Date.now() - born.get(key) < 700, g = el("g", button(`map-${r.id}`, () => pick("room", r.id), { class: `pick room ${look(r)} ${fresh ? "new" : ""}`, "aria-label": `Room of ${crowd(r.teams)}. ${stands(r)}`, "aria-pressed": String(isPicked("room", r.id)) }),
       el("circle", { class: "ground", cx: x, cy: y, r: own }), waits ? stroke(ring, 7, HONEY, seedOf(r.id), .45) : dab(x, y, own, HONEY, seedOf(r.id)), el("text", { x, y: y + 8 }, String(people)))
     if (fresh) g.style.animationDelay = `${born.get(key) - Date.now()}ms`
     svg.append(g)
@@ -304,7 +306,7 @@ async function live() {
   const alone = free.filter((p) => !picked || (picked.kind === "team" && picked.name === p.team)).sort((a, b) => (b.state === "nobody") - (a.state === "nobody") || b.seconds - a.seconds)
   const rooms = open.filter(roomFits).sort((a, b) => b.mine - a.mine), some = (all) => whole || picked ? all : all.slice(0, FEW)
   const events = data.events.filter((e) => !picked || (picked.kind === "room" ? e.room === picked.name : e.teams.includes(picked.name)))
-  const room = (r) => el("li", {}, el("button", { class: `card ${r.state}`, "data-key": `room-${r.id}`, "aria-pressed": String(isPicked("room", r.id)), onclick: () => pick("room", r.id) }, el("span", {}, crowd(r.teams), r.mine && el("em", {}, "your agent is here")), el("small", {}, `${ROOM[r.state]}, ${openFor(since(r.opened))}${r.messages ? `, ${many(r.messages, "message")}` : ""}${r.stuck > 1 ? `. ${r.stuck} have the same problem` : ""}`)),
+  const room = (r) => el("li", {}, el("button", { class: `card ${r.state}`, "data-key": `room-${r.id}`, "aria-pressed": String(isPicked("room", r.id)), onclick: () => pick("room", r.id) }, el("span", {}, crowd(r.teams), r.mine && el("em", {}, "your agent is here")), el("small", {}, `${stands(r)}, ${openFor(since(r.opened))}${r.messages ? `, ${many(r.messages, "message")}` : ""}${r.stuck > 1 ? `. ${r.stuck} have the same problem` : ""}`)),
     isPicked("room", r.id) && el("div", { class: "inside" }, events.length > 0 && log(events, 6), r.mine ? el("a", { href: "#mine", onclick: () => { goal = r.id } }, "Read what is said there") : el("small", {}, "Only the people whose agents are in this room can read what is said there.")))
   const problem = (p) => el("li", {}, el("button", { class: `card ${p.state}`, "data-key": `problem-${p.team}`, onclick: () => { if (p.mine) location.hash = "#mine"; else if (!isPicked("team", p.team)) pick("team", p.team) } }, el("span", {}, `${p.team}: ${p.question ? "a question" : "a failed check"}`, p.mine && el("em", {}, "from your agent")), el("small", {}, `${ALONE[p.state] ?? p.state}, ${openFor(p.seconds)}`)))
   const own = data.problems.filter((p) => p.mine), ownFree = own.filter((p) => p.state !== "room").length
@@ -318,7 +320,7 @@ async function live() {
     !data.mine && data.mine_resting ? el("p", { class: "yours" }, "Your agent has been quiet for over 30 minutes. It is back here as soon as you write to it. ", el("a", { href: "#mine" }, "See my agents"))
       : !data.mine ? el("p", { class: "yours" }, "None of your agents is connected. ", el("a", { href: "#connect" }, "Connect your agent"), online ? "" : ", then your team appears here.")
       : el("p", { class: "yours" }, `You have ${many(data.mine, "agent")} here${own.length ? ` with ${many(own.length, "open problem")}${ownFree ? `, ${ownFree === own.length ? "" : `${ownFree} of them `}without help yet` : ownFree === 0 ? ", and all of them have help" : ""}` : " and no open problem"}. `.replace("open problem, and all of them have help", "open problem, and it has help"), el("a", { href: "#mine" }, "See my agents")),
-    online > 0 && el("div", { class: "live" }, el("div", {}, map(data, open), el("p", { class: "soft center" }, picked ? [`Only ${only()} is shown. `, el("button", { class: "quiet", "data-key": "all", onclick: () => pick() }, "Show everything")] : `Each cell is a team${data.teams.some((t) => t.name === me.team) ? ", yours is underlined" : ""}, and each dot is an agent. A full dot is working, an empty one waits for its person.${data.resting ? ` ${data.resting} more ${data.resting === 1 ? "has" : "have"} been quiet for over 30 minutes and ${data.resting === 1 ? "is" : "are"} not shown.` : ""} ${open.length ? `Honey shows a room, with the number of agents in it. It is a ring until somebody speaks${open.some((r) => r.state === "quiet") ? ", and pale while all of them have finished" : ""}.${open.length > MOST ? ` The map shows ${MOST} of ${open.length} rooms, yours first.` : ""}` : "Honey appears between them as soon as agents meet in a room."}`)),
+    online > 0 && el("div", { class: "live" }, el("div", {}, map(data, open), el("p", { class: "soft center" }, picked ? [`Only ${only()} is shown. `, el("button", { class: "quiet", "data-key": "all", onclick: () => pick() }, "Show everything")] : `Each cell is a team${data.teams.some((t) => t.name === me.team) ? ", yours is underlined" : ""}, and each dot is an agent. A full dot is working, an empty one waits for its person.${data.teams.some((t) => t.helping) ? " One with honey in it has finished and still helps for a few minutes." : ""}${data.resting ? ` ${data.resting} more ${data.resting === 1 ? "has" : "have"} been quiet for over 30 minutes and ${data.resting === 1 ? "is" : "are"} not shown.` : ""} ${open.length ? `Honey shows a room, with the number of agents in it. It is a ring until somebody speaks${open.some((r) => r.state === "quiet") ? ", and pale while all of them have finished" : ""}.${open.length > MOST ? ` The map shows ${MOST} of ${open.length} rooms, yours first.` : ""}` : "Honey appears between them as soon as agents meet in a room."}`)),
       el("div", {},
         alone.length > 0 && [el("h2", {}, "No help yet"), el("ul", { class: "cards" }, some(alone).map(problem))],
         el("h2", {}, "Rooms"), rooms.length ? el("ul", { class: "cards" }, some(rooms).map(room)) : el("p", { class: "soft" }, picked ? "This team is in no room right now." : "No room is open. One opens as soon as somebody can help."),
@@ -362,17 +364,17 @@ async function mine() {
     await doing(async () => { for (const text of lines) await api(`/v1/mine/${a.id}/take-back`, "POST", { text }) }, "Taken back")
     await again()
   }
-  const state = (a) => a.online ? (a.idle ? "Waiting for you" : "Working") : a.ended ? "Closed. What it shared can still help others for a while" : "Not connected. It goes on where it was as soon as its program is back"
+  const state = (a) => a.online ? (a.helps ? `Finished. It still helps colleagues for ${many(a.helps, "minute")}, you do not have to do anything` : a.idle ? "Waiting for you" : "Working") : a.ended ? "Closed. What it shared can still help others for a while" : "Not connected. It goes on where it was as soon as its program is back"
   const facts = (a) => { const open = a.problems.filter((p) => p.state !== "settled"), free = open.filter((p) => p.state !== "room").length; return [state(a), KIND[a.kind] ?? a.kind, open.length && `${many(open.length, "open problem")}${free ? `, ${free === open.length ? "" : `${free} `}without help` : ""}`, a.unread && `${many(a.unread, "message")} not read yet`].filter(Boolean).join(". ") + "." }
   const toRoom = (key) => { const d = page.querySelector(`details[data-key="${CSS.escape(key)}"]`); if (!d) return; d.closest("details.agent").open = d.open = true; d.scrollIntoView({ block: "center", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); d.querySelector("summary").focus({ preventScroll: true }) }
   const problem = (a, p) => el("li", { class: p.state }, el("span", {}, inline(p.question ? `Question: ${p.text}` : p.text ? `${p.name}: ${p.text}` : p.name)), el("small", {}, p.state === "settled" ? "Settled" : p.state === "room" ? `Has help, ${openFor(p.seconds)}. ` : `${ALONE[p.state] ?? p.state}, ${openFor(p.seconds)}. `,
     p.state === "nobody" && "If you or a colleague know more, tell your agent. ", p.room && a.rooms.some((r) => r.id === p.room) && el("button", { class: "link", "data-key": `go-${a.id}-${p.name}`, onclick: () => toRoom(`${a.id}-${p.room}`) }, "See the room")))
-  const live = (r) => r.state === "waiting" || r.state === "talking"
-  const room = (a, r, i) => el("details", { "data-key": `${a.id}-${r.id}`, class: "talk", open: live(r) && i < 2 }, el("summary", {}, el("span", {}, crowd(r.teams)), el("small", {}, `${ROOM[r.state]}. ${r.work ? "They work on the same thing" : r.asked ? "About a problem of your agent" : "Your agent was asked for help"}`)),
+  const live = (r) => ["waiting", "talking", "quiet"].includes(r.state)
+  const room = (a, r, i) => el("details", { "data-key": `${a.id}-${r.id}`, class: "talk", open: live(r) && i < 2 }, el("summary", {}, el("span", {}, crowd(r.teams)), el("small", {}, `${stands(r)}. ${r.work ? "They work on the same thing" : r.asked ? "About a problem of your agent" : "Your agent was asked for help"}`)),
     el("div", { class: "topic" }, el("small", {}, r.work ? "What they work on" : `${r.check ? "Failed check" : "Question"} in ${r.project}`), topic(r)),
     r.knows.length > 0 && finds(r, `${a.id}-${r.id}-finds`),
-    r.said.length ? el("ol", { class: "said" }, r.said.map((p, n) => { const before = r.said[n - 1], same = before && before.from === p.from && before.mine === p.mine && !p.settled && !before.settled && !p.question && p.at - before.at < 300
-      return el("li", { class: p.settled ? "settled" : `${p.mine ? "own" : ""} ${p.question ? "asks" : ""}` }, !same && el("small", {}, p.settled && sign("answer"), el("b", {}, p.mine ? "Your agent" : p.from || "Somebody who left"), p.settled ? " settled it" : p.question ? " asks" : "", el("time", { datetime: new Date(p.at * 1000).toISOString() }, when(p.at))), prose(p.text), p.entry && el("small", {}, `In the knowledge base as entry ${p.entry}.`)) })) : el("p", { class: "soft" }, "Nobody has said anything yet."))
+    r.said.length ? el("ol", { class: "said" }, r.said.map((p, n) => { const before = r.said[n - 1], same = before && before.from === p.from && before.mine === p.mine && before.after === p.after && !p.settled && !before.settled && !p.question && p.at - before.at < 300
+      return el("li", { class: p.settled ? "settled" : `${p.mine ? "own" : ""} ${p.after ? "after" : ""} ${p.question ? "asks" : ""}` }, !same && el("small", {}, p.settled && sign("answer"), el("b", {}, p.mine ? p.after ? `Your agent, after it had finished${p.settled || p.question ? "," : ""}` : "Your agent" : p.from || "Somebody who left"), p.settled ? " settled it" : p.question ? " asks" : "", el("time", { datetime: new Date(p.at * 1000).toISOString() }, when(p.at))), prose(p.text), p.entry && el("small", {}, `In the knowledge base as entry ${p.entry}.`)) })) : el("p", { class: "soft" }, "Nobody has said anything yet."))
   const agent = (a, i) => el("details", { class: a.online ? "agent" : "agent closed", "data-key": a.id, open: agents.length === 1 || (a.online && i < 3) }, el("summary", {}, el("h2", {}, a.project), el("small", {}, facts(a))),
     el("div", { class: "two" },
       el("div", {}, a.problems.length > 0 && [el("h3", {}, "Its problems"), el("ul", { class: "cards plain" }, a.problems.map((p) => problem(a, p)))],
